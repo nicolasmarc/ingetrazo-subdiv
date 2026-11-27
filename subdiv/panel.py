@@ -2700,7 +2700,7 @@ class _DragFilter(QObject):
         try:
             t = ev.type()
             sk = getattr(self.panel, "sketch_panel", None)
-            if sk is not None and sk.active and self.panel._live is None:
+            if sk is not None and (sk.active or sk.dragging) and self.panel._live is None:
                 if t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
                     if sk.press(ev, dbl=t == QEvent.MouseButtonDblClick):
                         return True
@@ -2756,6 +2756,8 @@ class _DragFilter(QObject):
                     return rp.drag_end()
             if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
                 if self.panel.mouse_press(ev):
+                    return True
+                if sk is not None and sk.passive_press(ev):
                     return True
                 return bool(rp.drag_start(ev)) if rp is not None else False
             if t == QEvent.Leave:

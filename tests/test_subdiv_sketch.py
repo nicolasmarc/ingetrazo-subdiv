@@ -54,3 +54,61 @@ def test_snap():
     c = np.array([[0.0, 0, 0], [1.0, 0, 0]])
     assert np.allclose(sketch.snap_point(None, c, px, (98, 3)), [1, 0, 0])
     assert sketch.snap_point(None, c, px, (50, 50)) is None
+
+
+def test_resample_keeps_length_ends():
+    p = sketch.to_world("top", 0, [(0, 0), (1, 0), (2, 0)])
+    r = sketch.resample(p, 5)
+    assert len(r) == 5 and np.allclose(r[0], p[0]) and np.allclose(r[-1], p[-1])
+    c = sketch.circle_pts((0, 0), 1, 48)
+    assert len(sketch.resample(c, 12, True)) == 12
+
+
+def test_offset_closed_grows_outward():
+    sq = sketch.rect_pts((0, 0), (2, 2))
+    out = sketch.offset2d(sq, 0.5, True)
+    assert abs(sketch.area2d(out)) > abs(sketch.area2d(sq))
+    cw = sq[::-1]
+    assert abs(sketch.area2d(sketch.offset2d(cw, 0.5, True))) > abs(sketch.area2d(cw))
+
+
+def test_fillet_and_chamfer():
+    sq = sketch.rect_pts((0, 0), (2, 2))
+    f = sketch.round_corners(sq, [0], 0.3, 6, False, True)
+    assert len(f) == 4 - 1 + 7
+    ch = sketch.round_corners(sq, [0], 0.3, 6, True, True)
+    assert len(ch) == 5
+    assert sketch.sharp_corners(sq, True) == [0, 1, 2, 3]
+
+
+def test_cuts_and_weld():
+    sq = sketch.to_world("top", 0, sketch.rect_pts((-1, -1), (1, 1)))
+    assert len(sketch.cut_at_plane(sq, True, 0, 0.0)) == 2
+    a = sketch.to_world("top", 0, [(-1, 0), (1, 0)])
+    b = sketch.to_world("top", 0, [(0, -1), (0, 1)])
+    pa, pb = sketch.cut_at_intersections(a, False, b, False, "top")
+    assert len(pa) == 2 and len(pb) == 2
+    c1 = sketch.new_curve(1, "poly", "top", 0, [(0, 0, 0), (1, 0, 0)], False)
+    c2 = sketch.new_curve(2, "poly", "top", 0, [(1.0005, 0, 0), (1, 1, 0)], False)
+    pts, closed, used = sketch.weld_chain([c1, c2], 1, 0.01)
+    assert len(pts) == 3 and not closed and sorted(used) == [1, 2]
+
+
+def test_mirror_project_spline():
+    m = sketch.mirror_pts([(1, 2, 3)], 1)
+    assert np.allclose(m, [(1, -2, 3)])
+    assert np.allclose(sketch.project_pts([(1, 2, 3)], "top", 0.5), [(1, 2, 0.5)])
+    s = sketch.spline_pts([(0, 0), (1, 1), (2, 0), (3, 1)], 5)
+    assert np.allclose(s[0], (0, 0)) and np.allclose(s[-1], (3, 1))
+
+
+def test_cage_from_curve_closed_block():
+    from subdiv.edit import Cage
+    c = sketch.to_world("side", 0.0, sketch.circle_pts((0, 0), 1, 16))
+    v, f = sketch.cage_from_curve(c, True, "side", 0.5, 2, True)
+    cg = Cage(v, f)
+    assert cg.is_closed() and cg.signed_volume() > 0
+    v, f = sketch.cage_from_curve(c, True, "side", 0.0)
+    assert len(f) == 8
+    v, f = sketch.cage_from_curve(c, True, "side", 0.5, 1, False)
+    assert not Cage(v, f).is_closed()

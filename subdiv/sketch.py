@@ -143,3 +143,397 @@ def ortho(last_uv, uv):
     """Constrain ``uv`` to the horizontal or vertical line through ``last_uv``."""
     du, dv = uv[0] - last_uv[0], uv[1] - last_uv[1]
     return (uv[0], last_uv[1]) if abs(du) >= abs(dv) else (last_uv[0], uv[1])
+
+
+# ---- more shapes ----------------------------------------------------------------------
+def ellipse_pts(a, b, n=48) -> np.ndarray:
+    """Ellipse inscribed in the box with opposite corners ``a`` and ``b`` (2D)."""
+    cx, cy = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    rx, ry = abs(b[0] - a[0]) / 2.0, abs(b[1] - a[1]) / 2.0
+    t = np.linspace(0.0, 2 * math.pi, int(n), endpoint=False)
+    return np.column_stack([cx + rx * np.cos(t), cy + ry * np.sin(t)])
+
+
+def polygon_pts(centre, vertex, sides) -> np.ndarray:
+    """Regular polygon: ``centre`` and one ``vertex`` (2D); the vertex is the first corner."""
+    cx, cy = centre
+    r = math.hypot(vertex[0] - cx, vertex[1] - cy)
+    a0 = math.atan2(vertex[1] - cy, vertex[0] - cx)
+    t = a0 + np.arange(int(sides)) * 2 * math.pi / int(sides)
+    return np.column_stack([cx + r * np.cos(t), cy + r * np.sin(t)])
+
+
+def spline_pts(ctrl, per_span=8, closed=False) -> np.ndarray:
+    """Centripetal Catmull-Rom curve through the control points, cut into straight
+    segments (``per_span`` per span). Works in 2D or 3D."""
+    P = np.asarray(ctrl, dtype=float)
+    n = len(P)
+    if n < 3:
+        return P.copy()
+    if closed:
+        ext = np.vstack([P[-1:], P, P[:2]])
+        spans = n
+    else:
+        ext = np.vstack([2 * P[0] - P[1], P, 2 * P[-1] - P[-2]])
+        spans = n - 1
+    out = []
+    for i in range(spans):
+        p0, p1, p2, p3 = ext[i], ext[i + 1], ext[i + 2], ext[i + 3]
+        t0 = 0.0
+        t1 = t0 + max(np.linalg.norm(p1 - p0), 1e-9) ** 0.5
+        t2 = t1 + max(np.linalg.norm(p2 - p1), 1e-9) ** 0.5
+        t3 = t2 + max(np.linalg.norm(p3 - p2), 1e-9) ** 0.5
+        for k in range(int(per_span)):
+            t = t1 + (t2 - t1) * k / int(per_span)
+            a1 = (t1 - t) / (t1 - t0) * p0 + (t - t0) / (t1 - t0) * p1
+            a2 = (t2 - t) / (t2 - t1) * p1 + (t - t1) / (t2 - t1) * p2
+            a3 = (t3 - t) / (t3 - t2) * p2 + (t - t2) / (t3 - t2) * p3
+            b1 = (t2 - t) / (t2 - t0) * a1 + (t - t0) / (t2 - t0) * a2
+            b2 = (t3 - t) / (t3 - t1) * a2 + (t - t1) / (t3 - t1) * a3
+            out.append((t2 - t) / (t2 - t1) * b1 + (t - t1) / (t2 - t1) * b2)
+    if not closed:
+        out.append(P[-1])
+    return np.array(out)
+
+
+# ---- editing curves --------------------------------------------------------------------
+def length_of(pts, closed=False) -> float:
+    P = np.asarray(pts, dtype=float)
+    if closed and len(P) > 2:
+        P = np.vstack([P, P[:1]])
+    return float(np.sum(np.linalg.norm(np.diff(P, axis=0), axis=1)))
+
+
+def resample(pts, n, closed=False) -> np.ndarray:
+    """``n`` points evenly spaced along the curve (ends kept when open)."""
+    P = np.asarray(pts, dtype=float)
+    n = int(n)
+    Q = np.vstack([P, P[:1]]) if closed and len(P) > 2 else P
+    seg = np.linalg.norm(np.diff(Q, axis=0), axis=1)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    total = cum[-1]
+    if total < 1e-12 or n < 2:
+        return P.copy()
+    s = np.linspace(0.0, total, n, endpoint=not (closed and len(P) > 2))
+    return np.column_stack([np.interp(s, cum, Q[:, k]) for k in range(Q.shape[1])])
+
+
+def area2d(p) -> float:
+    p = np.asarray(p, dtype=float)
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+def offset2d(p, d, closed) -> np.ndarray:
+    """Parallel curve at distance ``d``: outward for a closed shape, to the left of the
+    walking direction for an open one (negative: the other side)."""
+    p = np.asarray(p, dtype=float)
+    n = len(p)
+    if n < 2:
+        return p.copy()
+    if closed and area2d(p) > 0:
+        d = -d                             # a counter-clockwise shape: outward is to the right
+    elif not closed:
+        d = d
+    # left normals of each segment
+    nxt = np.roll(p, -1, axis=0)
+    seg = nxt - p
+    ln = np.linalg.norm(seg, axis=1)
+    ln[ln < 1e-12] = 1.0
+    nl = np.column_stack([-seg[:, 1], seg[:, 0]]) / ln[:, None]
+    # for a closed counter-clockwise shape the left normal points inward; d was flipped above
+    out = np.zeros_like(p)
+    for i in range(n):
+        if closed:
+            n0, n1 = nl[i - 1], nl[i]
+        elif i == 0:
+            n0 = n1 = nl[0]
+        elif i == n - 1:
+            n0 = n1 = nl[n - 2]
+        else:
+            n0, n1 = nl[i - 1], nl[i]
+        dot = float(n0 @ n1)
+        k = 1.0 / max(1.0 + dot, 0.25)     # miter, limited
+        out[i] = p[i] + d * k * (n0 + n1)
+    return out
+
+
+def _unit2(v):
+    n = math.hypot(v[0], v[1])
+    return (v[0] / n, v[1] / n) if n > 1e-12 else (0.0, 0.0)
+
+
+def round_corners(p, idx, r, nseg=6, chamfer=False, closed=False):
+    """Fillet (or chamfer) the vertices ``idx`` of the 2D polyline ``p`` with radius
+    (or distance) ``r``. Returns the new point list."""
+    pts = [tuple(map(float, q)) for q in p]
+    n = len(pts)
+    for i in sorted(set(idx), reverse=True):
+        if not closed and (i <= 0 or i >= n - 1):
+            continue
+        a, b, c = pts[(i - 1) % len(pts)], pts[i], pts[(i + 1) % len(pts)]
+        u1 = _unit2((a[0] - b[0], a[1] - b[1]))
+        u2 = _unit2((c[0] - b[0], c[1] - b[1]))
+        cosv = max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1]))
+        th = math.acos(cosv)
+        if th < 1e-3 or th > math.pi - 1e-3:
+            continue
+        la, lc = math.hypot(a[0] - b[0], a[1] - b[1]), math.hypot(c[0] - b[0], c[1] - b[1])
+        t = r if chamfer else r / math.tan(th / 2)
+        t = min(t, 0.5 * la, 0.5 * lc)
+        t1 = (b[0] + u1[0] * t, b[1] + u1[1] * t)
+        t2 = (b[0] + u2[0] * t, b[1] + u2[1] * t)
+        if chamfer:
+            new = [t1, t2]
+        else:
+            rr = t * math.tan(th / 2)
+            bis = _unit2((u1[0] + u2[0], u1[1] + u2[1]))
+            cen = (b[0] + bis[0] * rr / math.sin(th / 2), b[1] + bis[1] * rr / math.sin(th / 2))
+            a1 = math.atan2(t1[1] - cen[1], t1[0] - cen[0])
+            a2 = math.atan2(t2[1] - cen[1], t2[0] - cen[0])
+            sw = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
+            new = [(cen[0] + rr * math.cos(a1 + sw * k / nseg), cen[1] + rr * math.sin(a1 + sw * k / nseg))
+                   for k in range(nseg + 1)]
+        pts[i:i + 1] = new
+    return np.array(pts)
+
+
+def sharp_corners(p, closed, min_turn_deg=20.0):
+    """Indices of the vertices where the polyline turns by more than ``min_turn_deg``."""
+    p = np.asarray(p, dtype=float)
+    n = len(p)
+    out = []
+    for i in range(n):
+        if not closed and (i == 0 or i == n - 1):
+            continue
+        a, b, c = p[i - 1], p[i], p[(i + 1) % n]
+        v1, v2 = b - a, c - b
+        l1, l2 = np.linalg.norm(v1), np.linalg.norm(v2)
+        if l1 < 1e-12 or l2 < 1e-12:
+            continue
+        cosv = float(v1 @ v2) / (l1 * l2)
+        if math.degrees(math.acos(max(-1.0, min(1.0, cosv)))) > min_turn_deg:
+            out.append(i)
+    return out
+
+
+def mirror_pts(pts, axis) -> np.ndarray:
+    """Reflect world points through the plane where world coordinate ``axis`` (0, 1, 2)
+    is zero."""
+    P = np.array(pts, dtype=float)
+    P[:, int(axis)] *= -1.0
+    return P
+
+
+def project_pts(pts, view, offset) -> np.ndarray:
+    P = np.array(pts, dtype=float)
+    P[:, plane_axes(view)[2]] = float(offset)
+    return P
+
+
+def _split_vertices(P, closed, idx):
+    """Cut the polyline at the vertices ``idx``; returns the pieces (arrays)."""
+    n = len(P)
+    idx = sorted(i for i in set(idx) if 0 <= i < n)
+    if closed:
+        if not idx:
+            return [P]
+        idx = idx + [idx[0] + n]
+        ext = np.vstack([P, P])
+        return [ext[a:b + 1] for a, b in zip(idx, idx[1:]) if b > a]
+    idx = [i for i in idx if 0 < i < n - 1]
+    cuts = [0] + idx + [n - 1]
+    return [P[a:b + 1] for a, b in zip(cuts, cuts[1:])]
+
+
+def cut_at_vertices(pts, closed, idx):
+    return _split_vertices(np.asarray(pts, dtype=float), closed, idx)
+
+
+def _insert(P, closed, hits):
+    """Insert points on segments. ``hits``: list of (segment, t). Returns the new array
+    and the indices of the inserted points."""
+    n = len(P)
+    by = {}
+    for s, t in hits:
+        by.setdefault(s, []).append(t)
+    out, new_idx = [], []
+    for i in range(n):
+        out.append(P[i])
+        for t in sorted(by.get(i, [])):
+            if 1e-9 < t < 1 - 1e-9:
+                q = P[i] + (P[(i + 1) % n] - P[i]) * t
+                new_idx.append(len(out))
+                out.append(q)
+    return np.array(out), new_idx
+
+
+def cut_at_plane(pts, closed, axis, value):
+    """Cut the polyline where world coordinate ``axis`` equals ``value``."""
+    P = np.asarray(pts, dtype=float)
+    n = len(P)
+    last = n if closed else n - 1
+    hits, exact = [], []
+    for i in range(last):
+        a, b = P[i, axis] - value, P[(i + 1) % n, axis] - value
+        if abs(a) < 1e-9:
+            exact.append(i)
+        elif a * b < 0:
+            hits.append((i, a / (a - b)))
+    Q, ins = _insert(P, closed, hits)
+    shift = [sum(1 for j in ins if j <= e + k) for k, e in enumerate(exact)]
+    exact2 = [e + sum(1 for s, _t in hits if s < e) for e in exact]
+    return _split_vertices(Q, closed, ins + exact2)
+
+
+def seg_intersect2d(a, b, c, d):
+    """Intersection of segments ab and cd (2D): (t, u) or None."""
+    r, s = b - a, d - c
+    den = r[0] * s[1] - r[1] * s[0]
+    if abs(den) < 1e-12:
+        return None
+    q = c - a
+    t = (q[0] * s[1] - q[1] * s[0]) / den
+    u = (q[0] * r[1] - q[1] * r[0]) / den
+    if -1e-9 <= t <= 1 + 1e-9 and -1e-9 <= u <= 1 + 1e-9:
+        return t, u
+    return None
+
+
+def crossings(A, closedA, B, closedB, view):
+    """Where two curves (world points on the same plane) cross: hits as
+    (segment, t) lists for A and for B."""
+    A, B = np.asarray(A, dtype=float), np.asarray(B, dtype=float)
+    a2, b2 = to_plane(view, A), to_plane(view, B)
+    na, nb = len(A), len(B)
+    la = na if closedA else na - 1
+    lb = nb if closedB else nb - 1
+    ha, hb = [], []
+    for i in range(la):
+        for j in range(lb):
+            h = seg_intersect2d(a2[i], a2[(i + 1) % na], b2[j], b2[(j + 1) % nb])
+            if h is not None:
+                ha.append((i, h[0]))
+                hb.append((j, h[1]))
+    return ha, hb
+
+
+def split_at_hits(P, closed, hits):
+    """Cut the polyline ``P`` at the given (segment, t) hits."""
+    Q, ins = _insert(np.asarray(P, dtype=float), closed, hits)
+    return _split_vertices(Q, closed, ins)
+
+
+def cut_at_intersections(A, closedA, B, closedB, view):
+    ha, hb = crossings(A, closedA, B, closedB, view)
+    return split_at_hits(A, closedA, ha), split_at_hits(B, closedB, hb)
+
+
+def weld_chain(curves, sel_id, tol):
+    """Join the selected open curve to every open curve whose end lies within ``tol`` of
+    one of its ends, then close it when its two ends meet. Returns (points, closed, used
+    ids) or None when nothing could be joined."""
+    by = {c["id"]: c for c in curves}
+    cur = np.array(by[sel_id]["pts"], dtype=float)
+    used = [sel_id]
+    changed = True
+    while changed:
+        changed = False
+        for c in curves:
+            if c["id"] in used or c.get("closed"):
+                continue
+            q = np.array(c["pts"], dtype=float)
+            for qq in (q, q[::-1]):
+                if np.linalg.norm(cur[-1] - qq[0]) <= tol:
+                    cur = np.vstack([cur, qq[1:]])
+                elif np.linalg.norm(cur[0] - qq[-1]) <= tol:
+                    cur = np.vstack([qq[:-1], cur])
+                else:
+                    continue
+                used.append(c["id"])
+                changed = True
+                break
+            if changed:
+                break
+    closed = len(cur) > 2 and np.linalg.norm(cur[0] - cur[-1]) <= tol
+    if closed:
+        cur = cur[:-1]
+    # drop consecutive duplicates
+    keep = [0] + [i for i in range(1, len(cur)) if np.linalg.norm(cur[i] - cur[i - 1]) > 1e-9]
+    cur = cur[keep]
+    if len(used) == 1 and not closed and len(cur) == len(by[sel_id]["pts"]):
+        return None
+    return cur, closed, used
+
+
+# ---- from a curve to a SubD cage ------------------------------------------------------
+_HAND = {"top": 1.0, "side": -1.0, "front": 1.0}      # sign of (u x v) . normal
+
+
+def _clean(P, closed):
+    keep = [0]
+    for i in range(1, len(P)):
+        if np.linalg.norm(P[i] - P[keep[-1]]) > 1e-9:
+            keep.append(i)
+    P = P[keep]
+    if closed and len(P) > 2 and np.linalg.norm(P[0] - P[-1]) <= 1e-9:
+        P = P[:-1]
+    return P
+
+
+def _fan(ring, centre, flip):
+    """Quad cap (centre + two edges per quad) for an even ring, else one polygon."""
+    n = len(ring)
+    if n % 2 == 0 and n >= 4:
+        faces = [(centre, ring[2 * i], ring[2 * i + 1], ring[(2 * i + 2) % n]) for i in range(n // 2)]
+    else:
+        faces = [tuple(ring)]
+    return [tuple(reversed(f)) if flip else f for f in faces]
+
+
+def cage_from_curve(pts, closed, view, distance, segments=1, caps=True):
+    """Vertices and faces of a SubD cage made from a sketch curve.
+
+    ``distance == 0``: a flat cap (closed curve) lying on the plane.
+    Otherwise the curve is extruded along the plane normal; a closed curve gives a
+    band of quads, closed at both ends with ``caps``; an open curve gives a strip.
+    """
+    P = _clean(np.asarray(pts, dtype=float), closed)
+    n = len(P)
+    iu, iv, inn = plane_axes(view)
+    N = np.zeros(3)
+    N[inn] = 1.0
+    seg = max(1, int(segments))
+    if closed:
+        uv = to_plane(view, P)
+        orient = (1.0 if area2d(uv) > 0 else -1.0) * _HAND.get(view, 1.0)
+        if distance != 0 and distance < 0:
+            orient = -orient
+        if orient < 0:
+            P = P[::-1]
+    if distance == 0:
+        if not closed or n < 3:
+            return [], []
+        centre = P.mean(axis=0)
+        verts = [tuple(p) for p in P] + [tuple(centre)]
+        faces = _fan(list(range(n)), n, False) if n % 2 == 0 and n >= 4 else [tuple(range(n))]
+        return verts, faces
+    verts, faces = [], []
+    for k in range(seg + 1):
+        off = N * (distance * k / seg)
+        verts += [tuple(p + off) for p in P]
+    m = n if closed else n - 1
+    for k in range(seg):
+        for j in range(m):
+            a = k * n + j
+            b = k * n + (j + 1) % n
+            faces.append((a, b, b + n, a + n))
+    if closed and caps and n >= 3:
+        cb = len(verts)
+        c0 = P.mean(axis=0)
+        verts.append(tuple(c0))
+        verts.append(tuple(c0 + N * distance))
+        faces += _fan(list(range(n)), cb, True)
+        top = [seg * n + j for j in range(n)]
+        faces += _fan(top, cb + 1, False)
+    return verts, faces
