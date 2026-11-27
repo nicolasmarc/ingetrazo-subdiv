@@ -94,7 +94,7 @@ class RefPanel(QWidget):
             flags.addWidget(c)
         lay.addLayout(flags)
         self.center_btn = QPushButton(T("Center on the symmetry axis"))
-        self.center_btn.setToolTip(T("Puts the picture's middle on the origin, sideways."))
+        self.center_btn.setToolTip(T("Puts the picture's middle on the origin, sideways (and lengthways for a plan)."))
         self.center_btn.clicked.connect(self.center)
         lay.addWidget(self.center_btn)
         self._fields = (self.view, self.width, self.u, self.v, self.depth, self.opacity,
@@ -258,8 +258,12 @@ class RefPanel(QWidget):
         ref = self._current()
         if ref is None or ref.get("locked"):
             return
-        ref["u"] = -float(ref["width"]) / 2.0
+        wd = float(ref["width"])
+        ref["u"] = -wd / 2.0
+        if ref.get("view") == "top":            # a plan is centred both ways
+            ref["v"] = -wd * float(ref["h"]) / max(1.0, float(ref["w"])) / 2.0
         self._show(ref)
+        self.app.viewport.update()
         self._later()
 
     # ---- drawing ---------------------------------------------------------------------

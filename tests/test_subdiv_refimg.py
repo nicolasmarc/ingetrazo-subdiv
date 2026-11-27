@@ -39,3 +39,13 @@ def test_fit_to_length():
     assert abs(r["width"] - 4.7) < 1e-9
     refimg.fit_to_length(r, 1.0, "height")
     assert abs(r["width"] - 4.0) < 1e-9
+
+
+def test_centering_a_plan_puts_its_middle_on_the_origin():
+    r = _ref("top", u=3.0, v=3.0)
+    c = refimg.corners(r)
+    # simulate the panel's centring rule
+    r["u"] = -r["width"] / 2.0
+    r["v"] = -r["width"] * r["h"] / r["w"] / 2.0
+    c = refimg.corners(r)
+    assert np.allclose(c.mean(axis=0)[:2], (0.0, 0.0))

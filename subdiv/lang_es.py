@@ -564,6 +564,6 @@ ES = {
     "Visible": "Visible",
     "Lock": "Bloquear",
     "Center on the symmetry axis": "Centrar en el eje de simetría",
-    "Puts the picture's middle on the origin, sideways.": "Pone el centro de la imagen en el origen, a lo ancho.",
+    "Puts the picture's middle on the origin, sideways (and lengthways for a plan).": "Pone el centro de la imagen en el origen, a lo ancho (y a lo largo en una planta).",
     "Could not read the image.": "No se pudo leer la imagen.",
 }

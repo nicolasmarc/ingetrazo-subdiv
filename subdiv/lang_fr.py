@@ -564,6 +564,6 @@ FR = {
     "Visible": "Visible",
     "Lock": "Verrouiller",
     "Center on the symmetry axis": "Centrer sur l'axe de symétrie",
-    "Puts the picture's middle on the origin, sideways.": "Place le milieu de l'image sur l'origine, dans le sens de la largeur.",
+    "Puts the picture's middle on the origin, sideways (and lengthways for a plan).": "Place le milieu de l'image sur l'origine, dans le sens de la largeur (et de la longueur pour un plan).",
     "Could not read the image.": "Impossible de lire l'image.",
 }
