@@ -965,3 +965,83 @@ def duplicate_faces(cage: Cage, faces) -> tuple[list[int], list[int]]:
         if v in vmap:
             cage.vcreases[vmap[v]] = sharp
     return list(vmap.values()), new_faces
+
+
+# ---- Drill: a tube between two openings --------------------------------------------------
+def _grow_loop(cage: Cage, loop, m: int):
+    """Add points to the boundary ``loop`` (by splitting its longest edges, which also
+    gives the faces beside it one more corner) until it has ``m`` points."""
+    loop = list(loop)
+    while len(loop) < m:
+        n = len(loop)
+        i = max(range(n), key=lambda k: _len(_sub(cage.verts[loop[(k + 1) % n]], cage.verts[loop[k]])))
+        v = cage.split_edge(loop[i], loop[(i + 1) % n], 0.5)
+        loop.insert(i + 1, v)
+    return loop
+
+
+def _hermite(p0, m0, p1, m1, t):
+    t2, t3 = t * t, t * t * t
+    h00, h10, h01, h11 = 2 * t3 - 3 * t2 + 1, t3 - 2 * t2 + t, -2 * t3 + 3 * t2, t3 - t2
+    return tuple(h00 * p0[k] + h10 * m0[k] + h01 * p1[k] + h11 * m1[k] for k in range(3))
+
+
+def bridge_tube(cage: Cage, loop_a, loop_b, rings: int = 1, size: float = 1.0,
+                curved: bool = False, twist: int = 0, dir_a=None, dir_b=None) -> list:
+    """Join two openings with a tube. ``rings`` rows of quads run along it (1 = a plain
+    bridge); ``size`` < 1 first narrows each opening with a flat collar, so the tube is
+    that fraction of the faces' size; ``curved`` makes the tube follow the directions
+    ``dir_a`` / ``dir_b`` (pointing out of the piece at each opening) instead of a straight
+    line. Openings with different numbers of points are matched by splitting the border
+    edges of the smaller one. Returns the faces added."""
+    A, B = list(loop_a), list(loop_b)
+    m = max(len(A), len(B))
+    if len(A) < m:
+        A = _grow_loop(cage, A, m)
+    if len(B) < m:
+        B = _grow_loop(cage, B, m)
+    n = m
+    if n < 3:
+        raise ValueError(_T("An opening needs at least 3 points"))
+    rings = max(1, int(rings))
+    size = max(0.05, min(1.0, float(size)))
+    if rings == 1 and size >= 0.999 and not curved:
+        return cage.bridge(A, B, twist=twist)
+
+    def cost(s):
+        return sum(_len(_sub(cage.verts[A[i]], cage.verts[B[(s - i) % n]])) for i in range(n))
+    shift = (min(range(n), key=cost) + int(twist)) % n
+    Bm = [B[(shift - i) % n] for i in range(n)]
+    pa = [cage.verts[v] for v in A]
+    pb = [cage.verts[v] for v in Bm]
+    ca, cb = _centroid(pa), _centroid(pb)
+    chain = [list(A)]
+    if size < 0.999:
+        chain.append([cage._new_vert(_add(ca, _mul(_sub(p, ca), size))) for p in pa])
+        qa = [cage.verts[v] for v in chain[-1]]
+        qb = [_add(cb, _mul(_sub(p, cb), size)) for p in pb]
+    else:
+        qa, qb = pa, pb
+    ca2, cb2 = _centroid(qa), _centroid(qb)
+    L = _len(_sub(cb2, ca2))
+    ma = _mul(_unit(dir_a if dir_a is not None else _sub(ca, cb)), -L) if curved else None
+    mb = _mul(_unit(dir_b if dir_b is not None else _sub(cb, ca)), L) if curved else None
+    for k in range(1, rings):
+        t = k / rings
+        if curved:
+            c = _hermite(ca2, ma, cb2, mb, t)
+            ring = [_add(c, _lerp(_sub(qa[i], ca2), _sub(qb[i], cb2), t)) for i in range(n)]
+        else:
+            ring = [_lerp(qa[i], qb[i], t) for i in range(n)]
+        chain.append([cage._new_vert(p) for p in ring])
+    if size < 0.999:
+        chain.append([cage._new_vert(p) for p in qb])
+    chain.append(Bm)
+    out = []
+    for X, Y in zip(chain, chain[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            cage.faces.append((X[j], X[i], Y[i], Y[j]))
+            cage.colors.append(None)
+            out.append(len(cage.faces) - 1)
+    return out

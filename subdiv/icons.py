@@ -355,6 +355,22 @@ def _slide(p, ink):
     _arrow(p, (24, 31), (15, 26), _acc(), 2.4, 5.0)
 
 
+def _loops(p, ink):
+    """Loops: a cube with several parallel loops cut across it."""
+    _cube(p, ink, 2.4)
+    for dx in (-5, 0, 5):
+        _seg(p, (24 + dx - 3, 17 + 1.5 * (-dx) / 5), (24 + dx + 3, 24 + 1.5 * (-dx) / 5), _acc(), 2.6)
+    _node(p, 24, 20, 2.2)
+
+
+def _delete_loop(p, ink):
+    """Delete loop: a loop across a cube crossed out."""
+    _cube(p, ink, 2.4)
+    _seg(p, (18, 22.5), (30, 29.5), _acc(), 3.0)
+    _seg(p, (19, 30), (29, 40), QColor(200, 50, 50), 3.2)
+    _seg(p, (29, 30), (19, 40), QColor(200, 50, 50), 3.2)
+
+
 #: ``tool_icon`` key -> draw function(painter, ink).
 SUBD_ICONS = {
     "subd_create": _create,
@@ -379,6 +395,8 @@ SUBD_ICONS = {
     "subd_merge": _merge,
     "subd_dissolve": _dissolve,
     "subd_slide": _slide,
+    "subd_loops": _loops,
+    "subd_delete_loop": _delete_loop,
 }
 
 

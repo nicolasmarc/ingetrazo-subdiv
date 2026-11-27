@@ -83,17 +83,26 @@ TOOL_SPECS = [
              "this face only), or select an edge to cut across it (the whole loop, or only "
              "the faces touching that edge).",
              "", 0.0, 0.0, 0.0, 0.0, False),
+    ToolSpec("loops", "subd_loops", "Loops",
+             "Click an edge: this many evenly spaced edge loops are cut across the ring of "
+             "faces it belongs to. Slide moves a loop afterwards.",
+             "Loops", 1.0, 1.0, 16.0, 1.0, False),
+    ToolSpec("delete_loop", "subd_delete_loop", "Delete loop",
+             "Click an edge: the whole edge loop through it is removed (the faces on its two "
+             "sides join), keeping the surface closed.",
+             "", 0.0, 0.0, 0.0, 0.0, False),
     ToolSpec("delete_face", "subd_delete_face", "Delete F",
              "Remove the selected face, leaving an opening to Close or Bridge.",
              "", 0.0, 0.0, 0.0, 0.0, False),
     ToolSpec("close", "subd_close", "Close",
              "Fill the open border the selected edge belongs to.",
              "", 0.0, 0.0, 0.0, 0.0, False),
-    ToolSpec("bridge", "subd_bridge", "Bridge",
-             "Click a face (or an edge of an opening), then click the other one: the "
-             "bridge is made at the second click, the faces removed and joined by a ring "
-             "of quads. (Shift+click then Apply, or Apply after each, also work.) "
-             "Twist turns the ring by that many points; set it before the second click.",
+    ToolSpec("bridge", "subd_bridge", "Bridge / Drill",
+             "Click a face (or an edge of an opening), then click the other one, facing it: "
+             "the faces are removed and joined by a tube (a hole through the piece). Rings = "
+             "rows of quads along the tube, Tube % = its size against the faces, Curved "
+             "follows the faces' directions; faces with a different number of sides are "
+             "matched. Twist turns the tube by that many points; set it before the second click.",
              "Twist", 0.0, -50.0, 50.0, 1.0, False),
     ToolSpec("shell", "subd_shell", "Shell",
              "Give the whole piece a wall: choose Inside, Outside or Centred, then "
@@ -433,6 +442,57 @@ def _divide(cage, sel, value, axis, pending):
     return Result(sel, _T("Face divided"))
 
 
+def insert_loops(cage, a, b, count):
+    """Cut ``count`` evenly spaced loops across the ring of quads through edge a-b."""
+    count = max(1, int(round(count)))
+    cage.loop_cut(a, b, whole=True, t=1.0 / (count + 1))
+    left = count - 1
+    while left > 0:
+        m = cage.last_mids[ekey(a, b)]
+        a = m
+        cage.loop_cut(a, b, whole=True, t=1.0 / (left + 1))
+        left -= 1
+    return count
+
+
+def _loops(cage, sel, value, axis, pending):
+    _need(sel, "e", _T("an edge"))
+    n = insert_loops(cage, sel[1], sel[2], value)
+    return Result(None, _T('{n} loops cut', n=n))
+
+
+def delete_loop(cage, a, b):
+    """Remove the edge loop through edge a-b: its edges are dissolved (two faces become
+    one each time) and the points left with two edges are removed."""
+    loop = edge_loop(cage, a, b)
+    verts = {v for e in loop for v in e}
+    done = 0
+    for (x, y) in loop:
+        try:
+            modeling.dissolve_edge(cage, x, y)
+            done += 1
+        except ValueError:
+            pass
+    if not done:
+        raise ValueError(_T("That loop cannot be deleted here (it needs faces on both sides)"))
+    for v in sorted(verts, reverse=True):
+        if v >= len(cage.verts):
+            continue
+        nb = {w for f in cage.faces if v in f for w in (f[f.index(v) - 1], f[(f.index(v) + 1) % len(f)])}
+        if len(nb) == 2:
+            try:
+                modeling.dissolve_vertex(cage, v)
+            except ValueError:
+                pass
+    return done
+
+
+def _delete_loop(cage, sel, value, axis, pending):
+    _need(sel, "e", _T("an edge"))
+    n = delete_loop(cage, sel[1], sel[2])
+    return Result(None, _T('Loop deleted ({n} edges)', n=n))
+
+
 def _delete_face(cage, sel, value, axis, pending):
     _need(sel, "f", _T("a face"))
     if len(cage.faces) <= 1:
@@ -454,6 +514,19 @@ def _bridge_end(cage, sel):
     return ("loop", None, None, _open_loop(cage, sel))
 
 
+_DRILL = {"rings": 1, "size": 1.0, "curved": False}      # set by the panel before a bridge
+
+
+def _out_dir(cage, end, other_loop):
+    """The direction pointing out of the piece at one end of a bridge."""
+    if end[0] == "face":
+        return cage.face_normal(end[1])
+    pts = [cage.verts[v] for v in end[3]]
+    c = tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
+    mid = tuple(sum(q[k] for q in cage.verts) / len(cage.verts) for k in range(3))
+    return tuple(c[k] - mid[k] for k in range(3))
+
+
 def _bridge(cage, sel, value, axis, pending):
     end = _bridge_end(cage, sel)
     if pending is None:
@@ -464,8 +537,6 @@ def _bridge(cage, sel, value, axis, pending):
         raise ValueError(_T("Pick a different face"))
     if first[0] == "loop" and end[0] == "loop" and set(first[3]) == set(end[3]):
         raise ValueError(_T("Pick an edge of a different opening"))
-    if len(first[3]) != len(end[3]):
-        raise ValueError(_T('Both ends need the same number of sides ({v0} and {v1})', v0=len(first[3]), v1=len(end[3])))
     if set(first[3]) & set(end[3]):
         raise ValueError(_T("The two ends touch each other: pick faces that do not share a point"))
     drop = [e[1] for e in (first, end) if e[0] == "face"]
@@ -474,8 +545,10 @@ def _bridge(cage, sel, value, axis, pending):
             raise ValueError(_T("The cage changed since the first click: start the Bridge again"))
     if len(drop) >= len(cage.faces):
         raise ValueError(_T("A cage needs at least one face"))
+    da, db = _out_dir(cage, first, end[3]), _out_dir(cage, end, first[3])
     cage.remove_faces(drop)
-    cage.bridge(first[3], end[3], twist=int(round(value)))
+    modeling.bridge_tube(cage, first[3], end[3], rings=_DRILL["rings"], size=_DRILL["size"],
+                         curved=_DRILL["curved"], twist=int(round(value)), dir_a=da, dir_b=db)
     return Result(None, _T("Bridged") if drop else _T("Openings bridged"))
 
 
@@ -742,6 +815,7 @@ def slide_items(cage, sels, value, axis="auto") -> Result:
 
 
 _TOOLS: dict[str, Callable] = {
+    "loops": _loops, "delete_loop": _delete_loop,
     "edit": _edit, "crease": _crease, "grow_face": _grow_face,
     "grow_edge": _grow_edge, "stretch": _stretch, "inset_face": _inset_face,
     "offset_edge": _offset_edge, "squeeze": _squeeze, "divide": _divide,

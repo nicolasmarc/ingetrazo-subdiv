@@ -211,6 +211,25 @@ class SubdPanel(QWidget):
         self.twist.valueChanged.connect(lambda *_: self._refresh_auto_ghost())
         self.ends.currentIndexChanged.connect(lambda *_: self._refresh_auto_ghost())
         vrow.addWidget(self.twist)
+        self.br_rings = QSpinBox()
+        self.br_rings.setRange(1, 24)
+        self.br_rings.setPrefix(T("Rings") + " ")
+        self.br_rings.setToolTip(T("Bridge / Drill: rows of quads along the tube."))
+        self.br_size = QSpinBox()
+        self.br_size.setRange(5, 100)
+        self.br_size.setValue(100)
+        self.br_size.setSuffix(" %")
+        self.br_size.setPrefix(T("Tube") + " ")
+        self.br_size.setToolTip(T("Bridge / Drill: size of the tube against the faces "
+                                  "(less than 100 leaves a flat collar around it)."))
+        self.br_curve = QCheckBox(T("Curved"))
+        self.br_curve.setToolTip(T("Bridge / Drill: the tube leaves each face along its "
+                                   "direction and curves to meet the other."))
+        for w in (self.br_rings, self.br_size, self.br_curve):
+            vrow.addWidget(w)
+        self.br_rings.valueChanged.connect(lambda *_: self._sync())
+        self.br_size.valueChanged.connect(lambda *_: self._sync())
+        self.br_curve.toggled.connect(lambda *_: self._sync())
         lay.addLayout(vrow)
 
         self.selection_label = QLabel()
@@ -459,6 +478,11 @@ class SubdPanel(QWidget):
         self.cut.setVisible(self.tool == "divide")
         self.ends.setVisible(self.tool in ("loft", "sweep"))
         self.twist.setVisible(self.tool == "loft")
+        for w in (self.br_rings, self.br_size, self.br_curve):
+            w.setVisible(self.tool == "bridge")
+        subdiv_ops._DRILL.update(rings=int(self.br_rings.value()),
+                                 size=self.br_size.value() / 100.0,
+                                 curved=self.br_curve.isChecked())
         suffix = T("  (waiting for the second opening)") if self.pending else ""
         self.selection_label.setText(subdiv_ops.describe_many(self._sels()) + suffix
                                      + self._loose_note())
@@ -669,8 +693,8 @@ class SubdPanel(QWidget):
     # ---- right-click menu ---------------------------------------------------------------
     MENU_TOOLS = {
         "v": ("edit", "crease", "merge", "dissolve"),
-        "e": ("edit", "crease", "grow_edge", "offset_edge", "squeeze", "divide", "bevel",
-              "slide", "loft", "sweep", "bridge", "merge", "dissolve"),
+        "e": ("edit", "crease", "grow_edge", "offset_edge", "squeeze", "divide", "loops", "delete_loop",
+              "bevel", "slide", "loft", "sweep", "bridge", "merge", "dissolve"),
         "f": ("edit", "grow_face", "inset_face", "stretch", "divide", "shell", "revolve",
               "bridge", "merge", "delete_face"),
     }

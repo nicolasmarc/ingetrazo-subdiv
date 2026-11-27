@@ -32,9 +32,10 @@ def _border_edge(c):
     return ("e", loop[0], loop[1])
 
 
-def test_twenty_two_tools_with_distinct_icons():
-    assert len(TOOL_SPECS) == 22
-    assert len({s.icon for s in TOOL_SPECS}) == 22 and len({s.key for s in TOOL_SPECS}) == 22
+def test_tools_with_distinct_icons():
+    n = len(TOOL_SPECS)
+    assert n == 24
+    assert len({s.icon for s in TOOL_SPECS}) == n and len({s.key for s in TOOL_SPECS}) == n
 
 
 def test_length_tools_are_flagged_and_labels_carry_no_unit():

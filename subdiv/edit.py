@@ -763,7 +763,7 @@ class Cage:
             raise ValueError("no quad touches that edge")
         return edges, faces, False
 
-    def loop_cut(self, a: int, b: int, whole: bool = True) -> dict:
+    def loop_cut(self, a: int, b: int, whole: bool = True, t: float = 0.5) -> dict:
         """Cut the whole ring of quads across edge ``a``-``b`` in two, joining the
         midpoints of the edges it crosses. Faces that are not quads at the
         end of the ring just gain the midpoint. Sharp edges stay sharp, and
@@ -773,11 +773,12 @@ class Cage:
         edges, ring, _closed = self.edge_ring(a, b) if whole else self._local_ring(a, b)
         ring_set = set(ring)
         mids = {}
+        self.last_mids = mids
         for (u, v) in edges:
             k = ekey(u, v)
             if k in mids:
                 continue
-            m = self._new_vert(_mul(_add(self.verts[u], self.verts[v]), 0.5))
+            m = self._new_vert(_add(self.verts[u], _mul(_sub(self.verts[v], self.verts[u]), t)))
             mids[k] = m
         # sharpness of each quad's four sides, before the edges are split
         rim = {}
