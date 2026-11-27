@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.5 (trial)
+- Handles can be hidden (Handles: Hidden). / Poignées masquables (Poignées : Masquées).
+- "Centre on origin" and "Set on the ground" move the whole piece. / « Centrer sur l'origine » et « Poser au sol » déplacent toute la pièce.
+- Zebra on the selected faces only. / Zébrures sur les faces sélectionnées seulement.
 - Convert: an imported OBJ made of parts (a container of groups) or loose faces now appears in "Convert group" and becomes one cage. / Convertir : un OBJ importé en plusieurs parties ou en faces libres apparaît dans « Convertir le groupe ».
 - Reference pictures are drawn behind the SubD bodies (option "Pictures behind the SubD bodies", on by default): the body shows in full whatever the picture's opacity. / Les photos passent derrière les corps SubD (option activée par défaut).
 - The SubD handles move (and rotate) the whole body when nothing is selected. / Sans sélection, les poignées déplacent (et pivotent) le corps entier.

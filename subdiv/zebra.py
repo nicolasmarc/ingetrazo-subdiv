@@ -44,19 +44,24 @@ def mesh_triangles(group):
     return P, corner_normals(P)
 
 
-def cage_triangles(cage, budget=60000, max_level=4):
-    """The cage smoothed as finely as ``budget`` triangles allow, as ``(P, N)``."""
+def cage_triangles(cage, budget=60000, max_level=4, with_source=False):
+    """The cage smoothed as finely as ``budget`` triangles allow, as ``(P, N)`` (and, with
+    ``with_source``, the cage face behind each triangle as a third array)."""
     lv = 1
     for k in range(max_level, 0, -1):
         if len(cage.faces) * (4 ** k) * 2 <= budget:
             lv = k
             break
-    verts, faces = cage.smooth(lv)
-    tris = []
-    for f in faces:
+    det = cage.smooth_detailed(lv, 0)
+    verts, faces, source = det.verts, det.faces, det.source
+    tris, src = [], []
+    for f, o in zip(faces, source):
         for k in range(1, len(f) - 1):
             tris.append((verts[f[0]], verts[f[k]], verts[f[k + 1]]))
+            src.append(o)
     P = np.array(tris, dtype=float)
+    if with_source:
+        return P, corner_normals(P), np.array(src, dtype=np.int64)
     return P, corner_normals(P)
 
 
@@ -122,6 +127,7 @@ class Zebra:
         self.panel = panel
         self.app = panel.app
         self.enabled = False
+        self.only_selected = False
         self.axis = "y"
         self.count = 12
         self._mesh = None            # (key, P, N)
@@ -133,9 +139,11 @@ class Zebra:
         self._timer.timeout.connect(self._compute)
 
     # ---- settings -----------------------------------------------------------------
-    def set(self, enabled=None, axis=None, count=None) -> None:
+    def set(self, enabled=None, axis=None, count=None, only_selected=None) -> None:
         if enabled is not None:
             self.enabled = bool(enabled)
+        if only_selected is not None:
+            self.only_selected = bool(only_selected)
         if axis is not None:
             self.axis = axis
         if count is not None:
@@ -154,7 +162,17 @@ class Zebra:
         g = self.panel.active_group()
         return (vp.width(), vp.height(), tuple(np.round(np.asarray(px), 1)),
                 tuple(np.round(np.asarray(py), 1)), getattr(g, "uid", None),
-                getattr(vp.scene, "version", 0), self.axis, self.count)
+                getattr(vp.scene, "version", 0), self.axis, self.count, self._chosen_faces())
+
+    def _chosen_faces(self):
+        """The selected cage faces when only those get stripes, else None."""
+        if not self.only_selected:
+            return None
+        try:
+            faces = {int(x[1]) for x in self.panel._sels() if x and x[0] == "f"}
+        except Exception:                                       # noqa: BLE001
+            faces = set()
+        return tuple(sorted(faces)) or None
 
     def draw(self, viewport, painter) -> None:
         if not self.enabled or self.panel.active_group() is None:
@@ -175,13 +193,15 @@ class Zebra:
                 from .panel import _state
                 st = _state(g)
                 if st is not None:
-                    data = cage_triangles(st[0])
+                    data = cage_triangles(st[0], with_source=True)
             except Exception:                                   # noqa: BLE001
                 log.exception("zebra cage")
             if data is None:
                 data = mesh_triangles(g)
-            self._mesh = (sig, *(data if data is not None else (None, None)))
-        return self._mesh[1], self._mesh[2]
+            if data is not None and len(data) == 2:
+                data = (*data, None)
+            self._mesh = (sig, *(data if data is not None else (None, None, None)))
+        return self._mesh[1], self._mesh[2], self._mesh[3]
 
     def _compute(self) -> None:
         try:
@@ -198,7 +218,7 @@ class Zebra:
         if g is None:
             self._img, self._key = None, key
             return
-        P, N = self._triangles(g)
+        P, N, SRC = self._triangles(g)
         if P is None:
             self._img, self._key = None, key
             return
@@ -235,6 +255,10 @@ class Zebra:
         hit = ids > 0
         ys, xs = np.nonzero(hit)
         t = ids[hit].astype(np.int64) - 1
+        chosen = self._chosen_faces()
+        if chosen is not None and SRC is not None:
+            keep = np.isin(SRC[t], np.array(chosen))
+            ys, xs, t = ys[keep], xs[keep], t[keep]
         # barycentric coordinates of each pixel centre in its triangle
         ax, ay = px[t, 0], py[t, 0]
         bx, by = px[t, 1], py[t, 1]

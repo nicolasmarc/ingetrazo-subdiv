@@ -365,6 +365,11 @@ class SubdPanel(QWidget):
         self.zebra_n.setPrefix(T("Stripes") + " ")
         zr.addWidget(self.zebra_n)
         lay.addLayout(zr)
+        self.zebra_sel = QCheckBox(T("Selected faces only"))
+        self.zebra_sel.setToolTip(T("Stripes only on the faces selected in the cage (Shift+click "
+                                    "adds faces); with no face selected, the whole piece."))
+        self.zebra_sel.toggled.connect(lambda on: self.zebra.set(only_selected=on))
+        lay.addWidget(self.zebra_sel)
         self.zebra_box.toggled.connect(lambda on: self.zebra.set(enabled=on))
         self.zebra_dir.currentIndexChanged.connect(
             lambda *_: self.zebra.set(axis=self.zebra_dir.currentData()))
@@ -449,6 +454,7 @@ class SubdPanel(QWidget):
         self.handles.addItem(T("Move + Rotate"), "both")
         self.handles.addItem(T("Move only"), "move")
         self.handles.addItem(T("Rotate only (protractor)"), "rotate")
+        self.handles.addItem(T("Hidden"), "none")
         self.handles.setToolTip(
             T("Move: drag a coloured tip to slide the selection along that axis.\n"
             "Rotate: drag a coloured ring to turn the selection around that axis "
@@ -457,6 +463,18 @@ class SubdPanel(QWidget):
         self.handles.currentIndexChanged.connect(lambda _i: self.app.viewport.update())
         hrow.addWidget(self.handles, 1)
         lay.addLayout(hrow)
+        prow2 = QHBoxLayout()
+        for text, tip, mode in (
+                ("Centre on origin", "Move the whole piece so that the middle of its bounding "
+                 "box sits on the origin.", "centre"),
+                ("Set on the ground", "Move the whole piece so that it is centred on the origin "
+                 "sideways and lengthways, and rests on the ground plane (lowest point at Z = 0).",
+                 "ground")):
+            b = QPushButton(T(text))
+            b.setToolTip(T(tip))
+            b.clicked.connect(lambda _c=False, m=mode: self.to_origin(m))
+            prow2.addWidget(b)
+        lay.addLayout(prow2)
         self._skin = None                    # (key, Skin) cache for picking on the skin
 
         main.addStretch(1)
@@ -1959,6 +1977,30 @@ class SubdPanel(QWidget):
             note += " " + T("The loose faces are still there: hide or erase them.")
         self._say(T("Converted: {n} faces, {k} sharp edges", n=len(cage.faces), k=creased) + note)
         self._sync()
+
+    def to_origin(self, mode="centre") -> None:
+        """Move the active piece: its bounding-box middle on the origin, or centred and
+        standing on the ground plane."""
+        g = self.active_group()
+        if g is None:
+            self._say(T("No SubD group to move"))
+            return
+        cage, levels, lines = _state(g)
+        if not cage.verts:
+            return
+        v = np.array(cage.verts, dtype=float)
+        lo, hi = v.min(axis=0), v.max(axis=0)
+        mid = 0.5 * (lo + hi)
+        d = -mid if mode == "centre" else np.array([-mid[0], -mid[1], -lo[2]])
+        if float(np.abs(d).max()) < 1e-12:
+            self._say(T("Already there"))
+            return
+        new = cage.copy()
+        new.verts = [(float(p[0] + d[0]), float(p[1] + d[1]), float(p[2] + d[2]))
+                     for p in new.verts]
+        self._commit(g, new, levels, lines)
+        self._say(T("Piece moved to the origin") if mode == "centre"
+                  else T("Piece set on the ground"))
 
     def update_look(self) -> None:
         g = self.active_group()
