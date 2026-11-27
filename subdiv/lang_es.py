@@ -685,6 +685,8 @@ ES = {
     'Add the sketch curves saved in another IngeTrazo document (.igz). The curves stay editable; nothing else is imported.': 'Añade las curvas de boceto guardadas en otro documento IngeTrazo (.igz). Las curvas siguen siendo editables; no se importa nada más.',
     'No sketch curves in {name}.': 'No hay curvas de boceto en {name}.',
     '{n} sketch curves imported.': '{n} curvas de boceto importadas.',
+    'Loose faces of the model ({n})': 'Caras sueltas del modelo ({n})',
+    'The loose faces are still there: hide or erase them.': 'Las caras sueltas siguen ahí: ocúltalas o bórralas.',
     "Reference images": "Imágenes de referencia",
     "Photos or plans placed on a view plane, to model over. Give each one its view and its real width.": "Fotos o planos colocados en un plano de vista, para modelar encima. Da a cada una su vista y su ancho real.",
     "Add image…": "Añadir imagen…",

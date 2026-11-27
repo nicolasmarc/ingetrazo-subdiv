@@ -331,6 +331,39 @@ def cage_from_mesh(mesh, max_faces: int = MAX_CAGE_FACES):
     return cage, holes
 
 
+def cage_from_loops(loops, max_faces: int = MAX_CAGE_FACES):
+    """Like :func:`cage_from_mesh`, from plain polygons: ``loops`` is a list of
+    ``(points, colour)`` with world points as (x, y, z). Points at the same place are
+    welded, so faces from several meshes join into one cage."""
+    index: dict = {}
+    verts: list = []
+    faces: list = []
+    colors: list = []
+    for pts, col in loops:
+        ids = []
+        for p in pts:
+            key = (round(p[0] * 1e6), round(p[1] * 1e6), round(p[2] * 1e6))
+            k = index.get(key)
+            if k is None:
+                k = index[key] = len(verts)
+                verts.append((float(p[0]), float(p[1]), float(p[2])))
+            if not ids or ids[-1] != k:
+                ids.append(k)
+        if len(ids) > 1 and ids[0] == ids[-1]:
+            ids.pop()
+        if len(set(ids)) < 3:
+            continue
+        faces.append(tuple(ids))
+        colors.append(tuple(col[:3]) if col else None)
+    if not faces:
+        raise ValueError(_T("That group has no faces to convert"))
+    if len(faces) > max_faces:
+        raise ValueError(_T('That group has {v0} faces: a cage should be coarse (under {max_faces}). Simplify it first.', v0=len(faces), max_faces=max_faces))
+    cage = Cage(verts, faces, None, colors)
+    cage.orient()
+    return cage, 0
+
+
 def triangle_count(cage: Cage, levels: int) -> int:
     """How many triangles the smoothed surface will have (without building it)."""
     if levels <= 0:

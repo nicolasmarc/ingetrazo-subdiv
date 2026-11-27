@@ -1299,8 +1299,13 @@ class SubdPanel(QWidget):
         keep = self.convertible.currentData()
         self.convertible.clear()
         for other in self.app.scene.groups:
-            if _state(other) is None and getattr(other, "xform", None) is None:
-                self.convertible.addItem(other.name, other.uid)
+            if _state(other) is None:
+                n = len(self._world_loops(other))
+                if n:
+                    self.convertible.addItem(f"{other.name} ({n})", other.uid)
+        loose = self._loose_loops()
+        if loose:
+            self.convertible.addItem(T("Loose faces of the model ({n})", n=len(loose)), "__loose__")
         j = self.convertible.findData(keep)
         if j >= 0:
             self.convertible.setCurrentIndex(j)
@@ -1896,23 +1901,62 @@ class SubdPanel(QWidget):
         self._say(T("Split into {n} separate SubD groups (Ctrl+Z to join them back)", n=len(news)))
         vp.update()
 
+    @staticmethod
+    def _mesh_loops(mesh, M=None):
+        out = []
+        for face in mesh.faces:
+            loop = face.loop
+            if len(loop) < 3:
+                continue
+            pts = []
+            for v in loop:
+                p = v.position
+                if M is not None:
+                    p = M.map(p)
+                pts.append((p.x(), p.y(), p.z()))
+            col = face.attrs.get("color") if getattr(face, "attrs", None) else None
+            out.append((pts, col))
+        return out
+
+    def _world_loops(self, g, M=None):
+        """The faces of a group and of every group nested in it, in world coordinates."""
+        xf = getattr(g, "xform", None)
+        if xf is not None:
+            M = xf if M is None else M * xf
+        out = []
+        mesh = getattr(g, "mesh", None)
+        if mesh is not None:
+            out += self._mesh_loops(mesh, M)
+        for kid in getattr(g, "children", None) or ():
+            out += self._world_loops(kid, M)
+        return out
+
+    def _loose_loops(self):
+        mesh = getattr(self.app.scene, "mesh", None)
+        return self._mesh_loops(mesh) if mesh is not None else []
+
     def convert(self) -> None:
         uid = self.convertible.currentData()
         g = next((x for x in self.app.scene.groups if x.uid == uid), None)
-        if g is None:
+        loose = uid == "__loose__"
+        if g is None and not loose:
             self._say(T("No group to convert: make or import one first"))
             return
         try:
-            cage, holes = subdiv_group.cage_from_mesh(g.mesh)
+            loops = self._loose_loops() if loose else self._world_loops(g)
+            cage, holes = subdiv_group.cage_from_loops(loops)
             angle = float(self.angle.value())
             creased = cage.crease_by_angle(angle, 4.0) if angle > 0 else 0
         except ValueError as exc:
             self._say(str(exc))
             return
         self.pending = None
-        self._commit(g, cage, int(self.levels.value()), self.lines.currentData())
+        self._commit(None if loose else g, cage, int(self.levels.value()),
+                     self.lines.currentData())
         self._clear_sel()
         note = T(" ({n} faces lost their holes)", n=holes) if holes else ""
+        if loose:
+            note += " " + T("The loose faces are still there: hide or erase them.")
         self._say(T("Converted: {n} faces, {k} sharp edges", n=len(cage.faces), k=creased) + note)
         self._sync()
 

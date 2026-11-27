@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5 (trial)
+- Convert: an imported OBJ made of parts (a container of groups) or loose faces now appears in "Convert group" and becomes one cage. / Convertir : un OBJ importé en plusieurs parties ou en faces libres apparaît dans « Convertir le groupe ».
 - Reference pictures are drawn behind the SubD bodies (option "Pictures behind the SubD bodies", on by default): the body shows in full whatever the picture's opacity. / Les photos passent derrière les corps SubD (option activée par défaut).
 - The SubD handles move (and rotate) the whole body when nothing is selected. / Sans sélection, les poignées déplacent (et pivotent) le corps entier.
 - Sketch: "Import sketches" adds the curves saved in another .igz. / Esquisse : importer les courbes d'un autre .igz.

@@ -685,6 +685,8 @@ FR = {
     'Add the sketch curves saved in another IngeTrazo document (.igz). The curves stay editable; nothing else is imported.': "Ajoute les courbes d'esquisse enregistrées dans un autre document IngeTrazo (.igz). Les courbes restent modifiables ; rien d'autre n'est importé.",
     'No sketch curves in {name}.': "Aucune courbe d'esquisse dans {name}.",
     '{n} sketch curves imported.': "{n} courbes d'esquisse importées.",
+    'Loose faces of the model ({n})': 'Faces libres du modèle ({n})',
+    'The loose faces are still there: hide or erase them.': 'Les faces libres sont toujours là : masque-les ou efface-les.',
     "Reference images": "Images de référence",
     "Photos or plans placed on a view plane, to model over. Give each one its view and its real width.": "Photos ou plans posés sur un plan de vue, pour modéliser par-dessus. Donne à chacune sa vue et sa largeur réelle.",
     "Add image…": "Ajouter une image…",
