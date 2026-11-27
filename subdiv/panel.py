@@ -707,6 +707,10 @@ class SubdPanel(QWidget):
         on the skin): the tools that suit it. A tool that takes a value asks for it
         in a small box at the cursor, so the panel is not needed."""
         vp = self.app.viewport
+        try:
+            self.sketch_panel.add_to_menu(menu)
+        except Exception:                                       # noqa: BLE001
+            log.exception("sketch menu")
         where = where or getattr(vp, "_context_pixel", None)
         if where is None:
             return
@@ -2764,6 +2768,8 @@ class _DragFilter(QObject):
                 self.panel.clear_hover()
             if t == QEvent.ContextMenu:
                 self.panel.clear_hover()
+                if sk is not None and sk.context_curve(ev):
+                    return True
                 return bool(self.panel.context_event(ev))
             if t == QEvent.MouseMove:
                 if not ev.buttons():

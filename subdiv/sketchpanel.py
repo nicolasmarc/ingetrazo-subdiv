@@ -100,6 +100,106 @@ def _icon(key) -> QIcon:
     return QIcon(pm)
 
 
+def _op_icon(key) -> QIcon:
+    from PySide6.QtGui import QPainterPath
+    pm = QPixmap(26, 26)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    dark = QPen(QColor(60, 60, 60), 1.6)
+    p.setPen(dark)
+    p.setBrush(Qt.NoBrush)
+    dots = []
+    if key == "offset":
+        p.drawPolyline([QPointF(3, 20), QPointF(3, 8), QPointF(15, 8)])
+        p.drawPolyline([QPointF(8, 20), QPointF(8, 13), QPointF(15, 13)])
+        p.drawPolyline([QPointF(13, 20), QPointF(13, 18), QPointF(15, 18)])
+        p.setPen(QPen(ORANGE, 1.6))
+        p.drawPolyline([QPointF(3, 4), QPointF(22, 4), QPointF(22, 20)])
+    elif key == "mirror":
+        p.setPen(QPen(ORANGE, 1.4, Qt.DashLine))
+        p.drawLine(13, 2, 13, 24)
+        p.setPen(dark)
+        p.drawPolygon([QPointF(3, 6), QPointF(11, 13), QPointF(3, 20)])
+        p.drawPolygon([QPointF(23, 6), QPointF(15, 13), QPointF(23, 20)])
+    elif key == "fillet":
+        path = QPainterPath(QPointF(4, 22))
+        path.lineTo(4, 12)
+        path.quadTo(4, 4, 12, 4)
+        path.lineTo(22, 4)
+        p.drawPath(path)
+        dots = [QPointF(4, 22), QPointF(22, 4)]
+    elif key == "chamfer":
+        p.drawPolyline([QPointF(4, 22), QPointF(4, 11), QPointF(11, 4), QPointF(22, 4)])
+        dots = [QPointF(4, 11), QPointF(11, 4)]
+    elif key == "cut_point":
+        p.drawLine(3, 13, 23, 13)
+        p.setPen(QPen(ORANGE, 1.8))
+        p.drawLine(9, 5, 17, 21)
+        dots = [QPointF(13, 13)]
+    elif key == "cut_plane":
+        p.drawPolyline([QPointF(3, 20), QPointF(10, 8), QPointF(23, 14)])
+        p.setPen(QPen(ORANGE, 1.4, Qt.DashLine))
+        p.drawLine(15, 2, 15, 24)
+    elif key == "cut_cross":
+        p.drawLine(3, 21, 23, 5)
+        p.drawLine(3, 5, 23, 21)
+        dots = [QPointF(13, 13)]
+    elif key == "weld":
+        p.drawLine(3, 18, 12, 13)
+        p.drawLine(14, 13, 23, 8)
+        dots = [QPointF(12, 13), QPointF(14, 13)]
+        p.setPen(QPen(ORANGE, 1.6))
+        p.drawEllipse(QPointF(13, 13), 5.5, 5.5)
+    elif key == "project":
+        p.drawPolygon([QPointF(5, 3), QPointF(21, 3), QPointF(21, 9), QPointF(5, 9)])
+        p.setPen(QPen(ORANGE, 1.6))
+        p.drawLine(13, 10, 13, 18)
+        p.drawLine(10, 15, 13, 18)
+        p.drawLine(16, 15, 13, 18)
+        p.setPen(dark)
+        p.drawLine(3, 22, 23, 22)
+    elif key == "fill":
+        p.setBrush(QColor(232, 112, 42, 90))
+        p.drawEllipse(QPointF(13, 13), 9, 9)
+    elif key == "extrude":
+        p.drawRect(3, 10, 13, 13)
+        p.drawPolyline([QPointF(3, 10), QPointF(9, 3), QPointF(22, 3), QPointF(22, 16), QPointF(16, 23)])
+        p.drawLine(16, 10, 22, 3)
+        p.setPen(QPen(ORANGE, 1.6))
+        p.drawRect(3, 10, 13, 13)
+    elif key == "loft":
+        p.drawEllipse(QPointF(13, 5), 8, 3)
+        p.drawEllipse(QPointF(13, 21), 5, 2.5)
+        p.drawLine(5, 5, 8, 21)
+        p.drawLine(21, 5, 18, 21)
+        p.setPen(QPen(ORANGE, 1.4))
+        p.drawEllipse(QPointF(13, 13), 6.5, 2.8)
+    elif key == "sweep":
+        path = QPainterPath(QPointF(4, 22))
+        path.cubicTo(QPointF(4, 8), QPointF(14, 20), QPointF(22, 6))
+        p.drawPath(path)
+        p.setPen(QPen(ORANGE, 1.6))
+        p.drawEllipse(QPointF(17, 11), 5, 2.5)
+    elif key == "revolve":
+        p.setPen(QPen(ORANGE, 1.4, Qt.DashLine))
+        p.drawLine(6, 2, 6, 24)
+        p.setPen(dark)
+        p.drawPolyline([QPointF(8, 4), QPointF(14, 9), QPointF(14, 18), QPointF(8, 22)])
+        p.drawArc(2, 4, 24, 18, -60 * 16, 120 * 16)
+    elif key == "delete":
+        p.setPen(QPen(QColor(190, 40, 40), 2.2))
+        p.drawLine(6, 6, 20, 20)
+        p.drawLine(20, 6, 6, 20)
+    p.setPen(Qt.NoPen)
+    p.setBrush(ORANGE)
+    for q in dots:
+        p.drawEllipse(q, 2.2, 2.2)
+    p.end()
+    return QIcon(pm)
+
+
+
 class SketchPanel(QWidget):
     def __init__(self, panel) -> None:
         super().__init__()
@@ -117,6 +217,7 @@ class SketchPanel(QWidget):
         self._last_scale = self._scale()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
         row = QHBoxLayout()
         row.addWidget(QLabel(T("Plane")))
         self.view = QComboBox()
@@ -129,178 +230,221 @@ class SketchPanel(QWidget):
         self.offset.valueChanged.connect(lambda *_: self.app.viewport.update())
         row.addWidget(self.offset, 1)
         lay.addLayout(row)
-        grid = QGridLayout()
-        grid.setSpacing(2)
+        row = QHBoxLayout()
+        row.setSpacing(1)
         self.btns = {}
-        for i, (key, label, hint) in enumerate(TOOLS):
+        for key, label, hint in TOOLS:
             b = QToolButton()
             b.setCheckable(True)
             b.setIcon(_icon(key))
-            b.setIconSize(QSize(26, 26))
-            b.setFixedSize(34, 34)
+            b.setIconSize(QSize(24, 24))
+            b.setFixedSize(30, 30)
             b.setAutoRaise(True)
             b.setToolTip(f"{T(label)} — {T(hint)}")
             b.clicked.connect(lambda _c=False, k=key: self.choose(k))
-            grid.addWidget(b, i // 5, i % 5)
+            row.addWidget(b)
             self.btns[key] = b
-        lay.addLayout(grid)
+        row.addStretch(1)
+        lay.addLayout(row)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         lay.addWidget(self.hint)
-        row = QHBoxLayout()
-        row.addWidget(QLabel(T("Segments in a circle")))
-        self.seg = QSpinBox()
-        self.seg.setRange(8, 360)
-        self.seg.setValue(24)
-        self.seg.setToolTip(T("A circle is cut into this many straight segments."))
-        row.addWidget(self.seg)
-        row.addWidget(QLabel(T("Polygon sides")))
-        self.sides = QSpinBox()
-        self.sides.setRange(3, 64)
-        self.sides.setValue(6)
-        row.addWidget(self.sides)
-        lay.addLayout(row)
 
         # ---- the curves ----
         self.list = QListWidget()
-        self.list.setMaximumHeight(96)
+        self.list.setMaximumHeight(70)
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.setToolTip(T("Ctrl-click or Shift-click several curves to loft or sweep them."))
         self.list.currentRowChanged.connect(self._list_pick)
         lay.addWidget(self.list)
         self.info = QLabel()
         lay.addWidget(self.info)
-        row = QHBoxLayout()
-        row.addWidget(QLabel(T("Points")))
+
+        # ---- the values (folded): they are also asked at the cursor ----
+        self.values_toggle = QToolButton()
+        self.values_toggle.setText(T("Values"))
+        self.values_toggle.setCheckable(True)
+        self.values_toggle.setArrowType(Qt.RightArrow)
+        self.values_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.values_toggle.setAutoRaise(True)
+        self.values_toggle.toggled.connect(self._fold_values)
+        lay.addWidget(self.values_toggle)
+        self.values_box = QWidget()
+        g = QGridLayout(self.values_box)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setSpacing(3)
         self.npts = QSpinBox()
         self.npts.setRange(2, 2000)
         self.npts.setKeyboardTracking(False)
         self.npts.setToolTip(T("Number of points of the selected curve: they are spread evenly "
                                "along it."))
         self.npts.valueChanged.connect(self._points_changed)
-        row.addWidget(self.npts)
-        self.del_btn = QPushButton(T("Delete curve"))
-        self.del_btn.clicked.connect(self.delete_selected)
-        row.addWidget(self.del_btn)
-        lay.addLayout(row)
-
-        # ---- operations on the selected curve ----
-        g = QGridLayout()
-        g.setSpacing(3)
         self.off_d = self._len_spin(0.05, signed=True)
-        g.addWidget(self._btn("Offset", self.op_offset,
-                              "Parallel copy of the selected curve at this distance "
-                              "(outward for a closed shape; negative: inward)."), 0, 0)
-        g.addWidget(self.off_d, 0, 1)
+        self.fil_r = self._len_spin(0.05)
+        self.weld_tol = self._len_spin(0.002)
+        self.cut_val = self._len_spin(0.0, signed=True)
+        self.ext_d = self._len_spin(0.5, signed=True)
         self.mir_axis = QComboBox()
         for k, lab in enumerate(("X = 0", "Y = 0", "Z = 0")):
             self.mir_axis.addItem(lab, k)
         self.mir_axis.setCurrentIndex(1)
-        g.addWidget(self._btn("Mirror", self.op_mirror,
-                              "Copy of the selected curve reflected through this plane."), 1, 0)
-        g.addWidget(self.mir_axis, 1, 1)
-        self.fil_r = self._len_spin(0.05)
-        g.addWidget(self._btn("Fillet", self.op_fillet,
-                              "Round the selected point (Move points tool), or every sharp "
-                              "corner of the selected curve, with this radius."), 2, 0)
-        g.addWidget(self.fil_r, 2, 1)
-        g.addWidget(self._btn("Chamfer", self.op_chamfer,
-                              "Cut the selected point, or every sharp corner, at this "
-                              "distance."), 3, 0)
-        g.addWidget(self._btn("Cut at point", self.op_cut_point,
-                              "Cut the selected curve in two at the selected point."), 3, 1)
         self.cut_axis = QComboBox()
         for k, lab in enumerate(("X =", "Y =", "Z =")):
             self.cut_axis.addItem(lab, k)
-        self.cut_val = self._len_spin(0.0, signed=True)
-        g.addWidget(self._btn("Cut at plane", self.op_cut_plane,
-                              "Cut the selected curve where it crosses this plane."), 4, 0)
-        h = QHBoxLayout()
-        h.addWidget(self.cut_axis)
-        h.addWidget(self.cut_val)
-        g.addLayout(h, 4, 1)
-        g.addWidget(self._btn("Cut at crossings", self.op_cut_cross,
-                              "Cut the selected curve and the curves it crosses, on the same "
-                              "plane, at the crossing points."), 5, 0, 1, 2)
-        self.weld_tol = self._len_spin(0.002)
-        g.addWidget(self._btn("Weld", self.op_weld,
-                              "Join the selected curve to the curves whose ends are within "
-                              "this distance of its own."), 6, 0)
-        g.addWidget(self.weld_tol, 6, 1)
-        g.addWidget(self._btn("Project onto the plane", self.op_project,
-                              "Copy of the selected curve flattened onto the working plane "
-                              "chosen above."), 7, 0, 1, 2)
-        lay.addLayout(g)
-
-        # ---- to SubD ----
-        lay.addWidget(QLabel(T("Make a SubD from the selected curve(s)")))
-        row = QHBoxLayout()
-        row.addWidget(QLabel(T("Distance")))
-        self.ext_d = self._len_spin(0.5, signed=True)
-        row.addWidget(self.ext_d)
-        row.addWidget(QLabel(T("Segments")))
+        self.seg = QSpinBox()
+        self.seg.setRange(8, 360)
+        self.seg.setValue(24)
+        self.seg.setToolTip(T("A circle is cut into this many straight segments."))
+        self.sides = QSpinBox()
+        self.sides.setRange(3, 64)
+        self.sides.setValue(6)
         self.ext_n = QSpinBox()
         self.ext_n.setRange(1, 64)
         self.ext_n.setValue(1)
-        row.addWidget(self.ext_n)
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(QLabel(T("Direction")))
         self.ext_dir = QComboBox()
         for lab, k in (("Plane normal", -1), ("X axis", 0), ("Y axis", 1), ("Z axis", 2)):
             self.ext_dir.addItem(T(lab), k)
-        row.addWidget(self.ext_dir, 1)
         self.both = QCheckBox(T("Both sides"))
-        row.addWidget(self.both)
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(QLabel(T("Size at the end (%)")))
         self.taper = QSpinBox()
         self.taper.setRange(1, 500)
         self.taper.setValue(100)
         self.taper.setToolTip(T("100 keeps the shape; less narrows it towards the far end."))
-        row.addWidget(self.taper)
         self.caps = QCheckBox(T("Close the ends"))
         self.caps.setChecked(True)
-        row.addWidget(self.caps)
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(self._btn("Fill", self.make_fill,
-                                "A flat SubD face inside the closed selected curve."))
-        row.addWidget(self._btn("Extrude", self.make_extrude,
-                                "Extrude the selected curve by this distance: a closed block, "
-                                "or an open band without the ends."))
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(self._btn("Loft", self.make_loft,
-                                "A smooth surface through the selected curves, in order along "
-                                "the direction they are spread in (use Segments between them)."))
-        row.addWidget(self._btn("Sweep", self.make_sweep,
-                                "Carry the selected closed curve (profile) along the other "
-                                "selected curve (path)."))
-        lay.addLayout(row)
-        row = QHBoxLayout()
         self.rev_axis = QComboBox()
         for k, lab in enumerate(("Around X", "Around Y", "Around Z")):
             self.rev_axis.addItem(T(lab), k)
         self.rev_axis.setCurrentIndex(2)
-        row.addWidget(self.rev_axis)
         self.rev_angle = QSpinBox()
         self.rev_angle.setRange(1, 360)
         self.rev_angle.setValue(360)
         self.rev_angle.setSuffix(" °")
-        row.addWidget(self.rev_angle)
         self.rev_n = QSpinBox()
         self.rev_n.setRange(3, 96)
         self.rev_n.setValue(12)
         self.rev_n.setToolTip(T("Segments around the axis."))
-        row.addWidget(self.rev_n)
-        lay.addLayout(row)
-        lay.addWidget(self._btn("Revolve", self.make_revolve,
-                                "Turn the selected curve around a world axis through the "
-                                "origin (a wheel, a rim, a body of revolution)."))
+        cells = [
+            ("Points", self.npts), ("Offset", self.off_d), ("Fillet", self.fil_r),
+            ("Weld", self.weld_tol), ("Mirror", self.mir_axis), ("Cut at plane", self.cut_axis),
+            ("", self.cut_val), ("Segments in a circle", self.seg), ("Polygon sides", self.sides),
+            ("Distance", self.ext_d), ("Segments", self.ext_n), ("Direction", self.ext_dir),
+            ("Size at the end (%)", self.taper), ("", self.both), ("", self.caps),
+            ("Revolve", self.rev_axis), ("", self.rev_angle), ("", self.rev_n),
+        ]
+        for i, (lab, w) in enumerate(cells):
+            r, c = divmod(i, 2)
+            cell = QWidget()
+            h = QHBoxLayout(cell)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(3)
+            if lab:
+                h.addWidget(QLabel(T(lab)))
+            h.addWidget(w, 1)
+            g.addWidget(cell, r, c)
+        self.values_box.setVisible(False)
+        lay.addWidget(self.values_box)
+
+        # ---- the operations, as icons ----
+        self.ops = {}
+        for key, label, tip, fn, ask in self._op_table():
+            self.ops[key] = (label, tip, fn, ask)
+        lay.addWidget(QLabel(T("Edit the selected curve")))
+        lay.addLayout(self._icon_row(("offset", "mirror", "fillet", "chamfer", "cut_point",
+                                      "cut_plane", "cut_cross", "weld", "project", "delete")))
+        lay.addWidget(QLabel(T("Make a SubD from the selected curve(s)")))
+        lay.addLayout(self._icon_row(("fill", "extrude", "loft", "sweep", "revolve")))
         self.units_changed()
         self._sync_ui()
+
+    # ---- the operations table, the icon rows and the values asked at the cursor ----------
+    def _op_table(self):
+        return (
+            ("offset", "Offset", "Parallel copy of the selected curve at this distance "
+             "(outward for a closed shape; negative: inward).", self.op_offset,
+             ("Distance", "off_d")),
+            ("mirror", "Mirror", "Copy of the selected curve reflected through a plane "
+             "(X = 0, Y = 0 or Z = 0: see Values).", self.op_mirror, None),
+            ("fillet", "Fillet", "Round the selected point (Move points tool), or every sharp "
+             "corner of the selected curve.", self.op_fillet, ("Radius", "fil_r")),
+            ("chamfer", "Chamfer", "Cut the selected point, or every sharp corner.",
+             self.op_chamfer, ("Distance", "fil_r")),
+            ("cut_point", "Cut at point", "Cut the selected curve in two at the selected "
+             "point.", self.op_cut_point, None),
+            ("cut_plane", "Cut at plane", "Cut the selected curve where it crosses a plane "
+             "(axis and position: see Values).", self.op_cut_plane, ("Position", "cut_val")),
+            ("cut_cross", "Cut at crossings", "Cut the selected curve and the curves it "
+             "crosses, on the same plane, at the crossing points.", self.op_cut_cross, None),
+            ("weld", "Weld", "Join the selected curve to the curves whose ends are within "
+             "this distance of its own.", self.op_weld, ("Distance", "weld_tol")),
+            ("project", "Project onto the plane", "Copy of the selected curve flattened onto "
+             "the working plane chosen above.", self.op_project, None),
+            ("delete", "Delete curve", "Delete the selected curve.", self.delete_selected, None),
+            ("fill", "Fill", "A flat SubD face inside the closed selected curve.",
+             self.make_fill, None),
+            ("extrude", "Extrude", "Extrude the selected curve by this distance: a closed "
+             "block, or an open band without the ends.", self.make_extrude,
+             ("Distance", "ext_d")),
+            ("loft", "Loft", "A smooth surface through the selected curves, in order along "
+             "the direction they are spread in (use Segments between them).",
+             self.make_loft, None),
+            ("sweep", "Sweep", "Carry the selected closed curve (profile) along the other "
+             "selected curve (path).", self.make_sweep, None),
+            ("revolve", "Revolve", "Turn the selected curve around a world axis through the "
+             "origin (a wheel, a rim, a body of revolution).", self.make_revolve, None),
+        )
+
+    def _icon_row(self, keys) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(1)
+        for key in keys:
+            label, tip, _fn, _ask = self.ops[key]
+            b = QToolButton()
+            b.setIcon(_op_icon(key))
+            b.setIconSize(QSize(24, 24))
+            b.setFixedSize(30, 30)
+            b.setAutoRaise(True)
+            b.setToolTip(f"{T(label)} — {T(tip)}")
+            b.clicked.connect(lambda _c=False, k=key: self.trigger(k))
+            row.addWidget(b)
+        row.addStretch(1)
+        return row
+
+    def _fold_values(self, shown) -> None:
+        self.values_box.setVisible(shown)
+        self.values_toggle.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
+
+    def _ask(self, title, spin) -> bool:
+        """A small box at the cursor to type a length; Enter validates, Esc leaves."""
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QDialog
+        dlg = QDialog(self.app.viewport, Qt.Popup)
+        h = QHBoxLayout(dlg)
+        h.setContentsMargins(6, 4, 6, 4)
+        h.addWidget(QLabel(T(title)))
+        sb = QDoubleSpinBox()
+        sb.setRange(spin.minimum(), spin.maximum())
+        sb.setDecimals(spin.decimals())
+        sb.setSuffix(spin.suffix())
+        sb.setValue(spin.value())
+        sb.setKeyboardTracking(False)
+        sb.editingFinished.connect(dlg.accept)
+        h.addWidget(sb)
+        dlg.move(QCursor.pos())
+        sb.setFocus()
+        sb.selectAll()
+        if dlg.exec():
+            spin.setValue(sb.value())
+            return True
+        return False
+
+    def trigger(self, key) -> None:
+        """Run an operation (icon or right-click menu), asking for its value first."""
+        label, _tip, fn, ask = self.ops[key]
+        if ask is not None:
+            title, name = ask
+            if not self._ask(title, getattr(self, name)):
+                return
+        self._run(fn)
 
     # ---- small helpers -------------------------------------------------------------
     def _btn(self, text, fn, tip) -> QPushButton:
@@ -813,10 +957,12 @@ class SketchPanel(QWidget):
     def press(self, ev, dbl=False) -> bool:
         if not self._usable() or ev.button() != Qt.LeftButton:
             return False
-        if ev.modifiers() & (Qt.AltModifier | Qt.ControlModifier):
+        if ev.modifiers() & Qt.AltModifier:
             return False
         if self.tool == "edit":
             return self._press_edit(ev, False)
+        if ev.modifiers() & Qt.ControlModifier:
+            return False
         uv, snapped = self._point_at(ev, bool(ev.modifiers() & Qt.ShiftModifier))
         if uv is None:
             return True
@@ -843,7 +989,7 @@ class SketchPanel(QWidget):
         or on the selected curve, drags it, when no cage handle is under the mouse."""
         if not self.curves or self.tool is not None or ev.button() != Qt.LeftButton:
             return False
-        if ev.modifiers() or not self._select_tool():
+        if (ev.modifiers() & ~Qt.ControlModifier) or not self._select_tool():
             return False
         return self._press_edit(ev, True)
 
@@ -894,6 +1040,8 @@ class SketchPanel(QWidget):
         if self.tool in ("poly", "spline") and self.pts:
             self.finish()
             return True
+        if not self.pts:
+            return self.context_curve(ev)
         return False
 
     # ---- making curves -----------------------------------------------------------------
@@ -967,6 +1115,16 @@ class SketchPanel(QWidget):
 
     def _press_edit(self, ev, passive) -> bool:
         pos = ev.position()
+        if ev.modifiers() & Qt.ControlModifier:             # Ctrl-click: add / remove a curve
+            hit = self._hit_curve(pos.x(), pos.y())
+            if hit is None:
+                return False
+            row = self.curves.index(hit[0])
+            it = self.list.item(row)
+            it.setSelected(not it.isSelected())
+            self.sel = hit[0]["id"]
+            self.app.viewport.update()
+            return True
         best = None
         for c in self.curves:
             P = np.array(self._edit_pts(c))
@@ -1048,6 +1206,141 @@ class SketchPanel(QWidget):
         d["moved"] = True
         vp.update()
         return True
+
+    # ---- right click --------------------------------------------------------------------
+    def _hit_curve(self, x, y):
+        """(curve, vertex index or None, segment index, t) of the curve under the pixel."""
+        best = None
+        for c in self.curves:
+            P = np.array(c["pts"])
+            px, py, fr = self.app.world_to_pixels(P)
+            d = np.where(np.asarray(fr), np.hypot(np.asarray(px) - x, np.asarray(py) - y), np.inf)
+            i = int(np.argmin(d))
+            if d[i] <= 10.0 and (best is None or d[i] < best[0]):
+                best = (d[i], c, i, max(0, i - 1) if not c.get("closed") and i == len(P) - 1 else i, 0.0)
+        if best is not None:
+            return best[1], best[2], best[3], best[4]
+        for c in self.curves:
+            n = len(c["pts"])
+            for k, (a, b) in enumerate(sketch.segments(c)):
+                px, py, fr = self.app.world_to_pixels(np.array([a, b]))
+                if not bool(np.all(fr)):
+                    continue
+                ax, ay, bx, by = float(px[0]), float(py[0]), float(px[1]), float(py[1])
+                dx, dy = bx - ax, by - ay
+                L2 = dx * dx + dy * dy
+                t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L2))
+                if math.hypot(x - (ax + t * dx), y - (ay + t * dy)) <= 7.0:
+                    return c, None, k, t
+        return None
+
+    def context_curve(self, ev) -> bool:
+        """Right click on a sketch curve: its menu (the model's own menu is left alone
+        everywhere else)."""
+        if not self.curves or not self._select_tool():
+            return False
+        pos = ev.pos()
+        hit = self._hit_curve(float(pos.x()), float(pos.y()))
+        if hit is None:
+            return False
+        c, vtx, seg, t = hit
+        if not self.list.item(self.curves.index(c)).isSelected():
+            self.list.clearSelection()
+        self.sel = c["id"]
+        self.sel_pt = vtx
+        self._cut_at = (c["id"], vtx, seg, t)
+        self._fill_list()
+        row = self.curves.index(c)
+        self.list.item(row).setSelected(True)
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self.app.viewport)
+        self.fill_menu(menu)
+        self.app.viewport.update()
+        menu.exec(ev.globalPos())
+        return True
+
+    def _act(self, menu, key, text=None):
+        label, tip, _fn, ask = self.ops[key]
+        a = menu.addAction(_op_icon(key), T(text or label) + ("…" if ask else ""))
+        a.setToolTip(T(tip))
+        from PySide6.QtCore import QTimer
+        a.triggered.connect(lambda _c=False, k=key: QTimer.singleShot(0, lambda: self.trigger(k)))
+        return a
+
+    def _sub(self, menu, key, title, items, combo):
+        """A submenu whose entries set ``combo`` to an item, then run operation ``key``."""
+        from PySide6.QtCore import QTimer
+        sm = menu.addMenu(_op_icon(key), T(title))
+        for i, lab in enumerate(items):
+            act = sm.addAction(lab)
+            act.triggered.connect(lambda _c=False, i=i: (combo.setCurrentIndex(i),
+                                                         QTimer.singleShot(0, lambda: self.trigger(key))))
+
+    def fill_menu(self, menu) -> None:
+        """The curve operations, as a right-click menu."""
+        from PySide6.QtCore import QTimer
+        self._act(menu, "offset")
+        self._sub(menu, "mirror", "Mirror", ("X = 0", "Y = 0", "Z = 0"), self.mir_axis)
+        self._act(menu, "fillet")
+        self._act(menu, "chamfer")
+        menu.addSeparator()
+        a = menu.addAction(_op_icon("cut_point"), T("Cut here"))
+        a.triggered.connect(lambda _c=False: QTimer.singleShot(0, lambda: self._run(self.op_cut_here)))
+        self._sub(menu, "cut_plane", "Cut at plane", ("X =", "Y =", "Z ="), self.cut_axis)
+        self._act(menu, "cut_cross")
+        self._act(menu, "weld")
+        self._act(menu, "project")
+        a = menu.addAction(T("Number of points…"))
+        a.triggered.connect(lambda _c=False: QTimer.singleShot(0, self._ask_points))
+        menu.addSeparator()
+        self._act(menu, "fill")
+        self._act(menu, "extrude")
+        self._act(menu, "loft")
+        self._act(menu, "sweep")
+        self._sub(menu, "revolve", "Revolve", ("Around X", "Around Y", "Around Z"), self.rev_axis)
+        menu.addSeparator()
+        self._act(menu, "delete")
+
+    def add_to_menu(self, menu) -> None:
+        """The host's right-click menu: a Sketch submenu (tools to draw, and the curve
+        operations when a curve is selected)."""
+        from PySide6.QtCore import QTimer
+        sm = menu.addMenu(T("Sketch"))
+        for key, label, _hint in TOOLS:
+            a = sm.addAction(_icon(key), T(label))
+            a.setCheckable(True)
+            a.setChecked(self.tool == key)
+            a.triggered.connect(lambda _c=False, k=key: QTimer.singleShot(0, lambda: self.choose(k)))
+        if self._sel() is not None:
+            sm.addSeparator()
+            self.fill_menu(sm)
+        menu.addSeparator()
+
+    def _ask_points(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        c = self._sel()
+        if c is None:
+            return
+        n, ok = QInputDialog.getInt(self.app.viewport, T("Points"), T("Points"),
+                                    len(c["pts"]), 2, 2000)
+        if ok:
+            self.npts.setValue(n)
+
+    def op_cut_here(self) -> None:
+        c = self._need()
+        cut = getattr(self, "_cut_at", None)
+        if c is None or cut is None or cut[0] != c["id"]:
+            self.panel.status.setText(T("Right-click the curve where it must be cut."))
+            return
+        _cid, vtx, seg, t = cut
+        closed = c.get("closed", False)
+        if vtx is not None:
+            parts = sketch.cut_at_vertices(c["pts"], closed, [vtx])
+        else:
+            parts = sketch.split_at_hits(c["pts"], closed, [(seg, t)])
+        if len(parts) < 2 and not closed:
+            return
+        self._replace(c["id"], self._pieces(c, parts))
 
     # ---- drawing -------------------------------------------------------------------------
     def draw(self, viewport, painter) -> None:

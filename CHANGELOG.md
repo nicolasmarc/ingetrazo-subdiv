@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Sketch panel made compact: icon buttons for every operation, values folded (and asked in a small box at the cursor); right-click on a curve gives its menu (offset, mirror, fillet, chamfer, cut here / at plane / at crossings, weld, project, points, fill, extrude, loft, sweep, revolve, delete); Sketch submenu in the model's right-click menu; Ctrl-click picks several curves.
+
 - Curves to SubD, full set: extrude (plane normal or X / Y / Z, both sides, taper, several curves at once), loft through several curves, sweep a profile along a path, revolve around a world axis, fill.
 
 - Sketch palette, second round: ellipse, regular polygon, control-point curve; number of points of the selected curve; offset, mirror, fillet, chamfer, cut at point / plane / crossings, weld, project; Fill and Extrude a curve into a SubD cage (closed block or open band); the SubD move now also grabs sketch points and curves.
