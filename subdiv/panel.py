@@ -344,6 +344,32 @@ class SubdPanel(QWidget):
         self.ref_panel = RefPanel(self)
         lay.addWidget(self.ref_panel)
 
+        lay = self._section(main, T("Analysis"))
+        from .zebra import Zebra
+        self.zebra = Zebra(self)
+        self.zebra_box = QCheckBox(T("Zebra stripes"))
+        self.zebra_box.setToolTip(T("Black and white stripes mirrored on the piece: stripes "
+                                    "that run on smoothly across a join show continuity; a "
+                                    "kink or a jump shows a crease or a gap. Redrawn when the "
+                                    "camera stops."))
+        lay.addWidget(self.zebra_box)
+        zr = QHBoxLayout()
+        self.zebra_dir = QComboBox()
+        for lab, k in (("Stripes across (Y)", "y"), ("Stripes along (X)", "x"),
+                       ("Stripes up (Z)", "z")):
+            self.zebra_dir.addItem(T(lab), k)
+        zr.addWidget(self.zebra_dir, 1)
+        self.zebra_n = QSpinBox()
+        self.zebra_n.setRange(2, 80)
+        self.zebra_n.setValue(16)
+        self.zebra_n.setPrefix(T("Stripes") + " ")
+        zr.addWidget(self.zebra_n)
+        lay.addLayout(zr)
+        self.zebra_box.toggled.connect(lambda on: self.zebra.set(enabled=on))
+        self.zebra_dir.currentIndexChanged.connect(
+            lambda *_: self.zebra.set(axis=self.zebra_dir.currentData()))
+        self.zebra_n.valueChanged.connect(lambda v: self.zebra.set(count=v))
+
         lay = self._section(main, T("Smoothing, finish, handles"))
         self.menu_only = QCheckBox(T("Right-click: SubD tools only"))
         self.menu_only.setChecked(True)
@@ -2130,6 +2156,9 @@ class SubdPanel(QWidget):
         rp = getattr(self, "ref_panel", None)
         if rp is not None:
             rp.draw(viewport, painter)            # the pictures lie behind everything else
+        zb = getattr(self, "zebra", None)
+        if zb is not None:
+            zb.draw(viewport, painter)
         sk = getattr(self, "sketch_panel", None)
         if sk is not None:
             sk.draw(viewport, painter)

@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Zebra stripes (Analysis section): black and white stripes mirrored on the SubD piece to check the continuity of surfaces; direction X / Y / Z and number of stripes; redrawn when the camera stops.
+
 - Bridge / Drill: a tube between two facing faces (or openings) with Rings, Tube % (collar), Curved, and faces with different numbers of sides matched; works between two SubD bodies (Shift+click). New tools Loops (N evenly spaced edge loops) and Delete loop.
 
 - Sketch panel made compact: icon buttons for every operation, values folded (and asked in a small box at the cursor); right-click on a curve gives its menu (offset, mirror, fillet, chamfer, cut here / at plane / at crossings, weld, project, points, fill, extrude, loft, sweep, revolve, delete); Sketch submenu in the model's right-click menu; Ctrl-click picks several curves.

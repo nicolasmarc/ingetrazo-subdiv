@@ -1,0 +1,255 @@
+"""Zebra stripes: a surface analysis to check how smoothly surfaces join.
+
+The SubD piece is painted with black and white stripes that mirror a striped room, as seen
+from the camera. Where two patches meet with the same tangent (G1) the stripes run on without
+a kink; a kink or a jump shows a crease or a gap in the continuity; stripes that bend sharply
+show a sudden change of curvature.
+
+The picture is made in software from the piece's smoothed mesh (a painter's-order id image,
+then the reflection of the view ray at every pixel) and drawn over the viewport, so it needs no
+change to the host's renderer. It is redone a moment after the camera stops.
+"""
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+from PySide6.QtCore import QRectF, QTimer, Qt
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPolygonF
+from PySide6.QtCore import QPointF
+
+log = logging.getLogger(__name__)
+
+AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+CREASE_DEG = 35.0           # across an edge sharper than this the normals are not blended
+
+
+def mesh_triangles(group):
+    """The group's mesh as ``(P, N)``: world corners (T, 3, 3) and per-corner normals
+    (T, 3, 3) blended only across soft edges, or ``None``."""
+    mesh = getattr(group, "mesh", None)
+    if mesh is None:
+        return None
+    pos, tris = {}, []
+    for face in mesh.faces:
+        loop = [v.position for v in face.loop]
+        if len(loop) < 3:
+            continue
+        pts = [(p.x(), p.y(), p.z()) for p in loop]
+        for k in range(1, len(pts) - 1):                      # a fan
+            tris.append((pts[0], pts[k], pts[k + 1]))
+    if not tris:
+        return None
+    P = np.array(tris, dtype=float)
+    return P, corner_normals(P)
+
+
+def cage_triangles(cage, budget=60000, max_level=4):
+    """The cage smoothed as finely as ``budget`` triangles allow, as ``(P, N)``."""
+    lv = 1
+    for k in range(max_level, 0, -1):
+        if len(cage.faces) * (4 ** k) * 2 <= budget:
+            lv = k
+            break
+    verts, faces = cage.smooth(lv)
+    tris = []
+    for f in faces:
+        for k in range(1, len(f) - 1):
+            tris.append((verts[f[0]], verts[f[k]], verts[f[k + 1]]))
+    P = np.array(tris, dtype=float)
+    return P, corner_normals(P)
+
+
+def corner_normals(P, crease_deg=CREASE_DEG):
+    T = len(P)
+    e1, e2 = P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]
+    fn = np.cross(e1, e2)                                    # area-weighted
+    ln = np.linalg.norm(fn, axis=1)
+    fu = fn / np.maximum(ln, 1e-18)[:, None]
+    flat = P.reshape(-1, 3)
+    key = np.round(flat * 1e5).astype(np.int64)
+    _u, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    face_of = np.repeat(np.arange(T), 3)
+    order = np.argsort(inv, kind="stable")
+    sorted_v = inv[order]
+    cuts = np.flatnonzero(np.diff(sorted_v)) + 1
+    cos = np.cos(np.radians(crease_deg))
+    out = np.zeros((T * 3, 3))
+    for grp in np.split(order, cuts):
+        fs = face_of[grp]
+        F = fu[fs]
+        M = (F @ F.T) > cos
+        out[grp] = M @ fn[fs]
+    n = np.linalg.norm(out, axis=1)
+    out = out / np.maximum(n, 1e-18)[:, None]
+    bad = n < 1e-18
+    if bad.any():
+        out[bad] = fu[face_of[bad]]
+    return out.reshape(T, 3, 3)
+
+
+def stripe_colour(refl, axis, count):
+    """Black (0) or white (1) per reflected direction: ``count`` stripes across the
+    range of the reflection along ``axis``."""
+    u = refl @ np.asarray(axis, dtype=float)
+    return (np.floor((u * 0.5 + 0.5) * count) % 2).astype(np.uint8)
+
+
+def reflect(view, n):
+    d = np.sum(view * n, axis=1, keepdims=True)
+    return view - 2.0 * d * n
+
+
+class Zebra:
+    def __init__(self, panel) -> None:
+        self.panel = panel
+        self.app = panel.app
+        self.enabled = False
+        self.axis = "y"
+        self.count = 16
+        self._mesh = None            # (key, P, N)
+        self._img = None
+        self._key = None
+        self._timer = QTimer()
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(140)
+        self._timer.timeout.connect(self._compute)
+
+    # ---- settings -----------------------------------------------------------------
+    def set(self, enabled=None, axis=None, count=None) -> None:
+        if enabled is not None:
+            self.enabled = bool(enabled)
+        if axis is not None:
+            self.axis = axis
+        if count is not None:
+            self.count = int(count)
+        self._key = None
+        self._img = None
+        if self.enabled:
+            self._compute()
+        self.app.viewport.update()
+
+    # ---- drawing ------------------------------------------------------------------
+    def _view_key(self):
+        vp = self.app.viewport
+        pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+        px, py, _f = self.app.world_to_pixels(pts)
+        g = self.panel.active_group()
+        return (vp.width(), vp.height(), tuple(np.round(np.asarray(px), 1)),
+                tuple(np.round(np.asarray(py), 1)), getattr(g, "uid", None),
+                getattr(vp.scene, "version", 0), self.axis, self.count)
+
+    def draw(self, viewport, painter) -> None:
+        if not self.enabled or self.panel.active_group() is None:
+            return
+        key = self._view_key()
+        if key != self._key:
+            self._timer.start()                       # redo once the camera rests
+            return
+        if self._img is not None:
+            painter.drawImage(QRectF(0, 0, viewport.width(), viewport.height()), self._img)
+
+    # ---- the picture ----------------------------------------------------------------
+    def _triangles(self, g):
+        sig = (getattr(g, "uid", None), getattr(self.app.viewport.scene, "version", 0))
+        if self._mesh is None or self._mesh[0] != sig:
+            data = None
+            try:
+                from .panel import _state
+                st = _state(g)
+                if st is not None:
+                    data = cage_triangles(st[0])
+            except Exception:                                   # noqa: BLE001
+                log.exception("zebra cage")
+            if data is None:
+                data = mesh_triangles(g)
+            self._mesh = (sig, *(data if data is not None else (None, None)))
+        return self._mesh[1], self._mesh[2]
+
+    def _compute(self) -> None:
+        try:
+            self._render()
+        except Exception:                                       # noqa: BLE001
+            log.exception("zebra")
+            self._img = None
+        self.app.viewport.update()
+
+    def _render(self) -> None:
+        vp = self.app.viewport
+        g = self.panel.active_group()
+        key = self._view_key()
+        if g is None:
+            self._img, self._key = None, key
+            return
+        P, N = self._triangles(g)
+        if P is None:
+            self._img, self._key = None, key
+            return
+        W, H = vp.width(), vp.height()
+        sc = 0.5
+        w, h = max(8, int(W * sc)), max(8, int(H * sc))
+        flat = P.reshape(-1, 3)
+        px, py, front = self.app.world_to_pixels(flat)
+        px = np.asarray(px, dtype=float).reshape(-1, 3) * sc
+        py = np.asarray(py, dtype=float).reshape(-1, 3) * sc
+        front = np.asarray(front, dtype=bool).reshape(-1, 3).all(axis=1)
+        o, r0 = vp._pixel_to_ray(W / 2.0, H / 2.0)
+        o = np.array([o.x(), o.y(), o.z()])
+        D = np.array([r0.x(), r0.y(), r0.z()])
+        D /= max(np.linalg.norm(D), 1e-12)
+        depth = ((P.mean(axis=1) - o) @ D)
+        on = front & (px.max(axis=1) >= 0) & (px.min(axis=1) <= w) & \
+            (py.max(axis=1) >= 0) & (py.min(axis=1) <= h)
+        idx = np.flatnonzero(on)
+        idx = idx[np.argsort(-depth[idx])]                    # far first
+        img = QImage(w, h, QImage.Format_RGB32)
+        img.fill(0)
+        qp = QPainter(img)
+        qp.setPen(Qt.NoPen)
+        qp.setRenderHint(QPainter.Antialiasing, False)
+        for t in idx:
+            c = int(t) + 1
+            qp.setBrush(QBrush(QColor((c >> 16) & 255, (c >> 8) & 255, c & 255)))
+            qp.drawPolygon(QPolygonF([QPointF(px[t, 0], py[t, 0]), QPointF(px[t, 1], py[t, 1]),
+                                      QPointF(px[t, 2], py[t, 2])]))
+        qp.end()
+        stride = img.bytesPerLine() // 4
+        ids = np.frombuffer(img.constBits(), dtype=np.uint32).reshape(h, stride)[:, :w] & 0xFFFFFF
+        hit = ids > 0
+        ys, xs = np.nonzero(hit)
+        t = ids[hit].astype(np.int64) - 1
+        # barycentric coordinates of each pixel centre in its triangle
+        ax, ay = px[t, 0], py[t, 0]
+        bx, by = px[t, 1], py[t, 1]
+        cx, cy = px[t, 2], py[t, 2]
+        qx, qy = xs + 0.5, ys + 0.5
+        den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        den = np.where(np.abs(den) < 1e-12, 1e-12, den)
+        l1 = ((by - cy) * (qx - cx) + (cx - bx) * (qy - cy)) / den
+        l2 = ((cy - ay) * (qx - cx) + (ax - cx) * (qy - cy)) / den
+        l3 = 1.0 - l1 - l2
+        L = np.clip(np.stack([l1, l2, l3], axis=1), -0.2, 1.2)
+        nrm = np.einsum("pk,pkc->pc", L, N[t])
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+        pos = np.einsum("pk,pkc->pc", L, P[t])
+        # the view direction: parallel in an orthographic view, from the eye otherwise
+        _o2, r2 = vp._pixel_to_ray(0.0, 0.0)
+        d2 = np.array([r2.x(), r2.y(), r2.z()])
+        d2 /= max(np.linalg.norm(d2), 1e-12)
+        if float(d2 @ D) > 0.999999:
+            view = np.tile(D, (len(pos), 1))
+        else:
+            view = pos - o
+            view /= np.maximum(np.linalg.norm(view, axis=1, keepdims=True), 1e-12)
+        flip = np.sum(nrm * view, axis=1) > 0                   # the side facing the eye
+        nrm[flip] *= -1.0
+        s = stripe_colour(reflect(view, nrm), AXES[self.axis], self.count)
+        out = np.zeros((h, w), dtype=np.uint32)
+        white, dark = 0xFFF2F2F2, 0xFF202020
+        out[ys, xs] = np.where(s == 1, white, dark).astype(np.uint32)
+        out = np.ascontiguousarray(out)
+        qimg = QImage(out.data, w, h, w * 4, QImage.Format_ARGB32).copy()
+        qimg = qimg.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        self._img = qimg.scaled(W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        self._key = key
