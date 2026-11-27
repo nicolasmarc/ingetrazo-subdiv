@@ -107,6 +107,14 @@ class RefPanel(QWidget):
             c.toggled.connect(self._edited)
             flags.addWidget(c)
         lay.addLayout(flags)
+        place = QHBoxLayout()
+        self.place_btns = []
+        for which in ("low", "mid", "high"):
+            b = QPushButton()
+            b.clicked.connect(lambda _c=False, w=which: self.place(w))
+            place.addWidget(b)
+            self.place_btns.append((which, b))
+        lay.addLayout(place)
         self.snap = QCheckBox(T("Snap to the other pictures"))
         self.snap.setChecked(True)
         self.snap.setToolTip(T("While you drag a picture, its edges and middle line up with those "
@@ -117,7 +125,7 @@ class RefPanel(QWidget):
         self.center_btn.setToolTip(T("Puts the picture's middle on the origin, sideways (and lengthways for a plan)."))
         self.center_btn.clicked.connect(self.center)
         lay.addWidget(self.center_btn)
-        self._fields = (self.view, self.width, self.height, self.keep, self.u, self.v, self.depth, self.opacity,
+        self._fields = (*(b for _w, b in self.place_btns), self.view, self.width, self.height, self.keep, self.u, self.v, self.depth, self.opacity,
                         self.flip, self.center_btn)
         self.units_changed()
         self._enable()
@@ -243,6 +251,14 @@ class RefPanel(QWidget):
         a, b = {"top": ("Length", "Width"), "side": ("Length", "Height")}.get(view, ("Width", "Height"))
         self.w_label.setText(T(a))
         self.h_label.setText(T(b))
+        names = {"side": ("-Y side", "Middle", "+Y side"), "top": ("Bottom", "Middle", "Top"),
+                 "front": ("-X end", "Middle", "+X end"),
+                 "back": ("-X end", "Middle", "+X end")}.get(view, ("-Y side", "Middle", "+Y side"))
+        for (which, btn), text in zip(self.place_btns, names):
+            btn.setText(T(text))
+            btn.setToolTip(T("Puts this picture's plane at the {where} of the other pictures' box.",
+                             where={"low": T("low end"), "mid": T("middle"),
+                                    "high": T("high end")}[which]))
 
     # ---- boxes <-> picture ----------------------------------------------------------
     def _show(self, ref) -> None:
@@ -299,6 +315,20 @@ class RefPanel(QWidget):
             ref["opacity"] = self.opacity.value() / 100.0
             ref["flip"] = self.flip.isChecked()
         self._enable()
+        self._later()
+
+    def place(self, which) -> None:
+        """Move the picture's plane to the low end, middle or high end of the box the other
+        pictures make, along the picture's normal."""
+        ref = self._current()
+        if ref is None or ref.get("locked"):
+            return
+        v = refimg.place_value(ref, [r for r in self.refs if r is not ref], which)
+        if v is None:
+            self.panel.status.setText(T("No other picture gives a box to place it in."))
+            return
+        ref["depth"] = v
+        self._show(ref)
         self._later()
 
     def center(self) -> None:

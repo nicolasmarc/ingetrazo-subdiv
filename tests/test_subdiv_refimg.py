@@ -64,3 +64,13 @@ def test_snapping_uses_the_origin_too():
     side = _ref("side", u=-2.04, v=0.0)          # its middle is 0.04 m from x = 0
     dh, dv, g = refimg.snap_offset(side, [], 0.1)
     assert abs(dh - 0.04) < 1e-9
+
+
+def test_placing_a_plane_in_the_box_of_the_other_pictures():
+    top = _ref("top", u=-2.35, v=-1.0)              # y from -1.0 to 0.0 + ... (4.0 x 1.0)
+    side = _ref("side", u=-2.0)
+    lo = refimg.place_value(side, [top], "low")
+    hi = refimg.place_value(side, [top], "high")
+    mid = refimg.place_value(side, [top], "mid")
+    assert abs(lo - (-1.0)) < 1e-9 and abs(hi - 0.0) < 1e-9 and abs(mid - (-0.5)) < 1e-9
+    assert refimg.place_value(side, [], "low") is None

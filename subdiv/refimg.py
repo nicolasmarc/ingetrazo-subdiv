@@ -177,3 +177,28 @@ def snap_offset(ref, others, tol):
             out.append(best[0])
             guides.append((axis, best[1]))
     return out[0], out[1], guides
+
+
+_N_AXIS = {"side": 1, "top": 2, "front": 0, "back": 0}      # world axis of the picture's normal
+
+
+def normal_axis(ref) -> int:
+    return _N_AXIS.get(ref.get("view", "side"), 1)
+
+
+def place_value(ref, others, which):
+    """Plane offset (metres) that puts ``ref``'s plane at the low end, the middle or the
+    high end of the box the other pictures make along its normal axis
+    (``which`` = "low", "mid" or "high"). ``None`` when no other picture spans that axis."""
+    n = normal_axis(ref)
+    lo, hi = None, None
+    for o in others:
+        if not o.get("visible", True) or n not in axes_of(o):
+            continue
+        col = corners(o)[:, n]
+        a, b = float(col.min()), float(col.max())
+        lo = a if lo is None else min(lo, a)
+        hi = b if hi is None else max(hi, b)
+    if lo is None:
+        return None
+    return {"low": lo, "mid": 0.5 * (lo + hi), "high": hi}[which]
