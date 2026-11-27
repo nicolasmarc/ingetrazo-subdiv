@@ -2,7 +2,7 @@
 
 ## 1.5 (trial)
 
-- Reference images: add photos or plans (profile, top, front, rear), each on its own view plane with its real width, position, plane offset, opacity, flip, visible and lock; centre on the symmetry axis; saved inside the document (scaled down to 1800 px). New "Reference images" block of the panel, en / fr / es. A picture can be dragged with the mouse (Select tool, on an empty spot of the selected picture). The tool icons fold away (Tools button) to leave room. Fixed: an edit made to a picture could be undone by the next document change before it was saved.
+- Reference images: add photos or plans (profile, top, front, rear), each on its own view plane with its real width, position, plane offset, opacity, flip, visible and lock; centre on the symmetry axis; saved inside the document (scaled down to 1800 px). New "Reference images" block of the panel, en / fr / es. A picture can be dragged with the mouse (Select tool, on an empty spot of the selected picture). The tool icons fold away (Tools button) to leave room. Two sizes per picture (Length and Width for a plan, Length and Height for a profile, Width and Height for a front or rear view), with Keep proportions. Fixed: an edit made to a picture could be undone by the next document change before it was saved.
 
 ## 1.4
 

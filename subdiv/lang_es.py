@@ -568,4 +568,6 @@ ES = {
     "Could not read the image.": "No se pudo leer la imagen.",
     "Tools": "Herramientas",
     "Show or hide the tool icons.": "Muestra u oculta los iconos de las herramientas.",
+    "Length": "Largo",
+    "Keep proportions": "Mantener proporciones",
 }

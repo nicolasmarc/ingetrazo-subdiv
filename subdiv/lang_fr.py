@@ -568,4 +568,6 @@ FR = {
     "Could not read the image.": "Impossible de lire l'image.",
     "Tools": "Outils",
     "Show or hide the tool icons.": "Affiche ou masque les icônes des outils.",
+    "Length": "Longueur",
+    "Keep proportions": "Garder les proportions",
 }

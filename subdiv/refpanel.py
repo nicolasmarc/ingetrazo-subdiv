@@ -67,15 +67,27 @@ class RefPanel(QWidget):
             self.view.addItem(T(label), key)
         self.view.currentIndexChanged.connect(self._edited)
         self.width = self._spin(T("Width"))
+        self.height = self._spin(T("Height"))
+        self.keep = QCheckBox(T("Keep proportions"))
+        self.keep.setChecked(True)
+        self.keep.toggled.connect(self._edited)
+        self.width.valueChanged.disconnect()
+        self.height.valueChanged.disconnect()
+        self.width.valueChanged.connect(lambda *_: self._edited(src="w"))
+        self.height.valueChanged.connect(lambda *_: self._edited(src="h"))
         self.u = self._spin(T("Left edge"), signed=True)
         self.v = self._spin(T("Bottom edge"), signed=True)
         self.depth = self._spin(T("Plane offset"), signed=True)
         self.depth.setToolTip(T("Moves the picture's plane along its normal."))
-        for label, w in ((T("View"), self.view), (T("Width"), self.width),
-                         (T("Left edge"), self.u), (T("Bottom edge"), self.v),
-                         (T("Plane offset"), self.depth)):
+        self.w_label = QLabel(T("Width"))
+        self.h_label = QLabel(T("Height"))
+        for label, w in ((QLabel(T("View")), self.view), (self.w_label, self.width),
+                         (self.h_label, self.height), (None, self.keep),
+                         (QLabel(T("Left edge")), self.u), (QLabel(T("Bottom edge")), self.v),
+                         (QLabel(T("Plane offset")), self.depth)):
             r = QHBoxLayout()
-            r.addWidget(QLabel(label))
+            if label is not None:
+                r.addWidget(label)
             r.addWidget(w, 1)
             lay.addLayout(r)
         self.opacity = QSlider(Qt.Horizontal)
@@ -99,7 +111,7 @@ class RefPanel(QWidget):
         self.center_btn.setToolTip(T("Puts the picture's middle on the origin, sideways (and lengthways for a plan)."))
         self.center_btn.clicked.connect(self.center)
         lay.addWidget(self.center_btn)
-        self._fields = (self.view, self.width, self.u, self.v, self.depth, self.opacity,
+        self._fields = (self.view, self.width, self.height, self.keep, self.u, self.v, self.depth, self.opacity,
                         self.flip, self.center_btn)
         self.units_changed()
         self._enable()
@@ -122,7 +134,7 @@ class RefPanel(QWidget):
         dec = self.panel._decimals()
         keep = self._current()
         self._busy = True
-        for s in (self.width, self.u, self.v, self.depth):
+        for s in (self.width, self.height, self.u, self.v, self.depth):
             s.setSuffix(suffix)
             s.setDecimals(dec)
         self._busy = False
@@ -219,6 +231,13 @@ class RefPanel(QWidget):
         self._enable()
         self.app.viewport.update()
 
+    def _name_sizes(self, view) -> None:
+        """Say which dimension each box is: a plan has a length and a width, a profile a
+        length and a height, a front or rear view a width and a height."""
+        a, b = {"top": ("Length", "Width"), "side": ("Length", "Height")}.get(view, ("Width", "Height"))
+        self.w_label.setText(T(a))
+        self.h_label.setText(T(b))
+
     # ---- boxes <-> picture ----------------------------------------------------------
     def _show(self, ref) -> None:
         self._busy = True
@@ -226,7 +245,10 @@ class RefPanel(QWidget):
             if ref is not None:
                 sc = self._scale()
                 self.view.setCurrentIndex(max(0, self.view.findData(ref.get("view", "side"))))
+                self._name_sizes(ref.get("view", "side"))
                 self.width.setValue(float(ref["width"]) / sc)
+                self.height.setValue(refimg.height_of(ref) / sc)
+                self.keep.setChecked(bool(ref.get("keep", True)))
                 self.u.setValue(float(ref.get("u", 0.0)) / sc)
                 self.v.setValue(float(ref.get("v", 0.0)) / sc)
                 self.depth.setValue(float(ref.get("depth", 0.0)) / sc)
@@ -237,7 +259,7 @@ class RefPanel(QWidget):
         finally:
             self._busy = False
 
-    def _edited(self, *_a) -> None:
+    def _edited(self, *_a, src=None) -> None:
         if self._busy:
             return
         ref = self._current()
@@ -249,7 +271,22 @@ class RefPanel(QWidget):
         ref["visible"] = self.visible.isChecked()
         if not was_locked:
             ref["view"] = self.view.currentData()
-            ref["width"] = max(1e-6, self.width.value() * sc)
+            ref["keep"] = self.keep.isChecked()
+            aspect = float(ref["h"]) / max(1.0, float(ref["w"]))
+            wd, ht = self.width.value() * sc, self.height.value() * sc
+            if ref["keep"]:
+                if src == "h":
+                    wd = ht / aspect
+                else:
+                    ht = wd * aspect
+            ref["width"] = max(1e-6, wd)
+            ref["height"] = max(1e-6, ht)
+            self._name_sizes(self.view.currentData())
+            if ref["keep"] and src in ("w", "h", None):
+                self._busy = True
+                self.width.setValue(ref["width"] / sc)
+                self.height.setValue(ref["height"] / sc)
+                self._busy = False
             ref["u"] = self.u.value() * sc
             ref["v"] = self.v.value() * sc
             ref["depth"] = self.depth.value() * sc
@@ -265,7 +302,7 @@ class RefPanel(QWidget):
         wd = float(ref["width"])
         ref["u"] = -wd / 2.0
         if ref.get("view") == "top":            # a plan is centred both ways
-            ref["v"] = -wd * float(ref["h"]) / max(1.0, float(ref["w"])) / 2.0
+            ref["v"] = -refimg.height_of(ref) / 2.0
         self._show(ref)
         self.app.viewport.update()
         self._later()

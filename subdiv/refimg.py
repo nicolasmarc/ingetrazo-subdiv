@@ -3,7 +3,9 @@
 A reference is a plain dict (JSON-safe, saved in the document):
 
     {"name": "Side", "view": "side", "png": <base64 PNG>, "w": 1099, "h": 286,
-     "width": 4.7,            # real width of the picture in metres
+     "width": 4.7,            # real horizontal size of the picture in metres
+     "height": 1.22,          # its vertical size (optional: from the proportions)
+     "keep": True,            # edits keep the proportions
      "u": -2.35, "v": 0.0,    # world position of its lower-left corner (metres)
      "depth": 0.0,            # offset of the plane along its normal (metres)
      "opacity": 0.5, "visible": True, "locked": False, "flip": False}
@@ -37,11 +39,19 @@ def new_reference(name, view, png_b64, w, h, width, **extra):
     return ref
 
 
+def height_of(ref) -> float:
+    """The picture's other dimension in metres: the one given, else from its proportions."""
+    ht = ref.get("height")
+    if ht:
+        return float(ht)
+    return float(ref["width"]) * float(ref["h"]) / max(1.0, float(ref["w"]))
+
+
 def corners(ref) -> np.ndarray:
     """World corners (metres) of the picture: top-left, top-right, bottom-right,
     bottom-left, as seen when the picture is shown upright."""
     wd = float(ref["width"])
-    ht = wd * float(ref["h"]) / max(1.0, float(ref["w"]))
+    ht = height_of(ref)
     u0, v0, d = float(ref.get("u", 0.0)), float(ref.get("v", 0.0)), float(ref.get("depth", 0.0))
     left, right = (u0 + wd, u0) if ref.get("flip") else (u0, u0 + wd)
     bottom, top = v0, v0 + ht
