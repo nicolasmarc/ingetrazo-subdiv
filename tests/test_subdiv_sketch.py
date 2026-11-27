@@ -112,3 +112,21 @@ def test_cage_from_curve_closed_block():
     assert len(f) == 8
     v, f = sketch.cage_from_curve(c, True, "side", 0.5, 1, False)
     assert not Cage(v, f).is_closed()
+
+
+def test_extrude_options_and_revolve():
+    from subdiv.edit import Cage
+    c = sketch.to_world("top", 0, sketch.circle_pts((0, 0), 1, 16))
+    v1, f1 = sketch.cage_from_curve(c, True, "top", 0.5, 1, True)
+    v2, f2 = sketch.cage_from_curve(c, True, "top", 0.5, 1, True, both=True)
+    assert abs(Cage(v2, f2).signed_volume() - 2 * Cage(v1, f1).signed_volume()) < 1e-6
+    v3, f3 = sketch.cage_from_curve(c, True, "top", 0.5, 1, True, scale_end=0.5)
+    assert Cage(v3, f3).signed_volume() < Cage(v1, f1).signed_volume()
+    import pytest
+    with pytest.raises(ValueError):
+        sketch.cage_from_curve(c, True, "top", 0.5, 1, True, direction=(1, 0, 0))
+    prof = sketch.to_world("side", 0, [(1, 0), (1.5, 0.5), (1, 1)])
+    rings, full = sketch.revolve_rings(prof, 2, 360, 12)
+    v, f = sketch.faces_from_rings(rings, False, full)
+    assert full and len(f) == 24 and Cage(v, f).is_consistent()
+    assert sketch.loft_order([[(0, 0, 2)], [(0, 0, 0)], [(0, 0, 1)]]) == [1, 2, 0]

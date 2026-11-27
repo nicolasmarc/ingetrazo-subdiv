@@ -491,12 +491,15 @@ def _fan(ring, centre, flip):
     return [tuple(reversed(f)) if flip else f for f in faces]
 
 
-def cage_from_curve(pts, closed, view, distance, segments=1, caps=True):
+def cage_from_curve(pts, closed, view, distance, segments=1, caps=True, direction=None,
+                    both=False, scale_end=1.0):
     """Vertices and faces of a SubD cage made from a sketch curve.
 
     ``distance == 0``: a flat cap (closed curve) lying on the plane.
-    Otherwise the curve is extruded along the plane normal; a closed curve gives a
-    band of quads, closed at both ends with ``caps``; an open curve gives a strip.
+    Otherwise the curve is extruded by ``distance`` along ``direction`` (a world vector;
+    default: the plane's normal), on both sides when ``both``, narrowing to ``scale_end``
+    of its size at the far end. A closed curve gives a band of quads, closed at both ends
+    with ``caps``; an open curve gives a strip.
     """
     P = _clean(np.asarray(pts, dtype=float), closed)
     n = len(P)
@@ -504,24 +507,38 @@ def cage_from_curve(pts, closed, view, distance, segments=1, caps=True):
     N = np.zeros(3)
     N[inn] = 1.0
     seg = max(1, int(segments))
-    if closed:
-        uv = to_plane(view, P)
-        orient = (1.0 if area2d(uv) > 0 else -1.0) * _HAND.get(view, 1.0)
-        if distance != 0 and distance < 0:
-            orient = -orient
-        if orient < 0:
-            P = P[::-1]
     if distance == 0:
         if not closed or n < 3:
             return [], []
+        uv = to_plane(view, P)
+        if area2d(uv) * _HAND.get(view, 1.0) < 0:
+            P = P[::-1]
         centre = P.mean(axis=0)
         verts = [tuple(p) for p in P] + [tuple(centre)]
         faces = _fan(list(range(n)), n, False) if n % 2 == 0 and n >= 4 else [tuple(range(n))]
         return verts, faces
-    verts, faces = [], []
+    D = N if direction is None else np.asarray(direction, dtype=float)
+    D = D / max(np.linalg.norm(D), 1e-12)
+    dn = float(D @ N)
+    if abs(dn) < 0.05:
+        raise ValueError("The direction lies in the plane of the curve")
+    V = D * float(distance)
+    if closed:
+        uv = to_plane(view, P)
+        orient = (1.0 if area2d(uv) > 0 else -1.0) * _HAND.get(view, 1.0) * (1.0 if dn * distance > 0 else -1.0)
+        if orient < 0:
+            P = P[::-1]
+    c0 = P.mean(axis=0)
+    start = -V if both else np.zeros(3)
+    span = V * (2.0 if both else 1.0)
+    rings = []
     for k in range(seg + 1):
-        off = N * (distance * k / seg)
-        verts += [tuple(p + off) for p in P]
+        t = k / seg
+        sc = 1.0 + (float(scale_end) - 1.0) * t
+        rings.append(c0 + start + span * t + (P - c0) * sc)
+    verts, faces = [], []
+    for r in rings:
+        verts += [tuple(p) for p in r]
     m = n if closed else n - 1
     for k in range(seg):
         for j in range(m):
@@ -530,10 +547,71 @@ def cage_from_curve(pts, closed, view, distance, segments=1, caps=True):
             faces.append((a, b, b + n, a + n))
     if closed and caps and n >= 3:
         cb = len(verts)
-        c0 = P.mean(axis=0)
-        verts.append(tuple(c0))
-        verts.append(tuple(c0 + N * distance))
+        verts.append(tuple(rings[0].mean(axis=0)))
+        verts.append(tuple(rings[-1].mean(axis=0)))
         faces += _fan(list(range(n)), cb, True)
-        top = [seg * n + j for j in range(n)]
-        faces += _fan(top, cb + 1, False)
+        faces += _fan([seg * n + j for j in range(n)], cb + 1, False)
     return verts, faces
+
+
+def faces_from_rings(rings, ring_closed=True, path_closed=False, caps=False):
+    """Quads between consecutive rings of equal size. Returns (verts, faces)."""
+    rings = [np.asarray(r, dtype=float) for r in rings]
+    n = len(rings[0])
+    verts = [tuple(p) for r in rings for p in r]
+    faces = []
+    last = len(rings) if path_closed else len(rings) - 1
+    m = n if ring_closed else n - 1
+    for k in range(last):
+        k2 = (k + 1) % len(rings)
+        for j in range(m):
+            a, b = k * n + j, k * n + (j + 1) % n
+            faces.append((a, b, k2 * n + (j + 1) % n, k2 * n + j))
+    if caps and ring_closed and not path_closed and n >= 3:
+        cb = len(verts)
+        verts.append(tuple(rings[0].mean(axis=0)))
+        verts.append(tuple(rings[-1].mean(axis=0)))
+        faces += _fan(list(range(n)), cb, True)
+        faces += _fan([(len(rings) - 1) * n + j for j in range(n)], cb + 1, False)
+    return verts, faces
+
+
+def rotate_about_axis(pts, axis, angle_deg):
+    """Rotate world points about the world axis (0, 1, 2) through the origin."""
+    a = math.radians(angle_deg)
+    c, s = math.cos(a), math.sin(a)
+    i, j = [(1, 2), (2, 0), (0, 1)][int(axis)]
+    P = np.array(pts, dtype=float)
+    u, v = P[:, i].copy(), P[:, j].copy()
+    P[:, i], P[:, j] = c * u - s * v, s * u + c * v
+    return P
+
+
+def revolve_rings(pts, axis, angle=360.0, segments=12):
+    """Copies of the curve turned about a world axis: (rings, path_closed)."""
+    full = abs(angle) >= 359.999
+    n = int(segments) if full else int(segments) + 1
+    rings = [rotate_about_axis(pts, axis, (angle * k / int(segments))) for k in range(n)]
+    return rings, full
+
+
+def loft_order(curves_pts):
+    """Indices that put the curves in order along the direction they are spread in."""
+    C = np.array([np.mean(np.asarray(p, dtype=float), axis=0) for p in curves_pts])
+    ext = C.max(axis=0) - C.min(axis=0)
+    return list(np.argsort(C[:, int(np.argmax(ext))]))
+
+
+def open_strip_rings(curves_pts, segments=1):
+    """Rings for a loft through open curves: resampled alike, turned to match, with
+    ``segments`` linear steps between curves."""
+    m = max(len(p) for p in curves_pts)
+    rs = [resample(p, m, False) for p in curves_pts]
+    for k in range(1, len(rs)):
+        if np.linalg.norm(rs[k][0] - rs[k - 1][0]) > np.linalg.norm(rs[k][-1] - rs[k - 1][0]):
+            rs[k] = rs[k][::-1]
+    out = [rs[0]]
+    for k in range(1, len(rs)):
+        for t in range(1, int(segments) + 1):
+            out.append(rs[k - 1] + (rs[k] - rs[k - 1]) * (t / int(segments)))
+    return out

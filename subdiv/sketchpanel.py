@@ -14,7 +14,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QVector3D
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QListWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QListWidget,
     QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -163,7 +163,9 @@ class SketchPanel(QWidget):
 
         # ---- the curves ----
         self.list = QListWidget()
-        self.list.setMaximumHeight(84)
+        self.list.setMaximumHeight(96)
+        self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.list.setToolTip(T("Ctrl-click or Shift-click several curves to loft or sweep them."))
         self.list.currentRowChanged.connect(self._list_pick)
         lay.addWidget(self.list)
         self.info = QLabel()
@@ -231,7 +233,7 @@ class SketchPanel(QWidget):
         lay.addLayout(g)
 
         # ---- to SubD ----
-        lay.addWidget(QLabel(T("Make a SubD from the selected curve")))
+        lay.addWidget(QLabel(T("Make a SubD from the selected curve(s)")))
         row = QHBoxLayout()
         row.addWidget(QLabel(T("Distance")))
         self.ext_d = self._len_spin(0.5, signed=True)
@@ -242,16 +244,61 @@ class SketchPanel(QWidget):
         self.ext_n.setValue(1)
         row.addWidget(self.ext_n)
         lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(T("Direction")))
+        self.ext_dir = QComboBox()
+        for lab, k in (("Plane normal", -1), ("X axis", 0), ("Y axis", 1), ("Z axis", 2)):
+            self.ext_dir.addItem(T(lab), k)
+        row.addWidget(self.ext_dir, 1)
+        self.both = QCheckBox(T("Both sides"))
+        row.addWidget(self.both)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(T("Size at the end (%)")))
+        self.taper = QSpinBox()
+        self.taper.setRange(1, 500)
+        self.taper.setValue(100)
+        self.taper.setToolTip(T("100 keeps the shape; less narrows it towards the far end."))
+        row.addWidget(self.taper)
         self.caps = QCheckBox(T("Close the ends"))
         self.caps.setChecked(True)
-        lay.addWidget(self.caps)
+        row.addWidget(self.caps)
+        lay.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(self._btn("Fill", self.make_fill,
                                 "A flat SubD face inside the closed selected curve."))
         row.addWidget(self._btn("Extrude", self.make_extrude,
-                                "Extrude the selected curve along the plane's normal by this "
-                                "distance: a closed block, or an open band without the ends."))
+                                "Extrude the selected curve by this distance: a closed block, "
+                                "or an open band without the ends."))
         lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(self._btn("Loft", self.make_loft,
+                                "A smooth surface through the selected curves, in order along "
+                                "the direction they are spread in (use Segments between them)."))
+        row.addWidget(self._btn("Sweep", self.make_sweep,
+                                "Carry the selected closed curve (profile) along the other "
+                                "selected curve (path)."))
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        self.rev_axis = QComboBox()
+        for k, lab in enumerate(("Around X", "Around Y", "Around Z")):
+            self.rev_axis.addItem(T(lab), k)
+        self.rev_axis.setCurrentIndex(2)
+        row.addWidget(self.rev_axis)
+        self.rev_angle = QSpinBox()
+        self.rev_angle.setRange(1, 360)
+        self.rev_angle.setValue(360)
+        self.rev_angle.setSuffix(" °")
+        row.addWidget(self.rev_angle)
+        self.rev_n = QSpinBox()
+        self.rev_n.setRange(3, 96)
+        self.rev_n.setValue(12)
+        self.rev_n.setToolTip(T("Segments around the axis."))
+        row.addWidget(self.rev_n)
+        lay.addLayout(row)
+        lay.addWidget(self._btn("Revolve", self.make_revolve,
+                                "Turn the selected curve around a world axis through the "
+                                "origin (a wheel, a rim, a body of revolution)."))
         self.units_changed()
         self._sync_ui()
 
@@ -599,24 +646,44 @@ class SketchPanel(QWidget):
         self._replace_keep(c, [new])
 
     # ---- to SubD ----------------------------------------------------------------------
-    def _make(self, distance) -> None:
-        c = self._need()
-        if c is None:
-            return
-        from .edit import Cage
-        verts, faces = sketch.cage_from_curve(c["pts"], c.get("closed", False), c["view"],
-                                              distance, int(self.ext_n.value()),
-                                              self.caps.isChecked())
-        if not faces:
-            self.panel.status.setText(T("A flat face needs a closed curve."))
-            return
-        cage = Cage(verts, faces)
+    def _chosen(self) -> list:
+        """The curves picked in the list (list order); the current one when none."""
+        rows = sorted(self.list.row(i) for i in self.list.selectedItems())
+        cs = [self.curves[r] for r in rows if 0 <= r < len(self.curves)]
+        if not cs:
+            c = self._sel()
+            cs = [c] if c is not None else []
+        return cs
+
+    def _send(self, cage) -> None:
         pn = self.panel
         pn.pending = None
         pn._commit(None, cage, int(pn.levels.value()), pn.lines.currentData())
         pn._clear_sel()
         pn._say(T("SubD made from the curve — click a point, edge or face of the cage"))
         pn._sync()
+
+    def _make(self, distance) -> None:
+        cs = self._chosen()
+        if not cs:
+            self.panel.status.setText(T("Select a curve first."))
+            return
+        from .edit import Cage
+        verts, faces, base = [], [], 0
+        k = self.ext_dir.currentData()
+        direction = None if k is None or k < 0 else np.eye(3)[int(k)]
+        for c in cs:
+            v, f = sketch.cage_from_curve(c["pts"], c.get("closed", False), c["view"], distance,
+                                          int(self.ext_n.value()), self.caps.isChecked(),
+                                          direction, self.both.isChecked(),
+                                          self.taper.value() / 100.0)
+            verts += v
+            faces += [tuple(i + base for i in fc) for fc in f]
+            base += len(v)
+        if not faces:
+            self.panel.status.setText(T("A flat face needs a closed curve."))
+            return
+        self._send(Cage(verts, faces))
 
     def make_fill(self) -> None:
         self._make(0.0)
@@ -627,6 +694,60 @@ class SketchPanel(QWidget):
             self.panel.status.setText(T("Give a distance for the extrusion."))
             return
         self._make(d)
+
+    def make_loft(self) -> None:
+        cs = self._chosen()
+        if len(cs) < 2:
+            self.panel.status.setText(T("Select at least two curves (Ctrl-click in the list)."))
+            return
+        from .edit import Cage
+        from . import modeling
+        order = sketch.loft_order([c["pts"] for c in cs])
+        cs = [cs[i] for i in order]
+        seg = int(self.ext_n.value())
+        if all(c.get("closed") for c in cs):
+            cage, ids = Cage(), []
+            for c in cs:
+                ids.append([cage._new_vert(tuple(p)) for p in c["pts"]])
+            modeling.loft(cage, ids, seg, self.caps.isChecked())
+            cage.prune()
+        elif not any(c.get("closed") for c in cs):
+            rings = sketch.open_strip_rings([c["pts"] for c in cs], seg)
+            cage = Cage(*sketch.faces_from_rings(rings, False, False, False))
+        else:
+            self.panel.status.setText(T("Loft needs curves that are all closed or all open."))
+            return
+        self._send(cage)
+
+    def make_sweep(self) -> None:
+        cs = self._chosen()
+        if len(cs) != 2:
+            self.panel.status.setText(T("Select two curves: a closed profile and a path."))
+            return
+        prof = next((c for c in cs if c.get("closed")), None)
+        if prof is None:
+            self.panel.status.setText(T("One of the two curves must be closed (the profile)."))
+            return
+        path = cs[1] if cs[0] is prof else cs[0]
+        from .edit import Cage
+        from . import modeling
+        cage = Cage()
+        pid = [cage._new_vert(tuple(p)) for p in prof["pts"]]
+        qid = [cage._new_vert(tuple(p)) for p in path["pts"]]
+        modeling.sweep(cage, pid, qid, bool(path.get("closed")), self.caps.isChecked())
+        cage.prune()
+        self._send(cage)
+
+    def make_revolve(self) -> None:
+        c = self._need()
+        if c is None:
+            return
+        from .edit import Cage
+        rings, full = sketch.revolve_rings(c["pts"], int(self.rev_axis.currentData()),
+                                           float(self.rev_angle.value()), int(self.rev_n.value()))
+        verts, faces = sketch.faces_from_rings(rings, bool(c.get("closed")), full,
+                                               self.caps.isChecked() and not full)
+        self._send(Cage(verts, faces))
 
     # ---- geometry under the mouse ----------------------------------------------------
     def _plane_hit(self, x, y, view, off):

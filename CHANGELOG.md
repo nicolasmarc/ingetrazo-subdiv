@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Curves to SubD, full set: extrude (plane normal or X / Y / Z, both sides, taper, several curves at once), loft through several curves, sweep a profile along a path, revolve around a world axis, fill.
+
 - Sketch palette, second round: ellipse, regular polygon, control-point curve; number of points of the selected curve; offset, mirror, fillet, chamfer, cut at point / plane / crossings, weld, project; Fill and Extrude a curve into a SubD cage (closed block or open band); the SubD move now also grabs sketch points and curves.
 
 - Sketch palette (first tools): polyline, rectangle, circle, circle by 3 points, arc by 3 points, move points / delete curve, on a Top / Side / Front working plane with an offset in document units; snapping to curve points and the origin, Shift keeps a segment horizontal or vertical, saved in the .igz.
