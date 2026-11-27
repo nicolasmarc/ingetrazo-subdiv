@@ -120,6 +120,12 @@ class RefPanel(QWidget):
         self.snap.setToolTip(T("While you drag a picture, its edges and middle line up with those "
                                "of the other pictures and with the origin."))
         lay.addWidget(self.snap)
+        self.behind = QCheckBox(T("Pictures behind the SubD bodies"))
+        self.behind.setChecked(True)
+        self.behind.setToolTip(T("The SubD bodies are drawn in full over the pictures, whatever "
+                                 "the picture's opacity."))
+        self.behind.toggled.connect(lambda *_: self.app.viewport.update())
+        lay.addWidget(self.behind)
         self._guides = []
         self.center_btn = QPushButton(T("Center on the symmetry axis"))
         self.center_btn.setToolTip(T("Puts the picture's middle on the origin, sideways (and lengthways for a plan)."))
@@ -342,9 +348,18 @@ class RefPanel(QWidget):
     # ---- drawing ---------------------------------------------------------------------
     def draw(self, viewport, painter) -> None:
         cur = self._current()
+        hole = None
+        if self.behind.isChecked() and any(r.get("visible", True) for r in self.refs):
+            try:
+                from .panel import _state
+                bodies = [g for g in self.app.scene.groups
+                          if not getattr(g, "hidden", False) and _state(g) is not None]
+                hole = refimg.body_mask(self.app, bodies, viewport.width(), viewport.height())
+            except Exception:                                   # noqa: BLE001
+                hole = None
         for r in self.refs:
             refimg.draw_reference(self.app, painter, r,
-                                  selected=(r is cur and not r.get("locked")))
+                                  selected=(r is cur and not r.get("locked")), hole=hole)
         if self._guides and cur is not None and self._d is not None:
             self._draw_guides(painter, cur)
 

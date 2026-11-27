@@ -74,3 +74,39 @@ def test_placing_a_plane_in_the_box_of_the_other_pictures():
     mid = refimg.place_value(side, [top], "mid")
     assert abs(lo - (-1.0)) < 1e-9 and abs(hi - 0.0) < 1e-9 and abs(mid - (-0.5)) < 1e-9
     assert refimg.place_value(side, [], "low") is None
+
+
+def test_picture_is_left_out_where_a_body_shows():
+    import base64
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from subdiv import refimg
+    pic = QImage(10, 10, QImage.Format_ARGB32)
+    pic.fill(QColor(255, 0, 0))
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    pic.save(buf, "PNG")
+    ref = refimg.new_reference("t", "side", base64.b64encode(bytes(buf.data())).decode(),
+                               10, 10, 1.0, opacity=1.0)
+
+    class App:                                   # a flat 100 x 100 px camera
+        @staticmethod
+        def world_to_pixels(p):
+            import numpy as np
+            p = np.asarray(p, dtype=float)
+            return p[:, 0] * 100.0, 100.0 - p[:, 2] * 100.0, np.ones(len(p), dtype=bool)
+    hole = QImage(100, 100, QImage.Format_ARGB32_Premultiplied)
+    hole.fill(0)
+    hp = QPainter(hole)
+    hp.fillRect(0, 0, 50, 100, QColor(0, 0, 0))
+    hp.end()
+    out = QImage(100, 100, QImage.Format_ARGB32_Premultiplied)
+    out.fill(0)
+    qp = QPainter(out)
+    refimg.draw_reference(App, qp, ref, hole=hole)
+    qp.end()
+    assert out.pixelColor(25, 50).alpha() == 0          # under the body: no picture
+    assert out.pixelColor(75, 50).red() > 200           # elsewhere: the picture
+    del qp

@@ -193,6 +193,11 @@ def _op_icon(key) -> QIcon:
         p.setPen(QPen(ORANGE, 1.4, Qt.DashLine))
         p.drawLine(3, 13, 23, 13)
         p.drawLine(13, 4, 13, 21)
+    elif key == "import":
+        p.drawPolyline([QPointF(4, 22), QPointF(4, 18), QPointF(22, 18), QPointF(22, 22)])
+        p.setPen(QPen(ORANGE, 1.8))
+        p.drawLine(13, 3, 13, 14)
+        p.drawPolyline([QPointF(8, 10), QPointF(13, 15), QPointF(18, 10)])
     elif key == "delete":
         p.setPen(QPen(QColor(190, 40, 40), 2.2))
         p.drawLine(6, 6, 20, 20)
@@ -369,7 +374,7 @@ class SketchPanel(QWidget):
             self.ops[key] = (label, tip, fn, ask)
         lay.addWidget(QLabel(T("Edit the selected curve")))
         lay.addLayout(self._icon_row(("offset", "mirror", "fillet", "chamfer", "cut_point",
-                                      "cut_plane", "cut_cross", "weld", "project", "delete")))
+                                      "cut_plane", "cut_cross", "weld", "project", "import", "delete")))
         lay.addWidget(QLabel(T("Make a SubD from the selected curve(s)")))
         lay.addLayout(self._icon_row(("fill", "extrude", "loft", "sweep", "revolve", "block")))
         self.units_changed()
@@ -397,6 +402,9 @@ class SketchPanel(QWidget):
              "this distance of its own.", self.op_weld, ("Distance", "weld_tol")),
             ("project", "Project onto the plane", "Copy of the selected curve flattened onto "
              "the working plane chosen above.", self.op_project, None),
+            ("import", "Import sketches", "Add the sketch curves saved in another IngeTrazo "
+             "document (.igz). The curves stay editable; nothing else is imported.",
+             self.import_curves, None),
             ("delete", "Delete curve", "Delete the selected curve.", self.delete_selected, None),
             ("fill", "Fill", "A flat SubD face inside the closed selected curve.",
              self.make_fill, None),
@@ -589,6 +597,48 @@ class SketchPanel(QWidget):
             self.sel, self.sel_pt = self.curves[row]["id"], None
             self._sync_ui()
             self.app.viewport.update()
+
+    def import_curves(self) -> None:
+        """Add the sketch curves of another .igz to this document."""
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        path, _f = QFileDialog.getOpenFileName(self, T("Import sketches"), "",
+                                               "IngeTrazo (*.igz)")
+        if path:
+            self.import_curves_from(Path(path))
+
+    def import_curves_from(self, path) -> int:
+        """Read ``path`` and add its curves; returns how many were added."""
+        import json
+        try:
+            raw = path.read_bytes()
+            if raw[:2] == b"PK":
+                from formats import igz
+                data, archive = igz._read_document(path)
+                if archive is not None:
+                    archive.close()
+            else:
+                data = json.loads(raw.decode("utf-8"))
+            scene = data.get("scene", data)
+            found = (scene.get("plugin_data") or {}).get(self.app.key, {}).get("curves", [])
+        except Exception:                                       # noqa: BLE001
+            found = []
+        if not found:
+            self.panel.status.setText(T("No sketch curves in {name}.", name=path.name))
+            return 0
+        added = []
+        for c in found:
+            c = dict(c)
+            c["pts"] = [list(p) for p in c["pts"]]
+            c["id"] = 1 + max([int(x["id"]) for x in self.curves + added] + [0])
+            added.append(c)
+        self.curves = self.curves + added
+        self.sel = added[-1]["id"]
+        self._fill_list()
+        self._save()
+        self.panel.status.setText(T("{n} sketch curves imported.", n=len(added)))
+        self.app.viewport.update()
+        return len(added)
 
     def delete_selected(self) -> None:
         if self.sel is None:

@@ -96,6 +96,22 @@ def stripe_colour(refl, axis, count):
     return (np.floor((u * 0.5 + 0.5) * count) % 2).astype(np.uint8)
 
 
+def stripe_phase(refl, axis, count):
+    """Continuous stripe coordinate: the integer part counts the stripes."""
+    u = refl @ np.asarray(axis, dtype=float)
+    return (u * 0.5 + 0.5) * count
+
+
+def stripe_shade(phase, width):
+    """Anti-aliased stripes: 0 (dark) .. 1 (white). ``phase`` is the stripe coordinate and
+    ``width`` how much it changes across one pixel; edges are blurred over that width."""
+    f = np.mod(phase, 2.0)                      # 0..1 dark, 1..2 white
+    d = np.minimum(np.abs(f - 1.0), np.minimum(f, 2.0 - f))     # distance to the nearest edge
+    sgn = np.where(f >= 1.0, 1.0, -1.0)
+    w = np.maximum(width, 1e-3)
+    return np.clip(0.5 + sgn * (d / w), 0.0, 1.0)
+
+
 def reflect(view, n):
     d = np.sum(view * n, axis=1, keepdims=True)
     return view - 2.0 * d * n
@@ -107,7 +123,7 @@ class Zebra:
         self.app = panel.app
         self.enabled = False
         self.axis = "y"
-        self.count = 16
+        self.count = 12
         self._mesh = None            # (key, P, N)
         self._img = None
         self._key = None
@@ -187,7 +203,7 @@ class Zebra:
             self._img, self._key = None, key
             return
         W, H = vp.width(), vp.height()
-        sc = 0.5
+        sc = min(1.0, (2.6e6 / max(1.0, W * H)) ** 0.5)       # full resolution, capped
         w, h = max(8, int(W * sc)), max(8, int(H * sc))
         flat = P.reshape(-1, 3)
         px, py, front = self.app.world_to_pixels(flat)
@@ -244,12 +260,24 @@ class Zebra:
             view /= np.maximum(np.linalg.norm(view, axis=1, keepdims=True), 1e-12)
         flip = np.sum(nrm * view, axis=1) > 0                   # the side facing the eye
         nrm[flip] *= -1.0
-        s = stripe_colour(reflect(view, nrm), AXES[self.axis], self.count)
+        ph = stripe_phase(reflect(view, nrm), AXES[self.axis], self.count)
+        grid = np.full((h, w), np.nan)
+        grid[ys, xs] = ph
+        # how fast the stripe coordinate changes per pixel (beyond the silhouette: ignored)
+        gy = np.abs(np.diff(grid, axis=0, prepend=np.nan))
+        gx = np.abs(np.diff(grid, axis=1, prepend=np.nan))
+        gy2 = np.abs(np.diff(grid, axis=0, append=np.nan))
+        gx2 = np.abs(np.diff(grid, axis=1, append=np.nan))
+        wid = np.fmin(np.fmin(gx, gx2), np.fmin(gy, gy2))
+        wid = np.where(np.isfinite(wid), wid, 0.0)
+        wid = np.minimum(wid, 0.5)                              # a jump is an edge, not a blur
+        shade = stripe_shade(ph, np.maximum(wid[ys, xs], 0.05) + 0.0)
+        lo, hi = 0x20, 0xF2
+        g = (lo + (hi - lo) * shade).astype(np.uint32)
         out = np.zeros((h, w), dtype=np.uint32)
-        white, dark = 0xFFF2F2F2, 0xFF202020
-        out[ys, xs] = np.where(s == 1, white, dark).astype(np.uint32)
+        out[ys, xs] = 0xFF000000 | (g << 16) | (g << 8) | g
         out = np.ascontiguousarray(out)
         qimg = QImage(out.data, w, h, w * 4, QImage.Format_ARGB32).copy()
         qimg = qimg.convertToFormat(QImage.Format_ARGB32_Premultiplied)
-        self._img = qimg.scaled(W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        self._img = qimg if sc >= 1.0 else qimg.scaled(W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         self._key = key

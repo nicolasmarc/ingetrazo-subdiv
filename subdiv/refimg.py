@@ -108,8 +108,36 @@ def _qimage(ref):
     return hit
 
 
-def draw_reference(app, painter, ref, selected=False) -> None:
-    """Draw one picture over the viewport, warped onto its plane."""
+def body_mask(app, groups, width, height):
+    """An ARGB image the size of the viewport, opaque where a SubD body shows on screen."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor, QImage, QPainter, QPolygonF
+    img = QImage(max(1, int(width)), max(1, int(height)), QImage.Format_ARGB32_Premultiplied)
+    img.fill(0)
+    qp = QPainter(img)
+    qp.setPen(QColor(0, 0, 0, 255))            # a hairline so seams between faces stay shut
+    qp.setBrush(QColor(0, 0, 0, 255))
+    drew = False
+    for g in groups:
+        mesh = getattr(g, "mesh", None)
+        if mesh is None:
+            continue
+        for face in mesh.faces:
+            pts = np.array([[v.position.x(), v.position.y(), v.position.z()] for v in face.loop])
+            if len(pts) < 3:
+                continue
+            px, py, front = app.world_to_pixels(pts)
+            if not bool(np.all(front)):
+                continue
+            qp.drawPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in zip(px, py)]))
+            drew = True
+    qp.end()
+    return img if drew else None
+
+
+def draw_reference(app, painter, ref, selected=False, hole=None) -> None:
+    """Draw one picture over the viewport, warped onto its plane. ``hole`` is an image
+    (see body_mask): where it is opaque the picture is left out, so bodies show on top."""
     if not ref.get("visible", True) or not ref.get("png"):
         return
     from PySide6.QtCore import QPointF
@@ -126,12 +154,32 @@ def draw_reference(app, painter, ref, selected=False) -> None:
     tr = QTransform()
     if not QTransform.quadToQuad(src, dst, tr):
         return
-    painter.save()
-    painter.setRenderHint(painter.RenderHint.SmoothPixmapTransform, True)
-    painter.setOpacity(max(0.0, min(1.0, float(ref.get("opacity", 0.5)))))
-    painter.setTransform(tr, True)
-    painter.drawImage(0, 0, img)
-    painter.restore()
+    opacity = max(0.0, min(1.0, float(ref.get("opacity", 0.5))))
+    if hole is not None:
+        from PySide6.QtGui import QImage, QPainter
+        layer = QImage(hole.width(), hole.height(), QImage.Format_ARGB32_Premultiplied)
+        layer.fill(0)
+        lp = QPainter(layer)
+        lp.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        lp.setOpacity(opacity)
+        lp.setTransform(tr, True)
+        lp.drawImage(0, 0, img)
+        lp.resetTransform()
+        lp.setOpacity(1.0)
+        lp.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+        lp.drawImage(0, 0, hole)
+        lp.end()
+        painter.save()
+        painter.resetTransform()
+        painter.drawImage(0, 0, layer)
+        painter.restore()
+    else:
+        painter.save()
+        painter.setRenderHint(painter.RenderHint.SmoothPixmapTransform, True)
+        painter.setOpacity(opacity)
+        painter.setTransform(tr, True)
+        painter.drawImage(0, 0, img)
+        painter.restore()
     if selected:
         painter.save()
         painter.setPen(QPen(QColor(232, 112, 42), 1.5))

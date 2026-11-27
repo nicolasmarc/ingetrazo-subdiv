@@ -1,6 +1,10 @@
 # Changelog
 
 ## 1.5 (trial)
+- Reference pictures are drawn behind the SubD bodies (option "Pictures behind the SubD bodies", on by default): the body shows in full whatever the picture's opacity. / Les photos passent derrière les corps SubD (option activée par défaut).
+- The SubD handles move (and rotate) the whole body when nothing is selected. / Sans sélection, les poignées déplacent (et pivotent) le corps entier.
+- Sketch: "Import sketches" adds the curves saved in another .igz. / Esquisse : importer les courbes d'un autre .igz.
+- Zebra: full resolution, anti-aliased stripes, 12 stripes by default. / Zébrures : pleine résolution, bords lissés, 12 bandes par défaut.
 
 - Block from silhouettes: closed, regular quad block from closed curves on the Top / Side / Front planes (at least two): the extruded silhouettes are intersected and a quad grid is shrunk on to the result (divisions X / Y / Z). On the Trezor test, within 5 cm on average of the original body.
 

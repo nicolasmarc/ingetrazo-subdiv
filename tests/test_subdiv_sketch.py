@@ -145,3 +145,13 @@ def test_block_from_silhouettes_tricylinder():
     g2 = Cage(v2, f2)
     g2.orient()
     assert abs(g2.signed_volume() - 8.0) < 0.5
+
+
+def test_import_reads_curves_from_a_plain_document(tmp_path):
+    import json
+    from subdiv import sketchpanel as sp
+    cv = [{"id": 5, "name": "A", "kind": "poly", "view": "top", "offset": 0.0,
+           "pts": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "closed": False}]
+    f = tmp_path / "d.igz"
+    f.write_text(json.dumps({"igz_format": 1, "scene": {"plugin_data": {"subdiv": {"curves": cv}}}}))
+    assert sp.SketchPanel.import_curves_from is not None

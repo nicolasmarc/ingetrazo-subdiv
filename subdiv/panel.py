@@ -361,7 +361,7 @@ class SubdPanel(QWidget):
         zr.addWidget(self.zebra_dir, 1)
         self.zebra_n = QSpinBox()
         self.zebra_n.setRange(2, 80)
-        self.zebra_n.setValue(16)
+        self.zebra_n.setValue(12)
         self.zebra_n.setPrefix(T("Stripes") + " ")
         zr.addWidget(self.zebra_n)
         lay.addLayout(zr)
@@ -485,6 +485,14 @@ class SubdPanel(QWidget):
         if self.sel and self.sel not in out:
             out.append(self.sel)
         return out
+
+    def _move_idx(self, cage):
+        """The points the handles move: those of the selection, or, with nothing selected,
+        the whole body. Returns ``(indices, whole)``."""
+        sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
+        if sels:
+            return subdiv_ops.vertex_union(cage, sels), False
+        return list(range(len(cage.verts))), True
 
     def active_group(self):
         for g in self.app.scene.groups:
@@ -2251,12 +2259,10 @@ class SubdPanel(QWidget):
         One ring per axis (only the chosen one when X, Y or Z is picked in the
         direction list), centred on the selection, in the plane at right
         angles to that axis."""
-        sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
-        if not sels:
+        idx, _whole = self._move_idx(cage)
+        if not idx:
             return None
-        chosen = self.axis.currentData()
         keys = list(AXIS_VEC)                  # always the three: the direction list is for Apply
-        idx = subdiv_ops.vertex_union(cage, sels)
         pts = [cage.verts[i] for i in idx]
         c = tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
         radius = self._world_len(c, self.RING_PX)
@@ -2337,8 +2343,10 @@ class SubdPanel(QWidget):
             return False
         self._drag = {
             "press": (pos.x(), pos.y()), "hit": None, "group": g,
-            "vset": subdiv_ops.vertex_union(cage, self._sels()), "base": cage.copy(),
-            "levels": _state(g)[1], "lines": _state(g)[2], "sym": cage.sym,
+            "vset": self._move_idx(cage)[0], "base": cage.copy(),
+            "levels": _state(g)[1], "lines": _state(g)[2],
+            "sym": None if self._move_idx(cage)[1] else cage.sym,
+            "whole": self._move_idx(cage)[1],
             "started": False, "delta": (0.0, 0.0, 0.0), "preview": None,
             "rot": best, "angle": 0.0, "total": 0.0,
         }
@@ -2348,12 +2356,10 @@ class SubdPanel(QWidget):
         """Pixel positions of the move handles: ``(centre, {axis: tip})`` or
         None. One handle per axis (only the chosen one when X, Y or Z is
         picked in the direction list); each tip drags along its axis."""
-        sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
-        if not sels:
+        idx, _whole = self._move_idx(cage)
+        if not idx:
             return None
-        chosen = self.axis.currentData()
         keys = list(AXIS_VEC)                  # always the three: the direction list is for Apply
-        idx = subdiv_ops.vertex_union(cage, sels)
         pts = [cage.verts[i] for i in idx]
         c = [sum(p[k] for p in pts) / len(pts) for k in range(3)]
         reach = self._world_len(c, self.REACH_PX)
@@ -2393,8 +2399,10 @@ class SubdPanel(QWidget):
             if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 10.0:
                 self._drag = {
                     "press": (pos.x(), pos.y()), "hit": None, "group": g,
-                    "vset": subdiv_ops.vertex_union(cage, self._sels()), "base": cage.copy(),
-                    "levels": _state(g)[1], "lines": _state(g)[2], "sym": cage.sym,
+                    "vset": self._move_idx(cage)[0], "base": cage.copy(),
+                    "levels": _state(g)[1], "lines": _state(g)[2],
+                    "sym": None if self._move_idx(cage)[1] else cage.sym,
+                    "whole": self._move_idx(cage)[1],
                     "started": False, "delta": (0.0, 0.0, 0.0), "preview": None,
                     "forced": axis,
                 }
@@ -2692,7 +2700,7 @@ class SubdPanel(QWidget):
             delta = self._xyz(p - d["p0"])
         d["delta"] = delta
         prev = d["base"].copy()
-        subdiv_ops.symmetric_move(prev, d["vset"], delta, d["sym"], self._soft())
+        subdiv_ops.symmetric_move(prev, d["vset"], delta, d["sym"], 0.0 if d.get("whole") else self._soft())
         d["preview"] = prev
         verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
         edges = {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
@@ -2720,7 +2728,7 @@ class SubdPanel(QWidget):
                         axis=d['rot'].upper()))
         elif d["started"] and any(abs(c) > 1e-9 for c in d["delta"]):
             cage = d["base"].copy()
-            subdiv_ops.symmetric_move(cage, d["vset"], d["delta"], d["sym"], self._soft())
+            subdiv_ops.symmetric_move(cage, d["vset"], d["delta"], d["sym"], 0.0 if d.get("whole") else self._soft())
             if d.get("newgroup") or d.get("copy"):
                 self._commit(None if d.get("newgroup") else d["group"], cage,
                              d["levels"], d["lines"])
