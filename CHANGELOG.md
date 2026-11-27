@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5 (trial)
+
+- Reference images: add photos or plans (profile, top, front, rear), each on its own view plane with its real width, position, plane offset, opacity, flip, visible and lock; centre on the symmetry axis; saved inside the document (scaled down to 1800 px). New "Reference images" block of the panel, en / fr / es.
+
 ## 1.4
 
 - Faster modelling: each edit shows a light surface at once (at most about 2 500 triangles, so only big pieces get one) and the full smoothing is built when you pause (0.45 s), inside the same undo step. Can be switched off ("Light surface while editing"). The surface is also filled with the host's bulk builder when it has one.

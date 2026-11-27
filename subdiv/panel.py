@@ -301,6 +301,11 @@ class SubdPanel(QWidget):
             "Stretch, Grow and Shell then work on a rectilinear piece."))
         lay.addWidget(self.sharp_create)
 
+        lay = self._section(main, T("Reference images"))
+        from .refpanel import RefPanel
+        self.ref_panel = RefPanel(self)
+        lay.addWidget(self.ref_panel)
+
         lay = self._section(main, T("Smoothing, finish, handles"))
         self.menu_only = QCheckBox(T("Right-click: SubD tools only"))
         self.menu_only.setChecked(True)
@@ -1179,6 +1184,10 @@ class SubdPanel(QWidget):
     def refresh(self) -> None:
         """Called on every document change (edit, undo, New, Open)."""
         self._units_refresh()
+        rp = getattr(self, "ref_panel", None)
+        if rp is not None:
+            rp.units_changed()
+            rp.load()
         found = [g for g in self.app.scene.groups if _state(g) is not None]
         self.groups.blockSignals(True)
         self.groups.clear()
@@ -2063,6 +2072,9 @@ class SubdPanel(QWidget):
         painter.drawPolygon(poly)
 
     def draw(self, viewport, painter) -> None:
+        rp = getattr(self, "ref_panel", None)
+        if rp is not None:
+            rp.draw(viewport, painter)            # the pictures lie behind everything else
         self._draw_live(painter)
         self._draw_hover(painter)
         self._draw_slice_plane(painter)
