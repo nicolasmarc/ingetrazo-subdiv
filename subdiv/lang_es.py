@@ -570,4 +570,6 @@ ES = {
     "Show or hide the tool icons.": "Muestra u oculta los iconos de las herramientas.",
     "Length": "Largo",
     "Keep proportions": "Mantener proporciones",
+    "Snap to the other pictures": "Imantar a las otras imágenes",
+    "While you drag a picture, its edges and middle line up with those of the other pictures and with the origin.": "Al arrastrar una imagen, sus bordes y su centro se alinean con los de las otras imágenes y con el origen.",
 }

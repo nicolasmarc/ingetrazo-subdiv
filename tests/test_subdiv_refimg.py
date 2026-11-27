@@ -49,3 +49,18 @@ def test_centering_a_plan_puts_its_middle_on_the_origin():
     r["v"] = -r["width"] * r["h"] / r["w"] / 2.0
     c = refimg.corners(r)
     assert np.allclose(c.mean(axis=0)[:2], (0.0, 0.0))
+
+
+def test_snapping_lines_a_picture_up_with_another_one():
+    top = _ref("top", u=-2.35, v=-1.0)           # x from -2.35 to 1.65, along the car
+    side = _ref("side", u=-2.30, v=0.0)          # 0.05 m off in x
+    dh, dv, guides = refimg.snap_offset(side, [top], 0.1)
+    assert abs(dh - (-0.05)) < 1e-9 and (0, -2.35) in guides
+    far = _ref("side", u=-1.0, v=0.0)
+    assert refimg.snap_offset(far, [top], 0.01)[:2] == (0.0, 0.0)
+
+
+def test_snapping_uses_the_origin_too():
+    side = _ref("side", u=-2.04, v=0.0)          # its middle is 0.04 m from x = 0
+    dh, dv, g = refimg.snap_offset(side, [], 0.1)
+    assert abs(dh - 0.04) < 1e-9

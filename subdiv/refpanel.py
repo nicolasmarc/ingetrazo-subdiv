@@ -107,6 +107,12 @@ class RefPanel(QWidget):
             c.toggled.connect(self._edited)
             flags.addWidget(c)
         lay.addLayout(flags)
+        self.snap = QCheckBox(T("Snap to the other pictures"))
+        self.snap.setChecked(True)
+        self.snap.setToolTip(T("While you drag a picture, its edges and middle line up with those "
+                               "of the other pictures and with the origin."))
+        lay.addWidget(self.snap)
+        self._guides = []
         self.center_btn = QPushButton(T("Center on the symmetry axis"))
         self.center_btn.setToolTip(T("Puts the picture's middle on the origin, sideways (and lengthways for a plan)."))
         self.center_btn.clicked.connect(self.center)
@@ -313,6 +319,29 @@ class RefPanel(QWidget):
         for r in self.refs:
             refimg.draw_reference(self.app, painter, r,
                                   selected=(r is cur and not r.get("locked")))
+        if self._guides and cur is not None and self._d is not None:
+            self._draw_guides(painter, cur)
+
+    def _draw_guides(self, painter, ref) -> None:
+        """Dashed lines where the dragged picture has snapped (through its whole plane)."""
+        import numpy as np
+        from PySide6.QtGui import QColor, QPen
+        c = refimg.corners(ref)
+        ah, av = refimg.axes_of(ref)
+        painter.save()
+        pen = QPen(QColor(232, 112, 42), 1.5, Qt.DashLine)
+        painter.setPen(pen)
+        for axis, coord in self._guides:
+            other = av if axis == ah else ah
+            lo, hi = float(c[:, other].min()), float(c[:, other].max())
+            pad = 0.25 * (hi - lo)
+            a, b = c[0].copy(), c[0].copy()
+            a[axis] = b[axis] = coord
+            a[other], b[other] = lo - pad, hi + pad
+            px, py, front = self.app.world_to_pixels(np.array([a, b]))
+            if bool(np.all(front)):
+                painter.drawLine(float(px[0]), float(py[0]), float(px[1]), float(py[1]))
+        painter.restore()
 
     # ---- moving a picture with the mouse -----------------------------------------------
     @property
@@ -378,12 +407,31 @@ class RefPanel(QWidget):
         du, dv = {"top": (dx, dy), "front": (dy, dz), "back": (-dy, dz)}.get(view, (dx, dz))
         ref["u"] = d["u"] + du
         ref["v"] = d["v"] + dv
+        self._guides = []
+        if self.snap.isChecked():
+            ref_px = self._metres_per_pixel(ref)
+            others = [r for r in self.refs if r is not ref]
+            sh, sv, self._guides = refimg.snap_offset(ref, others, 9.0 * ref_px)
+            if view == "back":
+                sh = -sh
+            ref["u"] += sh
+            ref["v"] += sv
         d["moved"] = True
         self._show(ref)
         self.app.viewport.update()
         return True
 
+    def _metres_per_pixel(self, ref) -> float:
+        """About how many metres one screen pixel covers on the picture."""
+        import numpy as np
+        c = refimg.corners(ref)
+        px, py, front = self.app.world_to_pixels(c[:2])
+        pix = float(np.hypot(px[1] - px[0], py[1] - py[0]))
+        return float(np.linalg.norm(c[1] - c[0])) / pix if pix > 1e-6 else 0.0
+
     def drag_end(self) -> bool:
+        self._guides = []
+        self.app.viewport.update()
         d, self._d = self._d, None
         if d is not None and d["moved"]:
             self._commit()

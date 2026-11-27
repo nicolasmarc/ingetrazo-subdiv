@@ -137,3 +137,43 @@ def draw_reference(app, painter, ref, selected=False) -> None:
         painter.setPen(QPen(QColor(232, 112, 42), 1.5))
         painter.drawPolygon(dst)
         painter.restore()
+
+
+# ---- snapping one picture against the others ---------------------------------------
+_H_AXIS = {"side": 0, "top": 0, "front": 1, "back": 1}      # world axis of the picture's width
+_V_AXIS = {"side": 2, "top": 1, "front": 2, "back": 2}      # ... and of its height
+
+
+def axes_of(ref):
+    """World axes (0 X, 1 Y, 2 Z) of the picture's horizontal and vertical sides."""
+    v = ref.get("view", "side")
+    return _H_AXIS.get(v, 0), _V_AXIS.get(v, 2)
+
+
+def snap_offset(ref, others, tol):
+    """How far to move ``ref`` (world metres along its two axes) so that its edges or its
+    middle line up with an edge, the middle or the origin of another picture, within
+    ``tol``. Returns ``(dh, dv, guides)``: shifts along the horizontal and vertical world
+    axes, and ``guides`` = [(world axis, coordinate)] for the lines that snapped."""
+    c = corners(ref)
+    out, guides = [], []
+    for axis in axes_of(ref):
+        lo, hi = float(c[:, axis].min()), float(c[:, axis].max())
+        mine = (lo, 0.5 * (lo + hi), hi)
+        cands = [0.0]
+        for o in others:
+            if o.get("visible", True):
+                co = corners(o)[:, axis]
+                cands += [float(co.min()), float(0.5 * (co.min() + co.max())), float(co.max())]
+        best = None
+        for m in mine:
+            for k in cands:
+                d = k - m
+                if abs(d) <= tol and (best is None or abs(d) < abs(best[0])):
+                    best = (d, k)
+        if best is None:
+            out.append(0.0)
+        else:
+            out.append(best[0])
+            guides.append((axis, best[1]))
+    return out[0], out[1], guides

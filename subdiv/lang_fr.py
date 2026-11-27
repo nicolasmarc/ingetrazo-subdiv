@@ -570,4 +570,6 @@ FR = {
     "Show or hide the tool icons.": "Affiche ou masque les icônes des outils.",
     "Length": "Longueur",
     "Keep proportions": "Garder les proportions",
+    "Snap to the other pictures": "Aimanter aux autres images",
+    "While you drag a picture, its edges and middle line up with those of the other pictures and with the origin.": "Quand tu fais glisser une image, ses bords et son milieu s'alignent sur ceux des autres images et sur l'origine.",
 }
