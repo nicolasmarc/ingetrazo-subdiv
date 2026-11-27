@@ -315,6 +315,11 @@ class SubdPanel(QWidget):
             "Stretch, Grow and Shell then work on a rectilinear piece."))
         lay.addWidget(self.sharp_create)
 
+        lay = self._section(main, T("Sketch"))
+        from .sketchpanel import SketchPanel
+        self.sketch_panel = SketchPanel(self)
+        lay.addWidget(self.sketch_panel)
+
         lay = self._section(main, T("Reference images"))
         from .refpanel import RefPanel
         self.ref_panel = RefPanel(self)
@@ -1202,6 +1207,10 @@ class SubdPanel(QWidget):
         if rp is not None:
             rp.units_changed()
             rp.load()
+        sk = getattr(self, "sketch_panel", None)
+        if sk is not None:
+            sk.units_changed()
+            sk.load()
         found = [g for g in self.app.scene.groups if _state(g) is not None]
         self.groups.blockSignals(True)
         self.groups.clear()
@@ -2093,6 +2102,9 @@ class SubdPanel(QWidget):
         rp = getattr(self, "ref_panel", None)
         if rp is not None:
             rp.draw(viewport, painter)            # the pictures lie behind everything else
+        sk = getattr(self, "sketch_panel", None)
+        if sk is not None:
+            sk.draw(viewport, painter)
         self._draw_live(painter)
         self._draw_hover(painter)
         self._draw_slice_plane(painter)
@@ -2687,6 +2699,23 @@ class _DragFilter(QObject):
     def eventFilter(self, obj, ev) -> bool:                      # noqa: N802
         try:
             t = ev.type()
+            sk = getattr(self.panel, "sketch_panel", None)
+            if sk is not None and sk.active and self.panel._live is None:
+                if t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+                    if sk.press(ev, dbl=t == QEvent.MouseButtonDblClick):
+                        return True
+                elif t == QEvent.MouseMove:
+                    if sk.move(ev):
+                        return True
+                elif t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+                    if sk.release(ev):
+                        return True
+                elif t == QEvent.ContextMenu:
+                    if sk.context(ev):
+                        return True
+                elif t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+                    if sk.key(ev, t == QEvent.KeyPress):
+                        return True
             if (t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
                     and ev.button() == Qt.LeftButton and self.panel._live is None):
                 used = self.panel.click_count(ev, t)

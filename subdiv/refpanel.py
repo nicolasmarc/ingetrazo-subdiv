@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QListWidget, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
-from . import refimg
+from . import docstore, refimg
 from .lang import T
 
 _VIEW_NAMES = (("side", "Side (profile)"), ("top", "Top (plan)"),
@@ -171,11 +171,7 @@ class RefPanel(QWidget):
         """Read the pictures from the document (called on every document change)."""
         if self._timer.isActive() or self._d is not None:
             return                    # an edit of ours is not saved yet: it must not be undone
-        try:
-            data = self.app.document_data(default={}) or {}
-        except Exception:                                    # noqa: BLE001
-            data = {}
-        refs = data.get("refs", []) if isinstance(data, dict) else []
+        refs = docstore.read(self.app).get("refs", [])
         if json.dumps(refs, sort_keys=True) == json.dumps(self.refs, sort_keys=True):
             return
         row = self.list.currentRow()
@@ -193,7 +189,7 @@ class RefPanel(QWidget):
 
     def _commit(self) -> None:
         try:
-            self.app.set_document_data({"refs": self.refs})
+            docstore.write_key(self.app, "refs", self.refs)
         except Exception:                                    # noqa: BLE001
             pass
 
