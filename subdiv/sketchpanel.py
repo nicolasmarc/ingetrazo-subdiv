@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
-from . import docstore, sketch
+from . import docstore, refimg, sketch
 from .lang import T
 
 ORANGE = QColor(232, 112, 42)
@@ -229,6 +229,12 @@ class SketchPanel(QWidget):
         self.offset.setToolTip(T("Distance of the working plane from the origin."))
         self.offset.valueChanged.connect(lambda *_: self.app.viewport.update())
         row.addWidget(self.offset, 1)
+        pb = QToolButton()
+        pb.setText("🖼")
+        pb.setAutoRaise(True)
+        pb.setToolTip(T("Use the plane of the picture selected in Reference images."))
+        pb.clicked.connect(lambda _c=False: self.plane_of_picture())
+        row.addWidget(pb)
         lay.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(1)
@@ -926,7 +932,36 @@ class SketchPanel(QWidget):
                 pts.append(np.array(p))
         if self.pts:
             pts += list(sketch.to_world(view, off, self.pts))
+        pts += self._picture_points()
         return np.array(pts)
+
+    def _picture_points(self) -> list:
+        """Corners, edge middles and centre of every visible reference picture."""
+        rp = getattr(self.panel, "ref_panel", None)
+        out = []
+        for r in (rp.refs if rp is not None else []):
+            if not r.get("visible", True):
+                continue
+            try:
+                c = refimg.corners(r)
+            except Exception:                                   # noqa: BLE001
+                continue
+            out += [p for p in c]
+            out += [(c[i] + c[(i + 1) % 4]) / 2 for i in range(4)]
+            out.append(c.mean(axis=0))
+        return out
+
+    def plane_of_picture(self) -> None:
+        """Work on the plane of the picture selected in Reference images."""
+        rp = getattr(self.panel, "ref_panel", None)
+        r = rp._current() if rp is not None else None
+        if r is None:
+            self.panel.status.setText(T("Select a reference picture first."))
+            return
+        view = {"top": "top", "side": "side", "front": "front", "back": "front"}.get(r.get("view"), "side")
+        self.view.setCurrentIndex(max(0, self.view.findData(view)))
+        self.offset.setValue(float(r.get("depth", 0.0)) / self._scale())
+        self.app.viewport.update()
 
     def _point_at(self, ev, shift=False):
         pos = ev.position()

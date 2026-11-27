@@ -648,6 +648,8 @@ ES = {
     "Round the selected point (Move points tool), or every sharp corner of the selected curve.": "Redondea el punto elegido (herramienta Mover puntos), o cada esquina viva de la curva elegida.",
     "Cut the selected point, or every sharp corner.": "Corta el punto elegido, o cada esquina viva.",
     "Delete the selected curve.": "Borra la curva elegida.",
+    "Use the plane of the picture selected in Reference images.": "Usar el plano de la imagen elegida en Imágenes de referencia.",
+    "Select a reference picture first.": "Elija primero una imagen de referencia.",
     "Reference images": "Imágenes de referencia",
     "Photos or plans placed on a view plane, to model over. Give each one its view and its real width.": "Fotos o planos colocados en un plano de vista, para modelar encima. Da a cada una su vista y su ancho real.",
     "Add image…": "Añadir imagen…",
