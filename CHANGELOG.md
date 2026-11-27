@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Block from silhouettes: closed, regular quad block from closed curves on the Top / Side / Front planes (at least two): the extruded silhouettes are intersected and a quad grid is shrunk on to the result (divisions X / Y / Z). On the Trezor test, within 5 cm on average of the original body.
+
 - Zebra stripes (Analysis section): black and white stripes mirrored on the SubD piece to check the continuity of surfaces; direction X / Y / Z and number of stripes; redrawn when the camera stops.
 
 - Bridge / Drill: a tube between two facing faces (or openings) with Rings, Tube % (collar), Curved, and faces with different numbers of sides matched; works between two SubD bodies (Shift+click). New tools Loops (N evenly spaced edge loops) and Delete loop.

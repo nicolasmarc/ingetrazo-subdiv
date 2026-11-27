@@ -130,3 +130,18 @@ def test_extrude_options_and_revolve():
     v, f = sketch.faces_from_rings(rings, False, full)
     assert full and len(f) == 24 and Cage(v, f).is_consistent()
     assert sketch.loft_order([[(0, 0, 2)], [(0, 0, 0)], [(0, 0, 1)]]) == [1, 2, 0]
+
+
+def test_block_from_silhouettes_tricylinder():
+    from subdiv.edit import Cage
+    c = sketch.circle_pts((0, 0), 1, 64)
+    v, f = sketch.block_from_silhouettes({"top": [c], "side": [c], "front": [c]}, (8, 8, 8))
+    g = Cage(v, f)
+    g.orient()
+    assert g.is_closed() and g.is_consistent()
+    assert abs(g.signed_volume() - 8 * (2 - 2 ** 0.5)) < 0.15          # Steinmetz solid
+    v2, f2 = sketch.block_from_silhouettes({"top": [sketch.rect_pts((0, 0), (4, 2))],
+                                            "side": [sketch.rect_pts((0, 0), (4, 1))]}, (4, 2, 2))
+    g2 = Cage(v2, f2)
+    g2.orient()
+    assert abs(g2.signed_volume() - 8.0) < 0.5

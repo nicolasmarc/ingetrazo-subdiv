@@ -187,6 +187,12 @@ def _op_icon(key) -> QIcon:
         p.setPen(dark)
         p.drawPolyline([QPointF(8, 4), QPointF(14, 9), QPointF(14, 18), QPointF(8, 22)])
         p.drawArc(2, 4, 24, 18, -60 * 16, 120 * 16)
+    elif key == "block":
+        p.drawPolygon([QPointF(3, 17), QPointF(3, 9), QPointF(9, 4), QPointF(21, 4),
+                       QPointF(23, 12), QPointF(20, 21), QPointF(8, 21)])
+        p.setPen(QPen(ORANGE, 1.4, Qt.DashLine))
+        p.drawLine(3, 13, 23, 13)
+        p.drawLine(13, 4, 13, 21)
     elif key == "delete":
         p.setPen(QPen(QColor(190, 40, 40), 2.2))
         p.drawLine(6, 6, 20, 20)
@@ -329,6 +335,12 @@ class SketchPanel(QWidget):
         self.rev_n.setRange(3, 96)
         self.rev_n.setValue(12)
         self.rev_n.setToolTip(T("Segments around the axis."))
+        self.div = [QSpinBox() for _ in range(3)]
+        for w, v, lab in zip(self.div, (12, 6, 5), "XYZ"):
+            w.setRange(1, 64)
+            w.setValue(v)
+            w.setPrefix(lab + " ")
+            w.setToolTip(T("Block from silhouettes: number of quads along this axis."))
         cells = [
             ("Points", self.npts), ("Offset", self.off_d), ("Fillet", self.fil_r),
             ("Weld", self.weld_tol), ("Mirror", self.mir_axis), ("Cut at plane", self.cut_axis),
@@ -336,6 +348,7 @@ class SketchPanel(QWidget):
             ("Distance", self.ext_d), ("Segments", self.ext_n), ("Direction", self.ext_dir),
             ("Size at the end (%)", self.taper), ("", self.both), ("", self.caps),
             ("Revolve", self.rev_axis), ("", self.rev_angle), ("", self.rev_n),
+            ("Block", self.div[0]), ("", self.div[1]), ("", self.div[2]),
         ]
         for i, (lab, w) in enumerate(cells):
             r, c = divmod(i, 2)
@@ -358,7 +371,7 @@ class SketchPanel(QWidget):
         lay.addLayout(self._icon_row(("offset", "mirror", "fillet", "chamfer", "cut_point",
                                       "cut_plane", "cut_cross", "weld", "project", "delete")))
         lay.addWidget(QLabel(T("Make a SubD from the selected curve(s)")))
-        lay.addLayout(self._icon_row(("fill", "extrude", "loft", "sweep", "revolve")))
+        lay.addLayout(self._icon_row(("fill", "extrude", "loft", "sweep", "revolve", "block")))
         self.units_changed()
         self._sync_ui()
 
@@ -395,6 +408,10 @@ class SketchPanel(QWidget):
              self.make_loft, None),
             ("sweep", "Sweep", "Carry the selected closed curve (profile) along the other "
              "selected curve (path).", self.make_sweep, None),
+            ("block", "Block from silhouettes", "A closed, regular SubD block from the "
+             "selected closed curves drawn on the Top, Side and Front planes (at least two "
+             "views): the extruded silhouettes are intersected and a quad grid is shrunk on to "
+             "the result. Set the divisions in Values.", self.make_block, None),
             ("revolve", "Revolve", "Turn the selected curve around a world axis through the "
              "origin (a wheel, a rim, a body of revolution).", self.make_revolve, None),
         )
@@ -887,6 +904,19 @@ class SketchPanel(QWidget):
         modeling.sweep(cage, pid, qid, bool(path.get("closed")), self.caps.isChecked())
         cage.prune()
         self._send(cage)
+
+    def make_block(self) -> None:
+        cs = [c for c in self._chosen() if c.get("closed")]
+        sil: dict = {}
+        for c in cs:
+            sil.setdefault(c["view"], []).append(sketch.to_plane(c["view"], c["pts"]))
+        if len(sil) < 2:
+            self.panel.status.setText(T("Select closed curves on at least two of the Top, "
+                                        "Side and Front planes (Ctrl-click in the list)."))
+            return
+        from .edit import Cage
+        verts, faces = sketch.block_from_silhouettes(sil, [w.value() for w in self.div])
+        self._send(Cage(verts, faces))
 
     def make_revolve(self) -> None:
         c = self._need()

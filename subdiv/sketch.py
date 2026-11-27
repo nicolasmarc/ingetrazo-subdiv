@@ -615,3 +615,126 @@ def open_strip_rings(curves_pts, segments=1):
         for t in range(1, int(segments) + 1):
             out.append(rs[k - 1] + (rs[k] - rs[k - 1]) * (t / int(segments)))
     return out
+
+
+# ---- a closed block from silhouettes ------------------------------------------------------
+def point_in_polygon(pts2, poly) -> np.ndarray:
+    """Even-odd test of 2D points against one polygon (vectorised)."""
+    P = np.asarray(pts2, dtype=float)
+    Q = np.asarray(poly, dtype=float)
+    x, y = P[:, 0], P[:, 1]
+    inside = np.zeros(len(P), dtype=bool)
+    n = len(Q)
+    for i in range(n):
+        x1, y1 = Q[i]
+        x2, y2 = Q[(i + 1) % n]
+        cond = (y1 > y) != (y2 > y)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            xc = (x2 - x1) * (y - y1) / (y2 - y1) + x1
+        inside ^= cond & (x < xc)
+    return inside
+
+
+def silhouette_inside(world, sil) -> np.ndarray:
+    """Is each world point inside every silhouette? ``sil`` maps a view ("side", "top",
+    "front") to a list of 2D polygons (a point is inside a view when it is inside any of
+    that view's polygons)."""
+    W = np.asarray(world, dtype=float)
+    ok = np.ones(len(W), dtype=bool)
+    for view, polys in sil.items():
+        uv = to_plane(view, W)
+        hit = np.zeros(len(W), dtype=bool)
+        for poly in polys:
+            hit |= point_in_polygon(uv, poly)
+        ok &= hit
+    return ok
+
+
+def silhouette_bounds(sil):
+    """Bounding box (lo, hi) of the block the silhouettes allow, world axes."""
+    lo = np.full(3, -np.inf)
+    hi = np.full(3, np.inf)
+    for view, polys in sil.items():
+        allp = np.vstack([np.asarray(p, dtype=float) for p in polys])
+        iu, iv, _ = plane_axes(view)
+        for k, ax in ((0, iu), (1, iv)):
+            lo[ax] = max(lo[ax], allp[:, k].min())
+            hi[ax] = min(hi[ax], allp[:, k].max())
+    return lo, hi
+
+
+def box_surface(nx, ny, nz):
+    """The surface of a unit box [-1, 1]^3 cut into nx * ny * nz quads per direction:
+    (verts (N, 3), faces) with every face seen from outside counter-clockwise."""
+    verts, index, faces = [], {}, []
+
+    def vid(p):
+        k = tuple(np.round(p, 9))
+        if k not in index:
+            index[k] = len(verts)
+            verts.append(p)
+        return index[k]
+
+    def grid(axis, sign, na, nb):
+        a1, a2 = [(1, 2), (2, 0), (0, 1)][axis]          # right-handed with the axis
+        for i in range(na):
+            for j in range(nb):
+                quad = []
+                for di, dj in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    p = np.zeros(3)
+                    p[axis] = sign
+                    p[a1] = -1 + 2 * (i + di) / na
+                    p[a2] = -1 + 2 * (j + dj) / nb
+                    quad.append(vid(p))
+                faces.append(tuple(quad) if sign > 0 else tuple(reversed(quad)))
+    n = (nx, ny, nz)
+    for axis in range(3):
+        a1, a2 = [(1, 2), (2, 0), (0, 1)][axis]
+        for sign in (1.0, -1.0):
+            grid(axis, sign, n[a1], n[a2])
+    return np.array(verts), faces
+
+
+def block_from_silhouettes(sil, divisions=(12, 6, 5), steps=96):
+    """A closed quad cage that follows the intersection of the extruded silhouettes.
+    A regular box grid is shrunk on to the block along rays from its middle. Returns
+    (verts, faces)."""
+    lo, hi = silhouette_bounds(sil)
+    if not np.all(np.isfinite(lo)) or np.any(hi <= lo):
+        raise ValueError("The silhouettes do not overlap")
+    # a point inside the block: the middle of the box, else the nearest inside sample
+    centre = (lo + hi) / 2.0
+    if not silhouette_inside([centre], sil)[0]:
+        g = np.array([[x, y, z] for x in np.linspace(lo[0], hi[0], 15)
+                      for y in np.linspace(lo[1], hi[1], 15) for z in np.linspace(lo[2], hi[2], 15)])
+        ins = g[silhouette_inside(g, sil)]
+        if len(ins) == 0:
+            raise ValueError("The silhouettes do not overlap")
+        centre = ins[np.argmin(np.linalg.norm(ins - centre, axis=1))]
+    unit, faces = box_surface(*[max(1, int(d)) for d in divisions])
+    half = (hi - lo) / 2.0
+    target = (lo + hi) / 2.0 + unit * half           # the grid fitted to the bounding box
+    d = target - centre
+    t = np.ones(len(unit))
+    ts = np.linspace(0.0, 1.0, int(steps) + 1)[1:]
+    found = np.zeros(len(unit), dtype=bool)
+    prev = np.zeros(len(unit))
+    for s in ts:
+        pts = centre + d * s
+        ok = silhouette_inside(pts, sil)
+        newly = (~ok) & (~found)
+        # refine between the last inside step and this one by bisection
+        if newly.any():
+            a, b = np.full(newly.sum(), prev[0] if False else 0.0), np.full(newly.sum(), s)
+            a = prev[newly].copy()
+            dn = d[newly]
+            for _ in range(24):
+                m = (a + b) / 2.0
+                inside = silhouette_inside(centre + dn * m[:, None], sil)
+                a = np.where(inside, m, a)
+                b = np.where(inside, b, m)
+            t[newly] = a
+            found |= newly
+        prev = np.where(ok & ~found, s, prev)
+    verts = centre + d * t[:, None]
+    return [tuple(map(float, v)) for v in verts], faces
