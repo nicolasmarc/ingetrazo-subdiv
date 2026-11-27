@@ -333,6 +333,19 @@ class SubdPanel(QWidget):
             "new box stay sharp when the angle above is below 90 degrees (30 is fine). "
             "Stretch, Grow and Shell then work on a rectilinear piece."))
         lay.addWidget(self.sharp_create)
+        fr = QHBoxLayout()
+        imp = QPushButton(T("Import mesh…"))
+        imp.setToolTip(T("Read an OBJ, PLY or OFF file straight into a SubD cage (polygons "
+                         "are kept, quads stay quads), with unit, up axis, turn, mirror and "
+                         "placement options."))
+        imp.clicked.connect(lambda: self._mesh_import())
+        exp = QPushButton(T("Export…"))
+        exp.setToolTip(T("Write the active SubD piece as OBJ or PLY: its cage, or the smooth "
+                         "surface."))
+        exp.clicked.connect(lambda: self._mesh_export())
+        fr.addWidget(imp, 1)
+        fr.addWidget(exp, 1)
+        lay.addLayout(fr)
 
         lay = self._section(main, T("Sketch"))
         from .sketchpanel import SketchPanel
@@ -1977,6 +1990,14 @@ class SubdPanel(QWidget):
             note += " " + T("The loose faces are still there: hide or erase them.")
         self._say(T("Converted: {n} faces, {k} sharp edges", n=len(cage.faces), k=creased) + note)
         self._sync()
+
+    def _mesh_import(self) -> None:
+        from . import meshimport
+        meshimport.import_mesh(self)
+
+    def _mesh_export(self) -> None:
+        from . import meshimport
+        meshimport.export_cage(self)
 
     def to_origin(self, mode="centre") -> None:
         """Move the active piece: its bounding-box middle on the origin, or centred and

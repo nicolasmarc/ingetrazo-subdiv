@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5 (trial)
+- Own mesh import: OBJ, PLY and OFF read straight into SubD cages (polygons kept, quads stay quads) with unit, up axis, turn, scale / length, mirror, placement (ground / origin), weld, one group per object; export of the cage or the smooth surface as OBJ or PLY. / Import maison OBJ, PLY, OFF en cage SubD (quads conservés) avec unité, axe vertical, rotation, échelle / longueur, miroir, placement, soudure ; export de la cage ou de la surface lissée en OBJ ou PLY.
 - Handles can be hidden (Handles: Hidden). / Poignées masquables (Poignées : Masquées).
 - "Centre on origin" and "Set on the ground" move the whole piece. / « Centrer sur l'origine » et « Poser au sol » déplacent toute la pièce.
 - Zebra on the selected faces only. / Zébrures sur les faces sélectionnées seulement.
