@@ -6,7 +6,8 @@ from __future__ import annotations
 import json
 import os
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QPolygonF, QVector3D
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel,
     QListWidget, QPushButton, QSlider, QVBoxLayout, QWidget,
@@ -38,6 +39,7 @@ class RefPanel(QWidget):
         self.app = panel.app
         self.refs: list = []
         self._busy = False
+        self._d = None                    # a picture being dragged with the mouse
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(450)
@@ -141,6 +143,8 @@ class RefPanel(QWidget):
     # ---- document ------------------------------------------------------------------
     def load(self) -> None:
         """Read the pictures from the document (called on every document change)."""
+        if self._timer.isActive() or self._d is not None:
+            return                    # an edit of ours is not saved yet: it must not be undone
         try:
             data = self.app.document_data(default={}) or {}
         except Exception:                                    # noqa: BLE001
@@ -272,3 +276,78 @@ class RefPanel(QWidget):
         for r in self.refs:
             refimg.draw_reference(self.app, painter, r,
                                   selected=(r is cur and not r.get("locked")))
+
+    # ---- moving a picture with the mouse -----------------------------------------------
+    @property
+    def dragging(self) -> bool:
+        return self._d is not None
+
+    def _normal(self, ref):
+        return {"top": (0.0, 0.0, 1.0), "front": (1.0, 0.0, 0.0),
+                "back": (1.0, 0.0, 0.0)}.get(ref.get("view"), (0.0, 1.0, 0.0))
+
+    def _plane_hit(self, ref, x, y):
+        vp = self.app.viewport
+        o, ray = vp._pixel_to_ray(x, y)
+        if o is None:
+            return None
+        c = refimg.corners(ref)[0]
+        hit = vp._ray_plane(o, ray, QVector3D(*[float(v) for v in c]),
+                            QVector3D(*self._normal(ref)))
+        return None if hit is None else (hit.x(), hit.y(), hit.z())
+
+    def drag_start(self, ev) -> bool:
+        """Press on the selected picture with the Select tool: grab it. The cage's own
+        handles are asked first (the panel does), so only an empty spot grabs the picture."""
+        import numpy as np
+        ref = self._current()
+        if ref is None or ref.get("locked") or not ref.get("visible", True):
+            return False
+        vp = self.app.viewport
+        if getattr(getattr(vp, "active_tool", None), "name", "") != "Select":
+            return False
+        if ev.modifiers() & (Qt.AltModifier | Qt.ControlModifier | Qt.ShiftModifier):
+            return False
+        pos = ev.position()
+        px, py, front = self.app.world_to_pixels(refimg.corners(ref))
+        if not bool(np.all(front)):
+            return False
+        poly = QPolygonF([QPointF(float(a), float(b)) for a, b in zip(px, py)])
+        if not poly.containsPoint(QPointF(pos.x(), pos.y()), Qt.OddEvenFill):
+            return False
+        hit = self._plane_hit(ref, pos.x(), pos.y())
+        if hit is None:
+            return False
+        self._d = {"ref": ref, "hit": hit, "u": float(ref.get("u", 0.0)),
+                   "v": float(ref.get("v", 0.0)), "moved": False, "press": (pos.x(), pos.y())}
+        return True
+
+    def drag_move(self, ev) -> bool:
+        d = self._d
+        if d is None:
+            return False
+        if not (ev.buttons() & Qt.LeftButton):
+            self._d = None
+            return False
+        pos = ev.position()
+        if not d["moved"] and abs(pos.x() - d["press"][0]) + abs(pos.y() - d["press"][1]) < 3.0:
+            return True
+        ref = d["ref"]
+        hit = self._plane_hit(ref, pos.x(), pos.y())
+        if hit is None:
+            return True
+        dx, dy, dz = (hit[i] - d["hit"][i] for i in range(3))
+        view = ref.get("view")
+        du, dv = {"top": (dx, dy), "front": (dy, dz), "back": (-dy, dz)}.get(view, (dx, dz))
+        ref["u"] = d["u"] + du
+        ref["v"] = d["v"] + dv
+        d["moved"] = True
+        self._show(ref)
+        self.app.viewport.update()
+        return True
+
+    def drag_end(self) -> bool:
+        d, self._d = self._d, None
+        if d is not None and d["moved"]:
+            self._commit()
+        return True

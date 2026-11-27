@@ -144,7 +144,21 @@ class SubdPanel(QWidget):
             grid.addWidget(b, n // 8, n % 8)
             setattr(self, f"_btn_{spec.key}", b)
         grid.setSpacing(2)
-        lay.addLayout(grid)
+        self.tools_toggle = QToolButton()               # fold the icons away: room for the sketch tools
+        self.tools_toggle.setText(T("Tools"))
+        self.tools_toggle.setCheckable(True)
+        self.tools_toggle.setChecked(True)
+        self.tools_toggle.setAutoRaise(True)
+        self.tools_toggle.setArrowType(Qt.DownArrow)
+        self.tools_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.tools_toggle.setToolTip(T("Show or hide the tool icons."))
+        self.tools_box = QWidget()
+        box_lay = QVBoxLayout(self.tools_box)
+        box_lay.setContentsMargins(0, 0, 0, 0)
+        box_lay.addLayout(grid)
+        self.tools_toggle.toggled.connect(self._fold_tools)
+        lay.addWidget(self.tools_toggle)
+        lay.addWidget(self.tools_box)
 
         self.hint = QLabel()
         self.hint.setWordWrap(True)
@@ -1315,6 +1329,10 @@ class SubdPanel(QWidget):
                 self.pending = None
                 return True
         return False
+
+    def _fold_tools(self, shown: bool) -> None:
+        self.tools_box.setVisible(shown)
+        self.tools_toggle.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
 
     def _section(self, parent, title: str):
         """A collapsible block (closed at first): returns its inner layout."""
@@ -2701,8 +2719,16 @@ class _DragFilter(QObject):
                             pn.live_key(ev.key())
                         ev.accept()
                         return True
+            rp = getattr(self.panel, "ref_panel", None)
+            if rp is not None and rp.dragging:           # a picture follows the mouse
+                if t == QEvent.MouseMove:
+                    return rp.drag_move(ev)
+                if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+                    return rp.drag_end()
             if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
-                return bool(self.panel.mouse_press(ev))
+                if self.panel.mouse_press(ev):
+                    return True
+                return bool(rp.drag_start(ev)) if rp is not None else False
             if t == QEvent.Leave:
                 self.panel.clear_hover()
             if t == QEvent.ContextMenu:
