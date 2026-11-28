@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QSettings, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
                                QToolButton, QVBoxLayout, QWidget)
 
 from .lang import T
@@ -180,6 +180,7 @@ class Ribbon(QFrame):
         self._outer = QBoxLayout(QBoxLayout.LeftToRight, self)
         self._outer.setContentsMargins(2, 2, 2, 2)
         self._outer.setSpacing(2)
+        self._outer.setSizeConstraint(QLayout.SetFixedSize)   # the palette is exactly as big as its icons
         self._outer.addWidget(self._head)
         self._outer.addWidget(self._strip)
         self._outer.addWidget(self._size)
@@ -225,6 +226,7 @@ class Ribbon(QFrame):
         if self.bar is None:
             strip.setMinimumSize(0, 0)
             strip.setMaximumSize(16777215, 16777215)
+            self._outer.invalidate()
             self._outer.activate()
             self.resize(self._outer.sizeHint())
             self.updateGeometry()
