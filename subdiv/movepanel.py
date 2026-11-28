@@ -240,14 +240,16 @@ class MovePanel(QWidget):
         self.panel.app.viewport.update()
 
     def cancel(self) -> None:
+        self.goto_dir = None
         self.armed = 0
         self.src = None
         self.hover = None
         self.panel._say(T("Cancelled"))
         self.panel.app.viewport.update()
 
-    def _candidates(self, only_active: bool):
-        """Points, segments and triangles (world arrays) that can be picked."""
+    def _candidates(self, only_active: bool, keep_selection: bool = False):
+        """Points, segments and triangles (world arrays) that can be picked. The faces
+        of the selection itself are left out (they move), unless ``keep_selection``."""
         from .panel import _state
         app, panel = self.panel.app, self.panel
         ctx = self._context()
@@ -275,7 +277,7 @@ class MovePanel(QWidget):
                 if only_active and not act:
                     continue
                 for f in c.faces:
-                    if act and any(v in idx0 for v in f):
+                    if act and not keep_selection and any(v in idx0 for v in f):
                         continue
                     add_poly([c.verts[v] for v in f])
                 continue
@@ -312,14 +314,21 @@ class MovePanel(QWidget):
         """What lies under the cursor: ``(point, kind)`` or None."""
         if self._cand_cache is None or self._cand_cache[0] != self.armed:
             self._cand_cache = (self.armed, self._candidates(only_active=self.armed == 1))
-        P, A, B, Tr = self._cand_cache[1]
+        hit = self.snap_in(self._cand_cache[1], px, py)
+        return None if hit is None else (hit[0], hit[1])
+
+    def snap_in(self, cands, px, py):
+        """``(point, kind, direction)`` under the cursor among ``cands`` (see
+        ``_candidates``), or None. The direction is the edge's for an edge, the
+        face's normal for a face, None for a point."""
+        P, A, B, Tr = cands
         app = self.panel.app
         if len(P):
             xs, ys, front = app.world_to_pixels(P)
             d2 = np.where(front, (xs - px) ** 2 + (ys - py) ** 2, np.inf)
             i = int(np.argmin(d2))
             if d2[i] <= PICK_POINT_PX ** 2:
-                return P[i].copy(), "Point"
+                return P[i].copy(), "Point", None
         if len(A):
             ax, ay, fa = app.world_to_pixels(A)
             bx, by, fb = app.world_to_pixels(B)
@@ -329,7 +338,7 @@ class MovePanel(QWidget):
             if dist[i] <= PICK_EDGE_PX:
                 kind = "Midpoint" if abs(t[i] - 0.5) < 0.08 else "Edge"
                 tt = 0.5 if kind == "Midpoint" else float(t[i])
-                return A[i] + tt * (B[i] - A[i]), kind
+                return A[i] + tt * (B[i] - A[i]), kind, B[i] - A[i]
         if len(Tr):
             try:
                 o, d = app.viewport._pixel_to_ray(px, py)
@@ -341,7 +350,9 @@ class MovePanel(QWidget):
             d = np.array([d.x(), d.y(), d.z()], dtype=float)
             hit = ray_triangles(o, d / (np.linalg.norm(d) or 1.0), Tr)
             if hit is not None:
-                return o + hit[0] * d / (np.linalg.norm(d) or 1.0), "Face"
+                tri = Tr[hit[1]]
+                n = np.cross(tri[1] - tri[0], tri[2] - tri[0])
+                return o + hit[0] * d / (np.linalg.norm(d) or 1.0), "Face", n
         return None
 
     def handle(self, ev, t) -> bool:
@@ -366,6 +377,12 @@ class MovePanel(QWidget):
                 self.panel.app.viewport.update()
                 return True
             delta = pt - self.src
+            gd = getattr(self, "goto_dir", None)
+            if gd is not None:                        # along the handle the user picked
+                u = np.asarray(gd, dtype=float)
+                u = u / (np.linalg.norm(u) or 1.0)
+                delta = u * float(delta @ u)
+                self.goto_dir = None
             axis = self.goto_axis.currentData()
             if axis is not None and axis >= 0:
                 keep = np.zeros(3)

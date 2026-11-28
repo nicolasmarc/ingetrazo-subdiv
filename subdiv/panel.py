@@ -345,6 +345,8 @@ class SubdPanel(QWidget):
         from .movepanel import MovePanel
         self.move_panel = MovePanel(self)
         lay.addWidget(self.move_panel)
+        from .guides import Guides
+        self.guides = Guides(self)
 
         lay = self._section(main, T("Sketch"))
         from .sketchpanel import SketchPanel
@@ -541,6 +543,36 @@ class SubdPanel(QWidget):
         if g is not None and g in sel:
             return idx, whole
         return [], whole
+
+    # ---- the handle's own place and orientation (guides in the view) -------------------
+    _anchor = None                   # (key, point): where the handles sit, set with a guide
+    _orient = None                   # (key, {axis: unit vector}): their axes, set with a guide
+
+    def _hkey(self):
+        return (self.active_uid, tuple(sorted(map(tuple, self._sels()))))
+
+    def frame(self) -> dict:
+        """The three handle axes: the world's, or those set with Orient."""
+        o = self._orient
+        if o is not None and o[0] == self._hkey():
+            return o[1]
+        return AXIS_VEC
+
+    def handle_centre(self, cage, idx):
+        """Where the handles sit: the point set with Place, or the middle of the selection."""
+        a = self._anchor
+        if a is not None and a[0] == self._hkey():
+            return tuple(float(x) for x in a[1])
+        pts = [cage.verts[i] for i in idx]
+        return tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
+
+    def set_anchor(self, point) -> None:
+        self._anchor = None if point is None else (self._hkey(), tuple(float(x) for x in point))
+        self.app.viewport.update()
+
+    def set_orient(self, frame) -> None:
+        self._orient = None if frame is None else (self._hkey(), frame)
+        self.app.viewport.update()
 
     def active_group(self):
         for g in self.app.scene.groups:
@@ -2383,6 +2415,14 @@ class SubdPanel(QWidget):
         mv = getattr(self, "move_panel", None)
         if mv is not None:
             mv.draw(painter)
+        gd = getattr(self, "guides", None)
+        if gd is not None:
+            g0 = self.active_group()
+            shown = False
+            if g0 is not None and self.handles.currentData() != "none":
+                shown = bool(self._handle_idx(_state(g0)[0])[0])
+            QTimer.singleShot(0, lambda s=shown: gd.refresh(s))
+            gd.draw(painter)
         self._draw_live(painter)
         self._draw_hover(painter)
         self._draw_slice_plane(painter)
@@ -2477,12 +2517,12 @@ class SubdPanel(QWidget):
         if not idx:
             return None
         keys = list(AXIS_VEC)                  # always the three: the direction list is for Apply
-        pts = [cage.verts[i] for i in idx]
-        c = tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
+        fr = self.frame()
+        c = self.handle_centre(cage, idx)
         radius = self._world_len(c, self.RING_PX)
         rings = {}
         for a in keys:
-            u, v = subdiv_ops.plane_basis(AXIS_VEC[a])
+            u, v = subdiv_ops.plane_basis(fr[a])
             world = []
             for i in range(self.RING_STEPS + 1):
                 t = 2.0 * math.pi * i / self.RING_STEPS
@@ -2511,7 +2551,7 @@ class SubdPanel(QWidget):
             painter.drawPolyline(QPolygonF(poly))
         if turning:
             axis = d["rot"]
-            u, v = subdiv_ops.plane_basis(AXIS_VEC[axis])
+            u, v = subdiv_ops.plane_basis(d.get("rot_axis") or self.frame()[axis])
             ticks = []
             for k in range(24):                                  # every 15 degrees
                 t = 2.0 * math.pi * k / 24
@@ -2574,10 +2614,10 @@ class SubdPanel(QWidget):
         if not idx:
             return None
         keys = list(AXIS_VEC)                  # always the three: the direction list is for Apply
-        pts = [cage.verts[i] for i in idx]
-        c = [sum(p[k] for p in pts) / len(pts) for k in range(3)]
+        fr = self.frame()
+        c = list(self.handle_centre(cage, idx))
         reach = self._world_len(c, self.REACH_PX)
-        world = [c] + [[c[k] + AXIS_VEC[a][k] * reach for k in range(3)] for a in keys]
+        world = [c] + [[c[k] + fr[a][k] * reach for k in range(3)] for a in keys]
         xs, ys, _front = self.app.world_to_pixels(np.array(world, dtype=float))
         centre = QPointF(float(xs[0]), float(ys[0]))
         tips = {a: QPointF(float(xs[i + 1]), float(ys[i + 1])) for i, a in enumerate(keys)}
@@ -2848,8 +2888,7 @@ class SubdPanel(QWidget):
 
     def _begin_drag(self, d) -> bool:
         vp = self.app.viewport
-        pts = [d["base"].verts[v] for v in d["vset"]]
-        pivot = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
+        pivot = self.handle_centre(d["base"], d["vset"])
         o, ray = vp._pixel_to_ray(*d["press"])
         _o2, view = vp._pixel_to_ray(vp.width() / 2, vp.height() / 2)
         if o is None or view is None:
@@ -2858,16 +2897,19 @@ class SubdPanel(QWidget):
         d["view"] = view
         if d.get("rot"):
             d["pivot_t"] = pivot
+            d["rot_axis"] = tuple(self.frame()[d["rot"]])
             a0 = subdiv_ops.angle_in_plane(self._xyz(o), self._xyz(ray), pivot,
-                                           AXIS_VEC[d["rot"]])
+                                           d["rot_axis"])
             if a0 is None:
                 return False
             d["last"] = a0
             d["started"] = True
             return True
         axis = d.get("forced") or self.axis.currentData()
-        d["axis"] = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0),
-                     "z": (0.0, 0.0, 1.0)}.get(axis)
+        d["axis"] = (tuple(self.frame()[axis]) if d.get("forced") else
+                     {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}.get(axis))
+        if d.get("forced"):
+            self._last_axis = d["axis"]
         if d["axis"] is not None:
             s0 = subdiv_ops.closest_on_axis(self._xyz(o), self._xyz(ray), pivot, d["axis"])
             d["s0"] = 0.0 if s0 is None else s0
@@ -2897,7 +2939,7 @@ class SubdPanel(QWidget):
             return True
         if d.get("rot"):
             a = subdiv_ops.angle_in_plane(self._xyz(o), self._xyz(ray), d["pivot_t"],
-                                          AXIS_VEC[d["rot"]])
+                                          d["rot_axis"])
             if a is None:
                 return True
             d["total"] += (a - d["last"] + math.pi) % (2.0 * math.pi) - math.pi
@@ -2909,7 +2951,7 @@ class SubdPanel(QWidget):
             d["value"] = ang
             d["at"] = (pos.x(), pos.y())
             prev = d["base"].copy()
-            subdiv_ops.symmetric_rotate(prev, d["vset"], d["pivot_t"], AXIS_VEC[d["rot"]],
+            subdiv_ops.symmetric_rotate(prev, d["vset"], d["pivot_t"], d["rot_axis"],
                                         ang, d["sym"])
             d["preview"] = prev
             verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
@@ -2960,6 +3002,53 @@ class SubdPanel(QWidget):
         vp.update()
         return True
 
+    def arrow_under(self, pos):
+        """The axis (``"x"``...) of the move arrow under ``pos``, or None."""
+        g = self.active_group()
+        if g is None:
+            return None
+        gz = self._gizmo(_state(g)[0])
+        if gz is None:
+            return None
+        for axis, tip in gz[1].items():
+            if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 13.0:
+                return axis
+        return None
+
+    def move_handle_to(self, target, direction=None) -> bool:
+        """Up to: move the selection so that its handle lands on ``target`` (or, along
+        ``direction``, level with it). Same undo step and value box as a drag."""
+        g = self.active_group()
+        if g is None:
+            return False
+        cage = _state(g)[0]
+        idx, whole = self._handle_idx(cage)
+        if not idx:
+            self._say(T("Select something on the piece first"))
+            return False
+        c = np.array(self.handle_centre(cage, idx), dtype=float)
+        delta = np.asarray(target, dtype=float) - c
+        if direction is not None:
+            u = np.asarray(direction, dtype=float)
+            u = u / (np.linalg.norm(u) or 1.0)
+        else:
+            n = float(np.linalg.norm(delta))
+            if n < 1e-12:
+                self._say(T("Already there"))
+                return False
+            u = delta / n
+        value = float(delta @ u)
+        if abs(value) < 1e-12:
+            self._say(T("Already there"))
+            return False
+        d = {"press": (0.0, 0.0), "hit": None, "group": g, "vset": idx, "base": cage.copy(),
+             "levels": _state(g)[1], "lines": _state(g)[2], "sym": None if whole else cage.sym,
+             "whole": whole, "started": True, "delta": tuple(map(float, u * value)),
+             "axis": tuple(map(float, u)), "preview": None}
+        self._apply_moved(d, value)
+        self.app.viewport.update()
+        return True
+
     # ---- the value tag: the distance or angle of the last drag, typed again ----------
     _tag = None
 
@@ -2979,12 +3068,18 @@ class SubdPanel(QWidget):
         d["soft"] = soft
         if d.get("rot"):
             d["angle"] = value
-            subdiv_ops.symmetric_rotate(cage, d["vset"], d["pivot_t"], AXIS_VEC[d["rot"]],
+            subdiv_ops.symmetric_rotate(cage, d["vset"], d["pivot_t"], d["rot_axis"],
                                         value, d["sym"])
         else:
             direction = self._move_dir(d)
             d["dir"] = direction
+            prev_delta = d.get("applied", (0.0, 0.0, 0.0))
             d["delta"] = tuple(c * value for c in direction)
+            a = self._anchor
+            if a is not None and a[0] == self._hkey():       # the placed handle travels too
+                self._anchor = (a[0], tuple(a[1][k] - prev_delta[k] + d["delta"][k]
+                                            for k in range(3)))
+            d["applied"] = d["delta"]
             subdiv_ops.symmetric_move(cage, d["vset"], d["delta"], d["sym"], soft)
         d["value"] = value
         sel = getattr(vp.scene, "selection", None)
@@ -3030,9 +3125,8 @@ class SubdPanel(QWidget):
     def _tag_anchor(self, t):
         """Pixel position of the tag: next to where the handle ended."""
         d = t["drag"]
-        base = d["base"]
-        pts = [base.verts[v] for v in d["vset"]]
-        c = [sum(p[k] for p in pts) / len(pts) for k in range(3)]
+        c = list(d.get("pivot_t") or self._xyz(d["pivot"]) if "pivot" in d
+                 else self.handle_centre(d["base"], d["vset"]))
         if not d.get("rot"):
             c = [c[k] + d["delta"][k] for k in range(3)]
         xs, ys, _f = self.app.world_to_pixels(np.array([c], dtype=float))
@@ -3150,6 +3244,11 @@ class _DragFilter(QObject):
     def eventFilter(self, obj, ev) -> bool:                      # noqa: N802
         try:
             t = ev.type()
+            gd = getattr(self.panel, "guides", None)
+            if gd is not None and gd.armed and self.panel._live is None:
+                if t in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
+                         QEvent.ShortcutOverride, QEvent.KeyPress) and gd.handle(ev, t):
+                    return True
             mv = getattr(self.panel, "move_panel", None)
             if mv is not None and mv.armed and self.panel._live is None:
                 if t in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.ShortcutOverride,
