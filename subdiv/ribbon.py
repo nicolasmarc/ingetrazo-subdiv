@@ -4,7 +4,7 @@ the check boxes in the SubD column. They hold the very same tool buttons the col
 carry (the buttons are moved, not copied, so every connection and state keeps working)."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QSettings, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QToolButton, QVBoxLayout, QWidget)
@@ -164,6 +164,8 @@ class Ribbon(QFrame):
 
     # ---- layout --------------------------------------------------------------------------
     def rebuild(self) -> None:
+        if self.bar is not None:                   # docked: the icons belong to the toolbar
+            return
         horiz = self.orient == "h"
         for b in (b for g in self.groups for b in g):
             b.setParent(self)                      # keep the buttons alive across the rebuild
@@ -298,8 +300,11 @@ class Ribbon(QFrame):
                 bar.addSeparator()
             for b in group:
                 bar.addWidget(b)
-        win.addToolBarBreak(area)               # its own row / column, beside the native ones
         win.addToolBar(area, bar)
+        win.insertToolBarBreak(bar)             # its own row / column, beside the native ones
+        # should the host ever float the bar, turn it into our own floating ribbon
+        bar.topLevelChanged.connect(lambda fl, b=bar: fl and QTimer.singleShot(
+            80, lambda: self.undock(b.pos()) if self.bar is b else None))
         self.bar = bar
         self.hide()
         bar.show()
@@ -318,13 +323,15 @@ class Ribbon(QFrame):
         m.exec(gpos)
 
     def undock(self, at=None) -> None:
-        bar, self.bar = self.bar, None
+        bar = self.bar
         if bar is None:
             return
         pos = at or bar.mapToGlobal(QPoint(0, 0)) + QPoint(30, 30)
+        self.bar = None
         self.rebuild()                          # the buttons come back into the ribbon
         win = self._window()
         if win is not None:
+            win.removeToolBarBreak(bar)
             win.removeToolBar(bar)
         bar.deleteLater()
         _settings().setValue(f"subdiv/ribbon/{self.key}/docked", "")
@@ -412,6 +419,13 @@ class Ribbon(QFrame):
         self.rebuild()
         self.restore_position()
         self.save_state()
+
+    def showEvent(self, ev) -> None:                            # noqa: N802
+        """A docked ribbon stays hidden: its icons live in the toolbar (the host may show
+        its tool windows again, e.g. when the window is restored)."""
+        super().showEvent(ev)
+        if self.bar is not None:
+            QTimer.singleShot(0, self.hide)
 
     def sizeHint(self) -> QSize:                                # noqa: N802
         return self._outer.sizeHint()
