@@ -14,7 +14,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QVector3D
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QListWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QListWidget,
     QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -247,6 +247,7 @@ class SketchPanel(QWidget):
         pb.clicked.connect(lambda _c=False: self.plane_of_picture())
         row.addWidget(pb)
         lay.addLayout(row)
+        self.preview = None
         self.btns = {}
         for key, label, hint in TOOLS:
             b = QToolButton()
@@ -452,36 +453,110 @@ class SketchPanel(QWidget):
         self.values_box.setVisible(shown)
         self.values_toggle.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
 
-    def _ask(self, title, spin) -> bool:
-        """A small box at the cursor to type a length; Enter validates, Esc leaves."""
+    def _ask(self, title, spin, key=None) -> bool:
+        """A small box to type a length. Drag it by its title, the result is previewed live
+        in the view while you type (dotted), Enter validates, Esc leaves."""
         from PySide6.QtGui import QCursor
         from PySide6.QtWidgets import QDialog
-        dlg = QDialog(self.app.viewport, Qt.Popup)
-        h = QHBoxLayout(dlg)
-        h.setContentsMargins(6, 4, 6, 4)
-        h.addWidget(QLabel(T(title)))
+        box = _AskBox(self.app.viewport.window(), T(title))
         sb = QDoubleSpinBox()
         sb.setRange(spin.minimum(), spin.maximum())
         sb.setDecimals(spin.decimals())
         sb.setSuffix(spin.suffix())
         sb.setValue(spin.value())
-        sb.setKeyboardTracking(False)
-        sb.editingFinished.connect(dlg.accept)
-        h.addWidget(sb)
-        dlg.move(QCursor.pos())
+        sb.setKeyboardTracking(True)
+        box.body.addWidget(sb)
+        old = spin.value()
+
+        def live(*_a):
+            spin.setValue(sb.value())
+            self._set_preview(key)
+        sb.valueChanged.connect(live)
+        sb.editingFinished.connect(box.accept)
+        box.move(QCursor.pos())
+        live()
         sb.setFocus()
         sb.selectAll()
-        if dlg.exec():
+        ok = bool(box.exec())
+        self.preview = None
+        if ok:
             spin.setValue(sb.value())
-            return True
-        return False
+        else:
+            spin.setValue(old)
+        self.app.viewport.update()
+        return ok
+
+    # ---- live preview of an operation (dotted in the view) -------------------------------
+    def _set_preview(self, key) -> None:
+        try:
+            self.preview = self._preview_for(key) if key else None
+        except Exception:                                      # noqa: BLE001
+            self.preview = None
+        self.app.viewport.update()
+
+    def _preview_for(self, key):
+        """A list of (world points, closed) polylines showing what the operation would add."""
+        if key in ("extrude", "fill"):
+            cs = self._chosen()
+            k = self.ext_dir.currentData()
+            direction = None if k is None or k < 0 else np.eye(3)[int(k)]
+            out, edges = [], set()
+            for c in cs:
+                v, f = sketch.cage_from_curve(c["pts"], c.get("closed", False), c["view"],
+                                              self._metres(self.ext_d), int(self.ext_n.value()),
+                                              self.caps.isChecked(), direction,
+                                              self.both.isChecked(), self.taper.value() / 100.0)
+                for fc in f:
+                    for i in range(len(fc)):
+                        a, b = fc[i], fc[(i + 1) % len(fc)]
+                        if (min(a, b), max(a, b)) not in edges and len(edges) < 6000:
+                            edges.add((min(a, b), max(a, b)))
+                            out.append((np.array([v[a], v[b]], float), False))
+            return out
+        c = self._sel()
+        if c is None:
+            return None
+        closed = c.get("closed", False)
+        if key == "offset":
+            uv = sketch.to_plane(c["view"], c["pts"])
+            res = sketch.offset2d(uv, self._metres(self.off_d), closed)
+            return [(np.array(sketch.to_world(c["view"], c["offset"], res)), closed)]
+        if key in ("fillet", "chamfer"):
+            uv = sketch.to_plane(c["view"], c["pts"])
+            idx = [self.sel_pt] if self.sel_pt is not None else sketch.sharp_corners(uv, closed)
+            if not idx:
+                return None
+            res = sketch.round_corners(uv, idx, self._metres(self.fil_r), 6,
+                                       key == "chamfer", closed)
+            return [(np.array(sketch.to_world(c["view"], c["offset"], res)), closed)]
+        if key == "cut_plane":
+            parts = sketch.cut_at_plane(c["pts"], closed, int(self.cut_axis.currentData()),
+                                        self._metres(self.cut_val))
+            return [(np.array(p), False) for p in parts] if len(parts) > 1 else None
+        if key == "weld":
+            res = sketch.weld_chain(self.curves, c["id"], self._metres(self.weld_tol))
+            return [(np.array(res[0]), res[1])] if res is not None else None
+        return None
+
+    def _draw_preview(self, painter) -> None:
+        pen = QPen(ORANGE, 1.8, Qt.DashLine)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        for pts, closed in self.preview or []:
+            full = np.vstack([pts, pts[:1]]) if closed and len(pts) > 2 else pts
+            if len(full) < 2:
+                continue
+            px, py, fr = self.app.world_to_pixels(full)
+            for i in range(len(full) - 1):
+                if fr[i] and fr[i + 1]:
+                    painter.drawLine(float(px[i]), float(py[i]), float(px[i + 1]), float(py[i + 1]))
 
     def trigger(self, key) -> None:
         """Run an operation (icon or right-click menu), asking for its value first."""
         label, _tip, fn, ask = self.ops[key]
         if ask is not None:
             title, name = ask
-            if not self._ask(title, getattr(self, name)):
+            if not self._ask(title, getattr(self, name), key):
                 return
         self._run(fn)
 
@@ -1489,6 +1564,8 @@ class SketchPanel(QWidget):
             return
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
+        if self.preview:
+            self._draw_preview(painter)
         total = sum(len(c["pts"]) for c in self.curves)
         for c in self.curves:
             self._draw_curve(painter, c, c["id"] == self.sel, total < 600)
@@ -1572,3 +1649,35 @@ class SketchPanel(QWidget):
         for x, y, f in zip(px, py, fr):
             if f:
                 painter.drawEllipse(QPointF(float(x), float(y)), 3.5, 3.5)
+
+
+class _AskBox(QDialog):
+    """The small value box of the sketch operations: a title strip to drag it anywhere."""
+
+    def __init__(self, parent, title) -> None:
+        super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint)
+        self.setStyleSheet("_AskBox { border: 1px solid #888; background: palette(window); }")
+        self._origin = None
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(6, 4, 6, 4)
+        self.grip = QLabel("⋮⋮  " + title)
+        self.grip.setCursor(Qt.SizeAllCursor)
+        self.grip.setToolTip(T("Drag to move the palette"))
+        self.grip.installEventFilter(self)
+        lay.addWidget(self.grip)
+        self.body = lay
+
+    def eventFilter(self, obj, ev):                             # noqa: N802
+        from PySide6.QtCore import QEvent
+        if obj is self.grip:
+            t = ev.type()
+            if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                self._origin = ev.globalPosition().toPoint() - self.pos()
+                return True
+            if t == QEvent.MouseMove and self._origin is not None:
+                self.move(ev.globalPosition().toPoint() - self._origin)
+                return True
+            if t == QEvent.MouseButtonRelease:
+                self._origin = None
+                return True
+        return super().eventFilter(obj, ev)
