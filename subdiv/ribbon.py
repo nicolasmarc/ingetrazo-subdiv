@@ -11,6 +11,12 @@ from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLa
 
 from .lang import T
 
+try:
+    from shiboken6 import isValid as shiboken_valid
+except ImportError:                                         # pragma: no cover
+    def shiboken_valid(_o) -> bool:
+        return True
+
 GRIP_PX = 14
 BTN_PX = 35                    # a 34 px button and its spacing
 
@@ -260,7 +266,9 @@ class Ribbon(QFrame):
         return win if isinstance(win, QMainWindow) else None
 
     def area_near(self):
-        """The window edge this ribbon touches (a Qt.ToolBarArea) or None."""
+        """The window edge a dropped ribbon belongs to (a Qt.ToolBarArea) or None: the ribbon's
+        centre is beyond the work area (over the toolbars, the left strip, the panels) or
+        its edge touches the work area's border."""
         win = self._window()
         if win is None:
             return None
@@ -269,14 +277,15 @@ class Ribbon(QFrame):
         tl = base.mapToGlobal(QPoint(0, 0))
         rect = QRect(tl, base.size())
         r = QRect(self.pos(), self.size())
+        c = r.center()
         near = 22
-        if abs(r.top() - rect.top()) <= near:
+        if c.y() < rect.top() or abs(r.top() - rect.top()) <= near:
             return Qt.TopToolBarArea
-        if abs(r.left() - rect.left()) <= near:
+        if c.x() < rect.left() or abs(r.left() - rect.left()) <= near:
             return Qt.LeftToolBarArea
-        if abs(r.right() - rect.right()) <= near:
+        if c.x() > rect.right() or abs(r.right() - rect.right()) <= near:
             return Qt.RightToolBarArea
-        if abs(r.bottom() - rect.bottom()) <= near:
+        if c.y() > rect.bottom() or abs(r.bottom() - rect.bottom()) <= near:
             return Qt.BottomToolBarArea
         return None
 
@@ -312,11 +321,19 @@ class Ribbon(QFrame):
         self.hide()
         self._strip.show()
         bar.show()
+        # the host re-applies its saved layout (visibility included) as extensions arrive:
+        # what the Palettes check box says wins
+        for ms in (300, 1200, 3000):
+            QTimer.singleShot(ms, self._settle)
         name = {Qt.TopToolBarArea: "top", Qt.BottomToolBarArea: "bottom",
                 Qt.LeftToolBarArea: "left", Qt.RightToolBarArea: "right"}.get(area, "top")
         _settings().setValue(f"subdiv/ribbon/{self.key}/docked", name)
         _settings().setValue(f"subdiv/ribbon/{self.key}/shown", True)
         self.visibility_changed.emit(True)
+
+    def _settle(self) -> None:
+        if self.bar is not None and shiboken_valid(self.bar):
+            self.bar.setVisible(self.wanted())
 
     def _bar_orient(self, o) -> None:
         """The user dragged the toolbar to another side: lay the icons out along it."""
@@ -386,7 +403,13 @@ class Ribbon(QFrame):
         else:                                              # first time: stacked at the top left
             rel = QPoint(70, 80 + self.order * 120)
         if win is not None and win.isVisible():
-            self.move(self.clamped(self._anchor() + rel))
+            p = self._anchor() + rel
+            cw = win.centralWidget()
+            if cw is not None:                      # start inside the work area, not over the bars
+                tl = cw.mapToGlobal(QPoint(0, 0))
+                p = QPoint(min(max(p.x(), tl.x() + 4), max(tl.x() + 4, tl.x() + cw.width() - self.width())),
+                           min(max(p.y(), tl.y() + 4), max(tl.y() + 4, tl.y() + cw.height() - self.height())))
+            self.move(self.clamped(p))
         else:
             self.move(rel)
 
