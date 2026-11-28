@@ -89,15 +89,16 @@ class MovePanel(QWidget):
             s.setKeyboardTracking(False)
             s.setRange(-1e7, 1e7)
             s.setDecimals(2)
+            s.setMinimumWidth(70)
             s.setToolTip(T("Press Enter to move."))
             s.lineEdit().returnPressed.connect(self.apply_values)
             self.vals.append(s)
             r2.addWidget(s, 1)
         self.apply_btn = QPushButton(T("Move"))
         self.apply_btn.clicked.connect(self.apply_values)
-        r2.addWidget(self.apply_btn)
         lay.addLayout(r2)
         r3 = QHBoxLayout()
+        r3.addWidget(self.apply_btn)
         self.goto_btn = QPushButton(T("Move until…"))
         self.goto_btn.setToolTip(T("Click a point, an edge or a face of another piece, of the "
                                    "model or of a sketch: the selection (or, for the whole "

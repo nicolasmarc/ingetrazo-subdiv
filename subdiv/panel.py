@@ -261,6 +261,12 @@ class SubdPanel(QWidget):
         centre.setToolTip(T("Put the plane through the middle of the piece."))
         centre.clicked.connect(self._sym_centre)
         sym.addWidget(centre)
+        face = QPushButton(T("From face"))
+        face.setToolTip(T("Use the plane of the selected face."))
+        face.clicked.connect(self._sym_from_face)
+        sym.addWidget(face)
+        lay.addLayout(sym)
+        sym = QHBoxLayout()                       # a second row: the column stays narrow
         self.soft_box = QCheckBox(T("Soft"))
         self.soft_box.setToolTip(T("Soft selection: moving a point also drags the points "
                                  "around it, fading out at the radius."))
@@ -270,11 +276,7 @@ class SubdPanel(QWidget):
         self.soft_radius.setRange(0.01, 1000.0)
         self.soft_radius.setValue(0.5)
         self.soft_radius.setToolTip(T("Radius of the soft selection."))
-        sym.addWidget(self.soft_radius)
-        face = QPushButton(T("From face"))
-        face.setToolTip(T("Use the plane of the selected face."))
-        face.clicked.connect(self._sym_from_face)
-        sym.addWidget(face)
+        sym.addWidget(self.soft_radius, 1)
         lay.addLayout(sym)
 
         main = lay
@@ -3090,7 +3092,7 @@ def setup(app) -> None:
     scroll = QScrollArea()                    # the panel is taller than many screens
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QScrollArea.NoFrame)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)   # never cut a row off
     scroll.setWidget(panel)
     panel._scroll = scroll
     try:                                   # the tab's icon (older hosts: no icon= argument)

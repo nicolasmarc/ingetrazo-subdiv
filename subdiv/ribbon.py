@@ -412,8 +412,10 @@ class Ribbon(QFrame):
         return screen.availableGeometry() if screen is not None else QRect(0, 0, 1920, 1080)
 
     def clamped(self, p: QPoint) -> QPoint:
-        """Keep the palette inside the work area (its grip must always stay reachable)."""
-        area = self.work_rect()
+        """Keep the palette on a screen (its grip must always stay reachable); it may sit over
+        the window's toolbars, even outside the window."""
+        screen = QGuiApplication.screenAt(p + QPoint(10, 10)) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry() if screen is not None else self.work_rect()
         x = min(max(p.x(), area.left()), max(area.left(), area.right() - self.width()))
         y = min(max(p.y(), area.top()), max(area.top(), area.bottom() - self.height()))
         return QPoint(x, y)
@@ -439,11 +441,6 @@ class Ribbon(QFrame):
             rel = QPoint(70, 80 + self.order * 120)
         if win is not None and win.isVisible():
             p = self._anchor() + rel
-            cw = win.centralWidget()
-            if cw is not None:                      # start inside the work area, not over the bars
-                tl = cw.mapToGlobal(QPoint(0, 0))
-                p = QPoint(min(max(p.x(), tl.x() + 4), max(tl.x() + 4, tl.x() + cw.width() - self.width())),
-                           min(max(p.y(), tl.y() + 4), max(tl.y() + 4, tl.y() + cw.height() - self.height())))
             self.move(self.clamped(p))
         else:
             self.move(rel)
