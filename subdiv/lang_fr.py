@@ -795,6 +795,8 @@ FR = {
     'Drag to move the palette': 'Glisser pour déplacer la palette',
     'Horizontal / vertical': 'Horizontal / vertical',
     'Close the palette (call it back from the SubD column)': 'Fermer la palette (la rappeler depuis la colonne SubD)',
+    'Original size': "Taille d'origine",
+    'Drag to change the number of lines, double-click: original size': "Glisser pour changer le nombre de lignes, double-clic : taille d'origine",
     "Reference images": "Images de référence",
     "Photos or plans placed on a view plane, to model over. Give each one its view and its real width.": "Photos ou plans posés sur un plan de vue, pour modéliser par-dessus. Donne à chacune sa vue et sa largeur réelle.",
     "Add image…": "Ajouter une image…",

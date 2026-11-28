@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Palettes: the sketch icons have the same size as the SubD ones; both palettes start on one line. Drag the strip at their far end to spread the icons over 2-4 lines (or back to one); double-click that strip, or right-click ▸ Original size, to go back to the original size.
+
 - Sketch operations: the small value box (Offset, Fillet, Chamfer, Extrude, Cut at plane, Weld) can be dragged by its title strip, and the result is previewed live (dotted) in the view while you type the value; Esc restores the previous value.
 
 - Interface: the side column is now the parameters palette. The SubD tool icons and the sketch icons (drawing tools, curve operations, make-a-SubD) live in two small independent floating palettes: drag them by their grip, flip them horizontal / vertical (⇄), close them (✕) and call them back from the «Palettes» check boxes of the column (↺ puts them back at their first place). Position, orientation and visibility are remembered.

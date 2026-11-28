@@ -1451,9 +1451,9 @@ class SubdPanel(QWidget):
         sp = self.sketch_panel
         tools = [getattr(self, f"_btn_{s.key}") for s in subdiv_ops.TOOL_SPECS]
         self.ribbons = [
-            Ribbon(win, "tools", T("SubD tools"), [tools], lines=3, order=0),
+            Ribbon(win, "tools", T("SubD tools"), [tools], lines=1, order=0),
             Ribbon(win, "sketch", T("SubD sketch"),
-                   [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=2, order=1),
+                   [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=1, order=1),
         ]
         head = QLabel(T("Palettes"))
         head.setToolTip(T("The tool icons live in small floating palettes: drag them by "

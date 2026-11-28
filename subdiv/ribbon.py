@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLa
 
 from .lang import T
 
-GRIP_PX = 18
+GRIP_PX = 14
+BTN_PX = 35                    # a 34 px button and its spacing
 
 
 def _settings() -> QSettings:
@@ -61,6 +62,52 @@ class _Grip(QWidget):
         p.end()
 
 
+class _SizeHandle(QWidget):
+    """The strip at the far end of a ribbon: drag to spread the icons over more lines (or
+    back over one), double-click for the original size."""
+
+    def __init__(self, ribbon) -> None:
+        super().__init__(ribbon)
+        self.ribbon = ribbon
+        self._start = None
+        self.setToolTip(T("Drag to change the number of lines, double-click: original size"))
+
+    def mousePressEvent(self, ev) -> None:                     # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            self._start = (ev.globalPosition().toPoint(),
+                           self.ribbon.width() if self.ribbon.orient == "h" else self.ribbon.height())
+            ev.accept()
+
+    def mouseMoveEvent(self, ev) -> None:                      # noqa: N802
+        if self._start is not None:
+            d = ev.globalPosition().toPoint() - self._start[0]
+            self.ribbon.set_length(self._start[1] + (d.x() if self.ribbon.orient == "h" else d.y()))
+            ev.accept()
+
+    def mouseReleaseEvent(self, ev) -> None:                   # noqa: N802
+        if self._start is not None:
+            self._start = None
+            self.ribbon.save_state()
+            ev.accept()
+
+    def mouseDoubleClickEvent(self, ev) -> None:               # noqa: N802
+        self.ribbon.original_size()
+        ev.accept()
+
+    def paintEvent(self, ev) -> None:                          # noqa: N802
+        from PySide6.QtGui import QColor, QPainter
+        p = QPainter(self)
+        p.setPen(QColor(130, 130, 130))
+        w, h = self.width(), self.height()
+        if self.ribbon.orient == "h":
+            for x in (w // 2 - 1, w // 2 + 1):
+                p.drawLine(x, 6, x, h - 6)
+        else:
+            for y in (h // 2 - 1, h // 2 + 1):
+                p.drawLine(6, y, w - 6, y)
+        p.end()
+
+
 class Ribbon(QFrame):
     """One floating palette. ``groups`` is a list of lists of tool buttons; a thin separator
     stands between groups. ``lines`` is how many rows (horizontal) or columns (vertical) the
@@ -74,12 +121,17 @@ class Ribbon(QFrame):
         self.key = key
         self.title = title
         self.groups = [list(g) for g in groups]
-        self.lines = max(1, int(lines))
+        self.lines0 = max(1, int(lines))              # the original number of lines
+        self.lines = self.lines0
         self.order = order
         st = _settings()
         self.orient = str(st.value(f"subdiv/ribbon/{key}/orient", "h"))
         if self.orient not in ("h", "v"):
             self.orient = "h"
+        try:
+            self.lines = max(1, min(4, int(st.value(f"subdiv/ribbon/{key}/lines", self.lines0))))
+        except (TypeError, ValueError):
+            self.lines = self.lines0
         self.setFrameShape(QFrame.StyledPanel)
         self.setFrameShadow(QFrame.Raised)
         self.setToolTip("")
@@ -88,14 +140,17 @@ class Ribbon(QFrame):
         self._flip.setText("⇄")
         self._flip.setAutoRaise(True)
         self._flip.setFixedSize(GRIP_PX, GRIP_PX)
+        self._flip.setStyleSheet('padding:0;')
         self._flip.setToolTip(T("Horizontal / vertical"))
         self._flip.clicked.connect(self.toggle_orientation)
         self._close = QToolButton(self)
         self._close.setText("✕")
         self._close.setAutoRaise(True)
         self._close.setFixedSize(GRIP_PX, GRIP_PX)
+        self._close.setStyleSheet('padding:0;')
         self._close.setToolTip(T("Close the palette (call it back from the SubD column)"))
         self._close.clicked.connect(lambda: self.set_shown(False))
+        self._size = _SizeHandle(self)
         self._body = None
         self._outer = QBoxLayout(QBoxLayout.LeftToRight, self)
         self._outer.setContentsMargins(2, 2, 2, 2)
@@ -120,7 +175,7 @@ class Ribbon(QFrame):
         hl.addWidget(self._close)
         hl.addWidget(self._flip)
         self._grip.setParent(head)
-        self._grip.setMinimumSize(GRIP_PX if horiz else 10, 18 if horiz else GRIP_PX)
+        self._grip.setMinimumSize(GRIP_PX if horiz else 10, 10 if horiz else GRIP_PX)
         hl.addWidget(self._grip, 1)
         self._close.setParent(head)
         self._flip.setParent(head)
@@ -149,9 +204,45 @@ class Ribbon(QFrame):
         self._body = body
         self._outer.addWidget(head)
         self._outer.addWidget(body)
+        self._size.setParent(self)
+        self._size.setCursor(Qt.SizeHorCursor if horiz else Qt.SizeVerCursor)
+        self._size.setMinimumSize(5 if horiz else 10, 10 if horiz else 5)
+        self._outer.addWidget(self._size)
+        self._size.show()
         self._outer.activate()
         self.resize(self._outer.sizeHint())
         self.updateGeometry()
+
+    def length_for(self, lines: int) -> int:
+        """Length along the ribbon (px) when each group is spread over ``lines`` lines."""
+        n = sum(-(-len(g) // lines) * BTN_PX for g in self.groups)
+        return n + 6 * (len(self.groups) - 1) + GRIP_PX + 14
+
+    def set_length(self, length: int) -> None:
+        """The user stretched or shrank the ribbon: choose the number of lines that fits."""
+        best = 4
+        for k in (1, 2, 3, 4):
+            if self.length_for(k) <= length:
+                best = k
+                break
+        if best != self.lines:
+            self.lines = best
+            self.rebuild()
+
+    def original_size(self) -> None:
+        self.lines = self.lines0
+        self.rebuild()
+        self.move(self.clamped(self.pos()))
+        self.save_state()
+
+    def contextMenuEvent(self, ev) -> None:                      # noqa: N802
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addAction(T("Horizontal / vertical"), self.toggle_orientation)
+        m.addAction(T("Original size"), self.original_size)
+        m.addAction(T("Close the palette (call it back from the SubD column)"),
+                    lambda: self.set_shown(False))
+        m.exec(ev.globalPos())
 
     def toggle_orientation(self) -> None:
         self.orient = "v" if self.orient == "h" else "h"
@@ -194,6 +285,7 @@ class Ribbon(QFrame):
         st.setValue(base + "/x", rel.x())
         st.setValue(base + "/y", rel.y())
         st.setValue(base + "/orient", self.orient)
+        st.setValue(base + "/lines", self.lines)
         st.setValue(base + "/shown", self.isVisible())
 
     def wanted(self) -> bool:
@@ -216,6 +308,7 @@ class Ribbon(QFrame):
         for k in ("x", "y"):
             st.remove(f"{base}/{k}")
         self.orient = "h"
+        self.lines = self.lines0
         self.rebuild()
         self.restore_position()
         self.save_state()
