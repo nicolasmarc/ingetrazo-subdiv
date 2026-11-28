@@ -454,7 +454,7 @@ class SubdPanel(QWidget):
         lay.addLayout(frow)
         fin = QPushButton(T("Finish"))
         fin.setToolTip(T("Finish (no longer SubD): keep the smooth surface as an ordinary "
-                       "group and drop the cage. If the cage is closed and sound, the "
+                       "group; the cage stays stored in it (Convert brings it back). If the cage is closed and sound, the "
                        "result is a Solid Group (usable with Solid Tools) and its "
                        "volume is reported; if it is still open, you get the surface "
                        "and the reason. Undo brings the SubD group back."))
@@ -1339,6 +1339,12 @@ class SubdPanel(QWidget):
         self.convertible.clear()
         for other in self.app.scene.groups:
             if _state(other) is None:
+                kept = subdiv_group.read_kept(other)
+                if kept is not None:
+                    self.convertible.addItem(
+                        f"{other.name} — " + T("cage kept ({n} faces)", n=len(kept[0].faces)),
+                        other.uid)
+                    continue
                 n = len(self._world_loops(other))
                 if n:
                     self.convertible.addItem(f"{other.name} ({n})", other.uid)
@@ -2042,6 +2048,15 @@ class SubdPanel(QWidget):
         if g is None and not loose:
             self._say(T("No group to convert: make or import one first"))
             return
+        kept = None if loose or g is None else subdiv_group.read_kept(g)
+        if kept is not None:                       # a finished piece: its own cage comes back
+            cage, k_levels, k_lines = kept
+            self.pending = None
+            self._commit(g, cage, k_levels, k_lines)
+            self._clear_sel()
+            self._say(T("Cage restored: {n} faces", n=len(cage.faces)))
+            self._sync()
+            return
         try:
             loops = self._loose_loops() if loose else self._world_loops(g)
             cage, holes = subdiv_group.cage_from_loops(loops)
@@ -2140,6 +2155,9 @@ class SubdPanel(QWidget):
                                        name=g.name, lines=lines, merge_flat=True)
         subdiv_group.carry_over(g, new)
         new.ext = {k: v for k, v in (g.ext or {}).items() if k != subdiv_group.KEY}
+        # the group stops being SubD but keeps its cage (to reopen it, or for the STEP export)
+        new.ext[subdiv_group.KEPT_KEY] = subdiv_group.make_kept(
+            cage, _state(g)[1], lines, new.mesh)
         vp.history.execute(_Swap(g, new))
         err = getattr(vp.history, "last_error", None)
         if err:

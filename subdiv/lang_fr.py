@@ -153,12 +153,12 @@ FR = {
         "lisse qui tient). Chaque niveau de plus multiplie les triangles par quatre. Les faces "
         "planes restent toujours des polygones uniques, quel que soit le choix.",
     "Finish": "Terminer",
-    "Finish (no longer SubD): keep the smooth surface as an ordinary group and drop the cage. "
+    "Finish (no longer SubD): keep the smooth surface as an ordinary group; the cage stays stored in it (Convert brings it back). "
     "If the cage is closed and sound, the result is a Solid Group (usable with Solid Tools) and "
     "its volume is reported; if it is still open, you get the surface and the reason. Undo "
     "brings the SubD group back.":
-        "Terminer (ce n'est plus du SubD) : garde la surface lisse comme un groupe ordinaire et "
-        "abandonne la cage. Si la cage est fermée et saine, le résultat est un Groupe solide "
+        "Terminer (ce n'est plus du SubD) : garde la surface lisse comme un groupe ordinaire ; la "
+        "cage y reste enregistrée (Convertir la ramène). Si la cage est fermée et saine, le résultat est un Groupe solide "
         "(utilisable avec les Outils de solides) et son volume est donné ; si elle est encore "
         "ouverte, on obtient la surface et la raison. Annuler rend le groupe SubD.",
     "Handles": "Poignées",
@@ -799,6 +799,8 @@ FR = {
     'Drag to change the number of lines, double-click: original size': "Glisser pour changer le nombre de lignes, double-clic : taille d'origine",
     'Float the palette': 'Rendre la palette flottante',
     'Dock in the toolbars': "Ancrer dans les barres d'outils",
+    'cage kept ({n} faces)': 'cage conservée ({n} faces)',
+    'Cage restored: {n} faces': 'Cage rétablie : {n} faces',
     "Reference images": "Images de référence",
     "Photos or plans placed on a view plane, to model over. Give each one its view and its real width.": "Photos ou plans posés sur un plan de vue, pour modéliser par-dessus. Donne à chacune sa vue et sa largeur réelle.",
     "Add image…": "Ajouter une image…",

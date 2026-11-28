@@ -153,12 +153,12 @@ ES = {
         "rápidas (el nivel más suave que cabe). Cada nivel más multiplica los triángulos por "
         "cuatro. Las caras planas son siempre un único polígono, elijas lo que elijas.",
     "Finish": "Terminar",
-    "Finish (no longer SubD): keep the smooth surface as an ordinary group and drop the cage. "
+    "Finish (no longer SubD): keep the smooth surface as an ordinary group; the cage stays stored in it (Convert brings it back). "
     "If the cage is closed and sound, the result is a Solid Group (usable with Solid Tools) and "
     "its volume is reported; if it is still open, you get the surface and the reason. Undo "
     "brings the SubD group back.":
-        "Terminar (deja de ser SubD): conserva la superficie suave como un grupo normal y "
-        "descarta la jaula. Si la jaula está cerrada y sana, el resultado es un Grupo sólido "
+        "Terminar (deja de ser SubD): conserva la superficie suave como un grupo normal; la "
+        "jaula queda guardada en él (Convertir la recupera). Si la jaula está cerrada y sana, el resultado es un Grupo sólido "
         "(utilizable con las Herramientas de sólidos) y se indica su volumen; si sigue abierta, "
         "obtienes la superficie y el motivo. Deshacer devuelve el grupo SubD.",
     "Handles": "Tiradores",
@@ -799,6 +799,8 @@ ES = {
     'Drag to change the number of lines, double-click: original size': 'Arrastrar para cambiar el número de líneas, doble clic: tamaño original',
     'Float the palette': 'Hacer flotante la paleta',
     'Dock in the toolbars': 'Acoplar en las barras de herramientas',
+    'cage kept ({n} faces)': 'jaula conservada ({n} caras)',
+    'Cage restored: {n} faces': 'Jaula restaurada: {n} caras',
     "Reference images": "Imágenes de referencia",
     "Photos or plans placed on a view plane, to model over. Give each one its view and its real width.": "Fotos o planos colocados en un plano de vista, para modelar encima. Da a cada una su vista y su ancho real.",
     "Add image…": "Añadir imagen…",

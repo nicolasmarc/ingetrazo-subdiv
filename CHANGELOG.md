@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Finish keeps the cage: the finished group stores it (`ext["subdiv_cage"]`, carried along when the group is moved), and Convert, with that group chosen («cage kept»), brings the SubD cage back untouched. The STEP export can read it from there. (This was announced for 1.4 but never shipped.)
+
 - Palettes: sketch icons drawn at the same scale as the SubD ones (twice as sharp). The palettes stay floating (docking in the host's toolbars was tried and dropped).
 
 - Palettes: the sketch icons have the same size as the SubD ones; both palettes start on one line. Drag the strip at their far end to spread the icons over 2-4 lines (or back to one); double-click that strip, or right-click ▸ Original size, to go back to the original size.
