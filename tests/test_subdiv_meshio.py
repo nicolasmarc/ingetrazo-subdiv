@@ -97,3 +97,14 @@ def test_obj_round_trip(tmp_path):
     meshio.write_obj(q, m.verts, m.faces, unit="mm")
     m2 = meshio.read(q)
     assert np.allclose(m2.verts, m.verts * 1000) and m2.faces == m.faces
+
+
+def test_ray_triangles_and_segment_distance():
+    from subdiv import movepanel as mp
+    tris = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 0, 1], [1, 0, 1], [0, 1, 1]]], float)
+    t, i = mp.ray_triangles(np.array([0.2, 0.2, 5.0]), np.array([0, 0, -1.0]), tris)
+    assert i == 1 and abs(t - 4.0) < 1e-9
+    assert mp.ray_triangles(np.array([2.0, 2.0, 5.0]), np.array([0, 0, -1.0]), tris) is None
+    d, tt = mp.nearest_on_segments(5.0, 3.0, np.array([0.0]), np.array([0.0]),
+                                   np.array([10.0]), np.array([0.0]))
+    assert abs(d[0] - 3.0) < 1e-9 and abs(tt[0] - 0.5) < 1e-9

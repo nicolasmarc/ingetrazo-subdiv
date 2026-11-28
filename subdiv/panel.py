@@ -347,6 +347,11 @@ class SubdPanel(QWidget):
         fr.addWidget(exp, 1)
         lay.addLayout(fr)
 
+        lay = self._section(main, T("Move by values"), opened=True)
+        from .movepanel import MovePanel
+        self.move_panel = MovePanel(self)
+        lay.addWidget(self.move_panel)
+
         lay = self._section(main, T("Sketch"))
         from .sketchpanel import SketchPanel
         self.sketch_panel = SketchPanel(self)
@@ -521,7 +526,9 @@ class SubdPanel(QWidget):
         """The points the handles move: those of the selection, or, with nothing selected,
         the whole body. Returns ``(indices, whole)``."""
         sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
-        if sels:
+        mp = getattr(self, "move_panel", None)
+        forced = mp is not None and mp.whole.isChecked()
+        if sels and not forced:
             return subdiv_ops.vertex_union(cage, sels), False
         return list(range(len(cage.verts))), True
 
@@ -687,6 +694,8 @@ class SubdPanel(QWidget):
             keep = self._metres() if self._unit is not None else None
             soft_m = float(self.soft_radius.value()) * self._scale if self._unit is not None else 0.5
             self._unit, self._scale = unit, scale
+            if getattr(self, "move_panel", None) is not None:
+                self.move_panel.units()
             self._configure_value(keep)
             self.soft_radius.blockSignals(True)          # the soft radius is a length too
             self.soft_radius.setDecimals(self._decimals())
@@ -1441,7 +1450,7 @@ class SubdPanel(QWidget):
         self.tools_box.setVisible(shown)
         self.tools_toggle.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
 
-    def _section(self, parent, title: str):
+    def _section(self, parent, title: str, opened: bool = False):
         """A collapsible block (closed at first): returns its inner layout."""
         head = QToolButton()
         head.setText(title)
@@ -1461,6 +1470,8 @@ class SubdPanel(QWidget):
         head.toggled.connect(toggle)
         parent.addWidget(head)
         parent.addWidget(body)
+        if opened:
+            head.setChecked(True)
         return inner
 
     def _skin_mode_changed(self) -> None:
@@ -2277,6 +2288,9 @@ class SubdPanel(QWidget):
         sk = getattr(self, "sketch_panel", None)
         if sk is not None:
             sk.draw(viewport, painter)
+        mv = getattr(self, "move_panel", None)
+        if mv is not None:
+            mv.draw(painter)
         self._draw_live(painter)
         self._draw_hover(painter)
         self._draw_slice_plane(painter)
@@ -2871,6 +2885,11 @@ class _DragFilter(QObject):
     def eventFilter(self, obj, ev) -> bool:                      # noqa: N802
         try:
             t = ev.type()
+            mv = getattr(self.panel, "move_panel", None)
+            if mv is not None and mv.armed and self.panel._live is None:
+                if t in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.ShortcutOverride,
+                         QEvent.KeyPress) and mv.handle(ev, t):
+                    return True
             sk = getattr(self.panel, "sketch_panel", None)
             if sk is not None and (sk.active or sk.dragging) and self.panel._live is None:
                 if t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):

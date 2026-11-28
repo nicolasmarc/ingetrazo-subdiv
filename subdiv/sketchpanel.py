@@ -266,6 +266,20 @@ class SketchPanel(QWidget):
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         lay.addWidget(self.hint)
+        # the count that matters for the tool in hand, shown right here (it also lives in Values)
+        self.inline_row = QWidget()
+        ih = QHBoxLayout(self.inline_row)
+        ih.setContentsMargins(0, 0, 0, 0)
+        self.inline_label = QLabel()
+        self.inline = QSpinBox()
+        self.inline.setRange(3, 360)
+        self._inline_target = None
+        self.inline.valueChanged.connect(self._inline_changed)
+        ih.addWidget(self.inline_label)
+        ih.addWidget(self.inline)
+        ih.addStretch(1)
+        self.inline_row.setVisible(False)
+        lay.addWidget(self.inline_row)
 
         # ---- the curves ----
         self.list = QListWidget()
@@ -543,6 +557,24 @@ class SketchPanel(QWidget):
             b.setChecked(k == key)
         text = {k: h for k, _l, h in TOOLS}.get(key)
         self.hint.setText(T(text) if text else "")
+        target = {"polygon": (self.sides, "Number of sides"),
+                  "circle": (self.seg, "Segments in a circle"),
+                  "ellipse": (self.seg, "Segments in a circle")}.get(key)
+        self._inline_target = None
+        if target is not None:
+            spin, label = target
+            self.inline.blockSignals(True)
+            self.inline.setRange(spin.minimum(), spin.maximum())
+            self.inline.setValue(spin.value())
+            self.inline.blockSignals(False)
+            self.inline_label.setText(T(label))
+            self._inline_target = spin
+        self.inline_row.setVisible(target is not None)
+        self.app.viewport.update()
+
+    def _inline_changed(self, v) -> None:
+        if self._inline_target is not None:
+            self._inline_target.setValue(int(v))          # the preview follows at once
         self.app.viewport.update()
 
     # ---- document ------------------------------------------------------------------

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5 (trial)
+- Move by values: typed X / Y / Z (relative or absolute) for the selection or the whole piece; a visible "Whole piece" mode (blue box, label, check box); "Move until…" (point, edge or face of another piece, the model or a sketch, any direction or along one axis). The polygon's number of sides is shown beside the tool. / Déplacement par valeurs (relatif ou absolu), mode « Pièce entière » visible, « Déplacer jusqu'à… », nombre de côtés du polygone près de l'outil.
 - Zebra: 2x supersampling (smooth silhouette and stripe edges) and a finer smoothing (up to 120k triangles). / Zébrures : suréchantillonnage x2 et lissage plus fin.
 - Own mesh import: OBJ, PLY and OFF read straight into SubD cages (polygons kept, quads stay quads) with unit, up axis, turn, scale / length, mirror, placement (ground / origin), weld, one group per object; export of the cage or the smooth surface as OBJ or PLY. / Import maison OBJ, PLY, OFF en cage SubD (quads conservés) avec unité, axe vertical, rotation, échelle / longueur, miroir, placement, soudure ; export de la cage ou de la surface lissée en OBJ ou PLY.
 - Handles can be hidden (Handles: Hidden). / Poignées masquables (Poignées : Masquées).
