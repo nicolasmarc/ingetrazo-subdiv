@@ -222,9 +222,20 @@ class Ribbon(QFrame):
                 b.show()
             lay.addWidget(cell)
         if self.bar is None:
+            strip.setMinimumSize(0, 0)
+            strip.setMaximumSize(16777215, 16777215)
             self._outer.activate()
             self.resize(self._outer.sizeHint())
             self.updateGeometry()
+        else:
+            # in a toolbar the strip keeps exactly its own size: a toolbar stretched the old
+            # one across the whole window when it was dropped on another side
+            main = sum(len(g) for g in self.groups) * BTN_PX + 6 * (len(self.groups) - 1)
+            strip.setFixedSize(QSize(main, BTN_PX) if horiz else QSize(BTN_PX, main))
+            strip.updateGeometry()
+            self.bar.updateGeometry()
+            self.bar.adjustSize()
+            QTimer.singleShot(0, lambda: self.bar is not None and self.bar.adjustSize())
 
     def length_for(self, lines: int) -> int:
         """Length along the ribbon (px) when each group is spread over ``lines`` lines."""
