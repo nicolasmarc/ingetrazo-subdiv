@@ -247,8 +247,6 @@ class SketchPanel(QWidget):
         pb.clicked.connect(lambda _c=False: self.plane_of_picture())
         row.addWidget(pb)
         lay.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(1)
         self.btns = {}
         for key, label, hint in TOOLS:
             b = QToolButton()
@@ -259,10 +257,7 @@ class SketchPanel(QWidget):
             b.setAutoRaise(True)
             b.setToolTip(f"{T(label)} — {T(hint)}")
             b.clicked.connect(lambda _c=False, k=key: self.choose(k))
-            row.addWidget(b)
             self.btns[key] = b
-        row.addStretch(1)
-        lay.addLayout(row)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         lay.addWidget(self.hint)
@@ -386,11 +381,12 @@ class SketchPanel(QWidget):
         self.ops = {}
         for key, label, tip, fn, ask in self._op_table():
             self.ops[key] = (label, tip, fn, ask)
-        lay.addWidget(QLabel(T("Edit the selected curve")))
-        lay.addLayout(self._icon_row(("offset", "mirror", "fillet", "chamfer", "cut_point",
-                                      "cut_plane", "cut_cross", "weld", "project", "import", "delete")))
-        lay.addWidget(QLabel(T("Make a SubD from the selected curve(s)")))
-        lay.addLayout(self._icon_row(("fill", "extrude", "loft", "sweep", "revolve", "block")))
+        # the icons of the operations go to the floating sketch palette (see panel._make_ribbons)
+        self.edit_buttons = self._icon_buttons(("offset", "mirror", "fillet", "chamfer", "cut_point",
+                                                "cut_plane", "cut_cross", "weld", "project",
+                                                "import", "delete"))
+        self.make_buttons = self._icon_buttons(("fill", "extrude", "loft", "sweep", "revolve",
+                                                "block"))
         self.units_changed()
         self._sync_ui()
 
@@ -438,9 +434,8 @@ class SketchPanel(QWidget):
              "origin (a wheel, a rim, a body of revolution).", self.make_revolve, None),
         )
 
-    def _icon_row(self, keys) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(1)
+    def _icon_buttons(self, keys) -> list:
+        out = []
         for key in keys:
             label, tip, _fn, _ask = self.ops[key]
             b = QToolButton()
@@ -450,9 +445,8 @@ class SketchPanel(QWidget):
             b.setAutoRaise(True)
             b.setToolTip(f"{T(label)} — {T(tip)}")
             b.clicked.connect(lambda _c=False, k=key: self.trigger(k))
-            row.addWidget(b)
-        row.addStretch(1)
-        return row
+            out.append(b)
+        return out
 
     def _fold_values(self, shown) -> None:
         self.values_box.setVisible(shown)

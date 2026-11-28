@@ -127,10 +127,9 @@ class SubdPanel(QWidget):
         row.addWidget(self.groups, 1)
         lay.addLayout(row)
 
-        grid = QGridLayout()
-        self.buttons = QButtonGroup(self)
+        self.buttons = QButtonGroup(self)               # the icons live in a floating ribbon
         self.buttons.setExclusive(True)
-        for n, spec in enumerate(subdiv_ops.TOOL_SPECS):
+        for spec in subdiv_ops.TOOL_SPECS:
             b = QToolButton()
             b.setCheckable(True)
             b.setIcon(_icon(spec.icon))
@@ -141,24 +140,9 @@ class SubdPanel(QWidget):
             b.setAutoRaise(True)
             b.clicked.connect(lambda _c=False, k=spec.key: self._pick_tool(k))
             self.buttons.addButton(b)
-            grid.addWidget(b, n // 8, n % 8)
             setattr(self, f"_btn_{spec.key}", b)
-        grid.setSpacing(2)
-        self.tools_toggle = QToolButton()               # fold the icons away: room for the sketch tools
-        self.tools_toggle.setText(T("Tools"))
-        self.tools_toggle.setCheckable(True)
-        self.tools_toggle.setChecked(True)
-        self.tools_toggle.setAutoRaise(True)
-        self.tools_toggle.setArrowType(Qt.DownArrow)
-        self.tools_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.tools_toggle.setToolTip(T("Show or hide the tool icons."))
-        self.tools_box = QWidget()
-        box_lay = QVBoxLayout(self.tools_box)
-        box_lay.setContentsMargins(0, 0, 0, 0)
-        box_lay.addLayout(grid)
-        self.tools_toggle.toggled.connect(self._fold_tools)
-        lay.addWidget(self.tools_toggle)
-        lay.addWidget(self.tools_box)
+        self.palettes_box = QVBoxLayout()               # filled once the ribbons exist
+        lay.addLayout(self.palettes_box)
 
         self.hint = QLabel()
         self.hint.setWordWrap(True)
@@ -363,6 +347,7 @@ class SubdPanel(QWidget):
         from .sketchpanel import SketchPanel
         self.sketch_panel = SketchPanel(self)
         lay.addWidget(self.sketch_panel)
+        self._make_ribbons()
 
         lay = self._section(main, T("Reference images"))
         from .refpanel import RefPanel
@@ -1458,9 +1443,53 @@ class SubdPanel(QWidget):
                 return True
         return False
 
-    def _fold_tools(self, shown: bool) -> None:
-        self.tools_box.setVisible(shown)
-        self.tools_toggle.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
+    def _make_ribbons(self) -> None:
+        """The SubD tools and the sketch tools as two small floating palettes, plus the
+        check boxes of the column that call them back."""
+        from .ribbon import Ribbon
+        win = self.app.viewport.window()
+        sp = self.sketch_panel
+        tools = [getattr(self, f"_btn_{s.key}") for s in subdiv_ops.TOOL_SPECS]
+        self.ribbons = [
+            Ribbon(win, "tools", T("SubD tools"), [tools], lines=3, order=0),
+            Ribbon(win, "sketch", T("SubD sketch"),
+                   [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=2, order=1),
+        ]
+        head = QLabel(T("Palettes"))
+        head.setToolTip(T("The tool icons live in small floating palettes: drag them by "
+                          "their grip, flip them horizontal / vertical, close them here or "
+                          "with their cross."))
+        self.palettes_box.addWidget(head)
+        row = QHBoxLayout()
+        self.palette_checks = []
+        for r in self.ribbons:
+            cb = QCheckBox(r.title)
+            cb.setChecked(r.wanted())
+            cb.toggled.connect(r.set_shown)
+            r.visibility_changed.connect(
+                lambda on, c=cb: (c.blockSignals(True), c.setChecked(on), c.blockSignals(False)))
+            row.addWidget(cb)
+            self.palette_checks.append(cb)
+        reset = QToolButton()
+        reset.setText("↺")
+        reset.setAutoRaise(True)
+        reset.setToolTip(T("Put the palettes back at their first place"))
+        reset.clicked.connect(lambda _c=False: self._reset_ribbons())
+        row.addWidget(reset)
+        row.addStretch(1)
+        self.palettes_box.addLayout(row)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._show_ribbons)
+
+    def _show_ribbons(self) -> None:
+        for r in self.ribbons:
+            if r.wanted():
+                r.set_shown(True)
+
+    def _reset_ribbons(self) -> None:
+        for r in self.ribbons:
+            r.reset_position()
+            r.set_shown(True)
 
     def _section(self, parent, title: str, opened: bool = False):
         """A collapsible block (closed at first): returns its inner layout."""

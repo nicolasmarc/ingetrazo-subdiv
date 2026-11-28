@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5 (trial)
+
+- Interface: the side column is now the parameters palette. The SubD tool icons and the sketch icons (drawing tools, curve operations, make-a-SubD) live in two small independent floating palettes: drag them by their grip, flip them horizontal / vertical (⇄), close them (✕) and call them back from the «Palettes» check boxes of the column (↺ puts them back at their first place). Position, orientation and visibility are remembered.
 - Grow F on several faces: pulled along their normals (no new edge); with Ctrl (or the "Separating edge" box) extruded as one block with a separating loop of edges. Bridge on several faces or groups of faces: paired by what faces what, one tube per pair. / Pousser F sur plusieurs faces : tirées selon leurs normales ; avec Ctrl, extrusion d'un bloc avec boucle d'arêtes de séparation. Pont sur plusieurs faces ou groupes de faces : appariés automatiquement, un tube par paire.
 - Move by values: typed X / Y / Z (relative or absolute) for the selection or the whole piece; a visible "Whole piece" mode (blue box, label, check box); "Move until…" (point, edge or face of another piece, the model or a sketch, any direction or along one axis). The polygon's number of sides is shown beside the tool. / Déplacement par valeurs (relatif ou absolu), mode « Pièce entière » visible, « Déplacer jusqu'à… », nombre de côtés du polygone près de l'outil.
 - Zebra: 2x supersampling (smooth silhouette and stripe edges) and a finer smoothing (up to 120k triangles). / Zébrures : suréchantillonnage x2 et lissage plus fin.
