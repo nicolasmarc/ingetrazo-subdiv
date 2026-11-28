@@ -17,6 +17,7 @@ except ImportError:                                         # pragma: no cover
     def shiboken_valid(_o) -> bool:
         return True
 
+DOCKING = False                # palettes stay floating: docking in the host's toolbars was too fragile
 GRIP_PX = 14
 BTN_PX = 35                    # a 34 px button and its spacing
 
@@ -48,7 +49,7 @@ class _Grip(QWidget):
     def mouseReleaseEvent(self, ev) -> None:                   # noqa: N802
         if self._origin is not None:
             self._origin = None
-            area = self.ribbon.area_near()
+            area = self.ribbon.area_near() if DOCKING else None
             if area is not None:                       # dropped on a window edge: dock there
                 self.ribbon.dock(area)
             else:
@@ -264,8 +265,9 @@ class Ribbon(QFrame):
         m = QMenu(self)
         m.addAction(T("Horizontal / vertical"), self.toggle_orientation)
         m.addAction(T("Original size"), self.original_size)
-        m.addAction(T("Dock in the toolbars"), lambda: self.dock(self.area_near() or (
-            Qt.LeftToolBarArea if self.orient == "v" else Qt.TopToolBarArea)))
+        if DOCKING:
+            m.addAction(T("Dock in the toolbars"), lambda: self.dock(self.area_near() or (
+                Qt.LeftToolBarArea if self.orient == "v" else Qt.TopToolBarArea)))
         m.addAction(T("Close the palette (call it back from the SubD column)"),
                     lambda: self.set_shown(False))
         m.exec(ev.globalPos())
@@ -442,7 +444,9 @@ class Ribbon(QFrame):
         if self.bar is not None:
             self.bar.setVisible(bool(on))
         elif on:
-            saved = str(_settings().value(f"subdiv/ribbon/{self.key}/docked", ""))
+            saved = str(_settings().value(f"subdiv/ribbon/{self.key}/docked", "")) if DOCKING else ""
+            if not DOCKING:
+                _settings().setValue(f"subdiv/ribbon/{self.key}/docked", "")
             area = {"top": Qt.TopToolBarArea, "bottom": Qt.BottomToolBarArea,
                     "left": Qt.LeftToolBarArea, "right": Qt.RightToolBarArea}.get(saved)
             if area is not None and self._window() is not None:
