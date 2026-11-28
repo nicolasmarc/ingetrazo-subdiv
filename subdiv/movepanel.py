@@ -69,8 +69,8 @@ class MovePanel(QWidget):
         r1 = QHBoxLayout()
         self.whole = QCheckBox(T("Whole piece"))
         self.whole.setToolTip(T("Handles and values act on the whole piece, even when points, "
-                                "edges or faces are selected. Without any selection they do so "
-                                "anyway: a blue box then outlines the piece."))
+                                "edges or faces are selected. The handles also appear on the "
+                                "piece when you select it whole (triple-click)."))
         self.whole.toggled.connect(lambda *_: self._changed())
         self.mode = QComboBox()
         self.mode.addItem(T("Relative (move by)"), "rel")
@@ -391,28 +391,6 @@ class MovePanel(QWidget):
     def draw(self, painter) -> None:
         self.tick()
         app = self.panel.app
-        ctx = self._context()
-        if ctx is not None and ctx[5]:
-            cage = ctx[1]
-            v = np.array(cage.verts, dtype=float)
-            lo, hi = v.min(axis=0), v.max(axis=0)
-            corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1])
-                                for z in (lo[2], hi[2])])
-            xs, ys, front = app.world_to_pixels(corners)
-            painter.save()
-            pen = QPen(QColor(40, 120, 255, 220), 1.4, Qt.DashLine)
-            painter.setPen(pen)
-            for i in range(8):
-                for j in range(i + 1, 8):
-                    if bin(i ^ j).count("1") == 1 and front[i] and front[j]:
-                        painter.drawLine(QPointF(xs[i], ys[i]), QPointF(xs[j], ys[j]))
-            f = QFont(painter.font())
-            f.setBold(True)
-            painter.setFont(f)
-            painter.setPen(QColor(40, 120, 255))
-            top = int(np.argmin(np.where(front, ys, np.inf)))
-            painter.drawText(QPointF(xs[top] + 6, ys[top] - 6), T("Whole piece"))
-            painter.restore()
         if self.armed:
             painter.save()
             if self.src is not None:

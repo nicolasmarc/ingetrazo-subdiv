@@ -527,6 +527,21 @@ class SubdPanel(QWidget):
             return subdiv_ops.vertex_union(cage, sels), False
         return list(range(len(cage.verts))), True
 
+    def _handle_idx(self, cage):
+        """What the handles act on, or ``([], False)``: nothing selected in the cage and
+        the piece not selected whole in the model leaves the view clean, no handles."""
+        idx, whole = self._move_idx(cage)
+        if not whole:
+            return idx, whole
+        mp = getattr(self, "move_panel", None)
+        if mp is not None and mp.whole.isChecked():
+            return idx, whole
+        g = self.active_group()
+        sel = getattr(self.app.viewport.scene, "selection", ()) or ()
+        if g is not None and g in sel:
+            return idx, whole
+        return [], whole
+
     def active_group(self):
         for g in self.app.scene.groups:
             if g.uid == self.active_uid and _state(g) is not None:
@@ -2458,7 +2473,7 @@ class SubdPanel(QWidget):
         One ring per axis (only the chosen one when X, Y or Z is picked in the
         direction list), centred on the selection, in the plane at right
         angles to that axis."""
-        idx, _whole = self._move_idx(cage)
+        idx, _whole = self._handle_idx(cage)
         if not idx:
             return None
         keys = list(AXIS_VEC)                  # always the three: the direction list is for Apply
@@ -2555,7 +2570,7 @@ class SubdPanel(QWidget):
         """Pixel positions of the move handles: ``(centre, {axis: tip})`` or
         None. One handle per axis (only the chosen one when X, Y or Z is
         picked in the direction list); each tip drags along its axis."""
-        idx, _whole = self._move_idx(cage)
+        idx, _whole = self._handle_idx(cage)
         if not idx:
             return None
         keys = list(AXIS_VEC)                  # always the three: the direction list is for Apply
@@ -2972,6 +2987,8 @@ class SubdPanel(QWidget):
             d["delta"] = tuple(c * value for c in direction)
             subdiv_ops.symmetric_move(cage, d["vset"], d["delta"], d["sym"], soft)
         d["value"] = value
+        sel = getattr(vp.scene, "selection", None)
+        was_whole = sel is not None and d["group"] in sel
         if d.get("newgroup") or d.get("copy"):
             self._commit(None if d.get("newgroup") else d["group"], cage,
                          d["levels"], d["lines"])
@@ -2988,6 +3005,10 @@ class SubdPanel(QWidget):
                             axis=d['rot'].upper()))
             else:
                 self._say(T("Moved {v} - type a value to change it", v=valuetag.format_length(value)))
+        if was_whole and not d.get("newgroup"):          # the piece stays selected whole
+            g2 = self.active_group()
+            if g2 is not None:
+                vp.scene.select([g2])
         stack = getattr(vp.history, "undo_stack", [])
         if not getattr(vp.history, "last_error", None) and stack:
             self._tag = {"drag": d, "cmd": stack[-1],

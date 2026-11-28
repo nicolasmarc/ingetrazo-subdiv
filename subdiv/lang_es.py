@@ -748,7 +748,7 @@ ES = {
     'Number of sides': 'Número de lados',
     'Move by values': 'Mover por valores',
     'Whole piece': 'Pieza entera',
-    'Handles and values act on the whole piece, even when points, edges or faces are selected. Without any selection they do so anyway: a blue box then outlines the piece.': 'Los tiradores y los valores actúan sobre toda la pieza, aunque haya puntos, aristas o caras seleccionados. Sin selección también: un cuadro azul rodea entonces la pieza.',
+    'Handles and values act on the whole piece, even when points, edges or faces are selected. The handles also appear on the piece when you select it whole (triple-click).': 'Los tiradores y los valores actúan sobre toda la pieza, aunque haya puntos, aristas o caras seleccionados. Los tiradores también aparecen en la pieza cuando la selecciona entera (triple clic).',
     'Relative (move by)': 'Relativo (mover)',
     'Absolute (go to)': 'Absoluto (ir a)',
     'Relative: move by the typed amounts. Absolute: put the middle of the selection (or of the piece) at the typed coordinates.': 'Relativo: mueve las cantidades escritas. Absoluto: pone el centro de la selección (o de la pieza) en las coordenadas escritas.',

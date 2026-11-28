@@ -748,7 +748,7 @@ FR = {
     'Number of sides': 'Nombre de côtés',
     'Move by values': 'Déplacer par valeurs',
     'Whole piece': 'Pièce entière',
-    'Handles and values act on the whole piece, even when points, edges or faces are selected. Without any selection they do so anyway: a blue box then outlines the piece.': "Les poignées et les valeurs agissent sur toute la pièce, même si des points, arêtes ou faces sont sélectionnés. Sans sélection, c'est le cas aussi : une boîte bleue entoure alors la pièce.",
+    'Handles and values act on the whole piece, even when points, edges or faces are selected. The handles also appear on the piece when you select it whole (triple-click).': 'Les poignées et les valeurs agissent sur toute la pièce, même si des points, arêtes ou faces sont sélectionnés. Les poignées apparaissent aussi sur la pièce quand vous la sélectionnez entière (triple-clic).',
     'Relative (move by)': 'Relatif (déplacer de)',
     'Absolute (go to)': 'Absolu (aller à)',
     'Relative: move by the typed amounts. Absolute: put the middle of the selection (or of the piece) at the typed coordinates.': 'Relatif : déplace des valeurs tapées. Absolu : met le milieu de la sélection (ou de la pièce) aux coordonnées tapées.',
