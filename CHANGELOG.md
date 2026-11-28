@@ -2,6 +2,13 @@
 
 ## 1.5 (trial)
 
+- Simpler modelling, after the move and pull tools of a well-known direct modeller (behaviour only, our own code and names). / Modélisation simplifiée :
+  - Value box on the handles: the distance (or angle) shows while dragging, stays in a blue box after the release, and can be typed (a digit, `-` or `=` opens it; Enter applies, one undo step), in the document's units. / Case de valeur sur les poignées, à taper sur place, une seule annulation.
+  - Arrow tips on the move handles; no blue "Whole piece" box: the handles show on a cage selection, or on the piece selected whole (triple-click), and the piece stays selected after the move. / Pointes de flèche ; plus de boîte bleue : poignées sur la sélection ou sur la pièce sélectionnée entière.
+  - Guides in the corner of the view: Up to (along an arrow or free, to a point, edge or face), Place the handle, Orient the handle (edge or face), World axes. / Guides dans la vue : Jusqu'à, Placer la poignée, Orienter la poignée, Axes du monde.
+  - Pull: a yellow arrow on selected faces (along their normal) or open edges (outward); Ctrl extrudes a new block. / Tirer : flèche jaune sur les faces ou les arêtes de bord ; Ctrl extrude.
+  - Simple column (cage, symmetry, soft selection, the answer line) with a More menu; Full column brings every setting back. One palette: the tools plus cage, sketch palette, More and Finish; a palette icon runs its tool at once. / Colonne simple avec menu Plus (option Colonne complète) ; une seule palette.
+
 - Finish keeps the cage: the finished group stores it (`ext["subdiv_source"]`, carried along when the group is moved), and Convert, with that group chosen («cage kept»), brings the SubD cage back untouched. The STEP export can read it from there. (This was announced for 1.4 but never shipped.)
 
 - Palettes: sketch icons drawn at the same scale as the SubD ones (twice as sharp). The palettes stay floating (docking in the host's toolbars was tried and dropped).
