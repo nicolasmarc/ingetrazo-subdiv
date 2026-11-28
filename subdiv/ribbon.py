@@ -390,6 +390,8 @@ class Ribbon(QFrame):
 
     def toggle_orientation(self) -> None:
         self.orient = "v" if self.orient == "h" else "h"
+        self.lines = self.lines0
+        self.fit_lines()
         self.rebuild()
         self.move(self.clamped(self.pos()))
         self.save_state()
@@ -399,15 +401,33 @@ class Ribbon(QFrame):
         win = self.parentWidget()
         return win.mapToGlobal(QPoint(0, 0)) if win is not None else QPoint(0, 0)
 
+    def work_rect(self) -> QRect:
+        """The area a palette may live in: the window's work area (never over the menus and
+        toolbars), else the screen."""
+        win = self.parentWidget()
+        cw = win.centralWidget() if win is not None and hasattr(win, "centralWidget") else None
+        if cw is not None and cw.isVisible():
+            return QRect(cw.mapToGlobal(QPoint(0, 0)), cw.size())
+        screen = QGuiApplication.primaryScreen()
+        return screen.availableGeometry() if screen is not None else QRect(0, 0, 1920, 1080)
+
     def clamped(self, p: QPoint) -> QPoint:
-        """Keep the palette inside the screens (a grip must always stay reachable)."""
-        screen = QGuiApplication.screenAt(p + QPoint(10, 10)) or QGuiApplication.primaryScreen()
-        if screen is None:
-            return p
-        area: QRect = screen.availableGeometry()
+        """Keep the palette inside the work area (its grip must always stay reachable)."""
+        area = self.work_rect()
         x = min(max(p.x(), area.left()), max(area.left(), area.right() - self.width()))
         y = min(max(p.y(), area.top()), max(area.top(), area.bottom() - self.height()))
         return QPoint(x, y)
+
+    def fit_lines(self) -> None:
+        """More lines when the palette is longer than the work area."""
+        area = self.work_rect()
+        room = (area.width() if self.orient == "h" else area.height()) - 12
+        for k in (self.lines, self.lines + 1, self.lines + 2, 4):
+            if k <= 4 and self.length_for(k) <= room:
+                self.lines = k
+                break
+        else:
+            self.lines = 4
 
     def restore_position(self) -> None:
         st = _settings()
