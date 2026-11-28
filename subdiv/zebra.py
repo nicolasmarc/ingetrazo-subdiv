@@ -44,7 +44,7 @@ def mesh_triangles(group):
     return P, corner_normals(P)
 
 
-def cage_triangles(cage, budget=60000, max_level=4, with_source=False):
+def cage_triangles(cage, budget=120000, max_level=4, with_source=False):
     """The cage smoothed as finely as ``budget`` triangles allow, as ``(P, N)`` (and, with
     ``with_source``, the cage face behind each triangle as a third array)."""
     lv = 1
@@ -223,7 +223,7 @@ class Zebra:
             self._img, self._key = None, key
             return
         W, H = vp.width(), vp.height()
-        sc = min(1.0, (2.6e6 / max(1.0, W * H)) ** 0.5)       # full resolution, capped
+        sc = min(2.0, (6.0e6 / max(1.0, W * H)) ** 0.5)       # 2x supersampled, capped
         w, h = max(8, int(W * sc)), max(8, int(H * sc))
         flat = P.reshape(-1, 3)
         px, py, front = self.app.world_to_pixels(flat)
@@ -294,7 +294,7 @@ class Zebra:
         gx2 = np.abs(np.diff(grid, axis=1, append=np.nan))
         wid = np.fmin(np.fmin(gx, gx2), np.fmin(gy, gy2))
         wid = np.where(np.isfinite(wid), wid, 0.0)
-        wid = np.minimum(wid, 0.5)                              # a jump is an edge, not a blur
+        wid = np.minimum(wid, 0.3)                              # a jump is an edge, not a blur
         shade = stripe_shade(ph, np.maximum(wid[ys, xs], 0.05) + 0.0)
         lo, hi = 0x20, 0xF2
         g = (lo + (hi - lo) * shade).astype(np.uint32)
@@ -303,5 +303,6 @@ class Zebra:
         out = np.ascontiguousarray(out)
         qimg = QImage(out.data, w, h, w * 4, QImage.Format_ARGB32).copy()
         qimg = qimg.convertToFormat(QImage.Format_ARGB32_Premultiplied)
-        self._img = qimg if sc >= 1.0 else qimg.scaled(W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        self._img = (qimg if (w, h) == (W, H)
+                     else qimg.scaled(W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
         self._key = key
