@@ -216,6 +216,7 @@ ES = {
     "Finished, surface only ({n} faces), not a solid: {why}":
         "Terminado, solo superficie ({n} caras), no es un sólido: {why}",
     " (Ctrl+Z to edit the cage again)": " (Ctrl+Z para retomar la jaula)",
+    "Moved {v} - type a value to change it": "Movido {v} - escriba un valor para cambiarlo",
     "Rotated {a}° around {axis}": "Girado {a}° alrededor de {axis}",
     "Bridge: now click the other face (or an edge of the other opening)":
         "Puente: haz clic ahora en la otra cara (o en una arista de la otra abertura)",

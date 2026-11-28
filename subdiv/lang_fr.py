@@ -216,6 +216,7 @@ FR = {
     "Finished, surface only ({n} faces), not a solid: {why}":
         "Terminé, surface seule ({n} faces), pas un solide : {why}",
     " (Ctrl+Z to edit the cage again)": " (Ctrl+Z pour reprendre la cage)",
+    "Moved {v} - type a value to change it": "Déplacé de {v} - tapez une valeur pour la changer",
     "Rotated {a}° around {axis}": "Tourné de {a}° autour de {axis}",
     "Bridge: now click the other face (or an edge of the other opening)":
         "Relier : cliquer maintenant l'autre face (ou une arête de l'autre ouverture)",

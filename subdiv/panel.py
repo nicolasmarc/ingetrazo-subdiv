@@ -56,6 +56,7 @@ from core.mesh import Mesh
 
 from .edit import Cage, ekey
 from . import modeling
+from . import valuetag
 
 ACCENT = QColor(243, 115, 41)
 CAGE_LINE = QColor(243, 115, 41, 200)
@@ -2436,6 +2437,7 @@ class SubdPanel(QWidget):
             self._draw_rings(painter, cage)
         if mode in ("both", "move") and not (self._drag and self._drag.get("rot")):
             self._draw_gizmo(painter, cage)
+        self._draw_tags(painter)
 
     RING_STEPS = 72
     RING_PX = 56.0                   # handles keep the same size on screen,
@@ -2574,13 +2576,28 @@ class SubdPanel(QWidget):
         if g is None:
             return
         centre, tips = g
+        d = self._drag
+        busy = d.get("forced") if d is not None and d.get("started") else None
         for axis, tip in tips.items():
             col = AXIS_COLOR[axis]
-            painter.setPen(QPen(col, 2.2))
-            painter.drawLine(centre, tip)
-            painter.setPen(QPen(QColor(255, 255, 255), 1.5))
+            if busy and busy != axis:
+                col = QColor(col.red(), col.green(), col.blue(), 70)
+            dx, dy = tip.x() - centre.x(), tip.y() - centre.y()
+            n = math.hypot(dx, dy)
+            painter.setPen(QPen(col, 3.0 if busy == axis else 2.4))
+            if n < 6.0:                                  # the axis points at the eye
+                painter.setBrush(QBrush(col))
+                painter.drawEllipse(tip, 6.5, 6.5)
+                continue
+            ux, uy = dx / n, dy / n
+            base = QPointF(tip.x() - ux * 16.0, tip.y() - uy * 16.0)
+            painter.drawLine(centre, base)
+            head = QPolygonF([QPointF(tip.x() + ux * 4.0, tip.y() + uy * 4.0),
+                              QPointF(base.x() - uy * 7.0, base.y() + ux * 7.0),
+                              QPointF(base.x() + uy * 7.0, base.y() - ux * 7.0)])
+            painter.setPen(QPen(QColor(255, 255, 255), 1.2))
             painter.setBrush(QBrush(col))
-            painter.drawEllipse(tip, 6.5, 6.5)
+            painter.drawPolygon(head)
         painter.setPen(QPen(QColor(40, 40, 40), 1.2))
         painter.setBrush(QBrush(QColor(255, 255, 255)))
         painter.drawEllipse(centre, 4.0, 4.0)
@@ -2593,7 +2610,7 @@ class SubdPanel(QWidget):
             return False
         _centre, tips = gz
         for axis, tip in tips.items():
-            if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 10.0:
+            if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 13.0:
                 self._drag = {
                     "press": (pos.x(), pos.y()), "hit": None, "group": g,
                     "vset": self._move_idx(cage)[0], "base": cage.copy(),
@@ -2874,6 +2891,8 @@ class SubdPanel(QWidget):
             if ev.modifiers() & Qt.ControlModifier:
                 ang = math.radians(round(math.degrees(ang) / 15.0) * 15.0)
             d["angle"] = ang
+            d["value"] = ang
+            d["at"] = (pos.x(), pos.y())
             prev = d["base"].copy()
             subdiv_ops.symmetric_rotate(prev, d["vset"], d["pivot_t"], AXIS_VEC[d["rot"]],
                                         ang, d["sym"])
@@ -2890,12 +2909,15 @@ class SubdPanel(QWidget):
                 return True
             k = s - d["s0"]
             delta = tuple(c * k for c in d["axis"])
+            d["value"] = k
         else:
             p = vp._ray_plane(o, ray, d["pivot"], d["view"])
             if p is None:
                 return True
             delta = self._xyz(p - d["p0"])
+            d["value"] = math.sqrt(sum(c * c for c in delta))
         d["delta"] = delta
+        d["at"] = (pos.x(), pos.y())
         prev = d["base"].copy()
         subdiv_ops.symmetric_move(prev, d["vset"], delta, d["sym"], 0.0 if d.get("whole") else self._soft())
         d["preview"] = prev
@@ -2917,28 +2939,174 @@ class SubdPanel(QWidget):
             self._cycle_click()                      # same spot again: the next item
             return True
         if d["started"] and d.get("rot") and abs(d["angle"]) > 1e-9:
-            cage = d["base"].copy()
-            subdiv_ops.symmetric_rotate(cage, d["vset"], d["pivot_t"], AXIS_VEC[d["rot"]],
-                                        d["angle"], d["sym"])
-            self._commit(d["group"], cage, d["levels"], d["lines"])
-            self._say(T("Rotated {a}° around {axis}", a=f"{math.degrees(d['angle']):+.1f}",
-                        axis=d['rot'].upper()))
+            self._apply_moved(d, d["angle"])
         elif d["started"] and any(abs(c) > 1e-9 for c in d["delta"]):
-            cage = d["base"].copy()
-            subdiv_ops.symmetric_move(cage, d["vset"], d["delta"], d["sym"], 0.0 if d.get("whole") else self._soft())
-            if d.get("newgroup") or d.get("copy"):
-                self._commit(None if d.get("newgroup") else d["group"], cage,
-                             d["levels"], d["lines"])
-                faces = d["copy_faces"]
-                self.sel = ("f", faces[0])
-                self.extra = [("f", i) for i in faces[1:]]
-                self._say(T("Copy made: {n} faces", n=len(faces)))
-                vp.update()
-                return True
+            self._apply_moved(d, d["value"])
+        vp.update()
+        return True
+
+    # ---- the value tag: the distance or angle of the last drag, typed again ----------
+    _tag = None
+
+    def _move_dir(self, d):
+        """The unit direction a typed distance follows (the axis, or the free drag's)."""
+        if d.get("axis") is not None:
+            return d["axis"]
+        n = math.sqrt(sum(c * c for c in d["delta"]))
+        return tuple(c / n for c in d["delta"]) if n > 1e-12 else (0.0, 0.0, 1.0)
+
+    def _apply_moved(self, d, value: float) -> None:
+        """Commit drag ``d`` for ``value`` (an angle for a turn, a distance otherwise),
+        then keep the tag so the value can be typed again."""
+        vp = self.app.viewport
+        cage = d["base"].copy()
+        soft = 0.0 if d.get("whole") else d.get("soft", self._soft())
+        d["soft"] = soft
+        if d.get("rot"):
+            d["angle"] = value
+            subdiv_ops.symmetric_rotate(cage, d["vset"], d["pivot_t"], AXIS_VEC[d["rot"]],
+                                        value, d["sym"])
+        else:
+            direction = self._move_dir(d)
+            d["dir"] = direction
+            d["delta"] = tuple(c * value for c in direction)
+            subdiv_ops.symmetric_move(cage, d["vset"], d["delta"], d["sym"], soft)
+        d["value"] = value
+        if d.get("newgroup") or d.get("copy"):
+            self._commit(None if d.get("newgroup") else d["group"], cage,
+                         d["levels"], d["lines"])
+            faces = d["copy_faces"]
+            self.sel = ("f", faces[0])
+            self.extra = [("f", i) for i in faces[1:]]
+            self._say(T("Copy made: {n} faces", n=len(faces)))
+        else:
             self._commit(d["group"], cage, d["levels"], d["lines"])
-            if d["hit"] is not None:
+            if d.get("hit") is not None:
                 vp.set_extension_pick(d["hit"])       # keep it selected
-            self._say("Moved")
+            if d.get("rot"):
+                self._say(T("Rotated {a}° around {axis}", a=f"{math.degrees(value):+.1f}",
+                            axis=d['rot'].upper()))
+            else:
+                self._say(T("Moved {v} - type a value to change it", v=valuetag.format_length(value)))
+        stack = getattr(vp.history, "undo_stack", [])
+        if not getattr(vp.history, "last_error", None) and stack:
+            self._tag = {"drag": d, "cmd": stack[-1],
+                         "kind": "angle" if d.get("rot") else "length"}
+        else:
+            self._tag = None
+
+    def _tag_alive(self):
+        """The tag, while its drag is still the last thing done (else it is dropped)."""
+        t = self._tag
+        if t is None:
+            return None
+        stack = getattr(self.app.viewport.history, "undo_stack", [])
+        if not stack or stack[-1] is not t["cmd"]:
+            self._tag = None
+            return None
+        return t
+
+    def _tag_anchor(self, t):
+        """Pixel position of the tag: next to where the handle ended."""
+        d = t["drag"]
+        base = d["base"]
+        pts = [base.verts[v] for v in d["vset"]]
+        c = [sum(p[k] for p in pts) / len(pts) for k in range(3)]
+        if not d.get("rot"):
+            c = [c[k] + d["delta"][k] for k in range(3)]
+        xs, ys, _f = self.app.world_to_pixels(np.array([c], dtype=float))
+        return float(xs[0]) + 22.0, float(ys[0]) + 22.0
+
+    def _tag_rect(self, painter_or_none, text: str, x: float, y: float):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QFontMetricsF
+        fm = QFontMetricsF(self.app.viewport.font())
+        w = fm.horizontalAdvance(text) + 12.0
+        h = fm.height() + 6.0
+        return QRectF(x, y, w, h)
+
+    def _draw_tag_box(self, painter, text: str, x: float, y: float, editable: bool) -> None:
+        r = self._tag_rect(painter, text, x, y)
+        painter.setPen(QPen(QColor(13, 63, 128), 1.0))
+        painter.setBrush(QBrush(QColor(31, 111, 209) if editable else QColor(255, 255, 255, 235)))
+        painter.drawRect(r)
+        painter.setPen(QPen(QColor(255, 255, 255) if editable else QColor(20, 20, 20), 1.0))
+        painter.drawText(r, int(Qt.AlignCenter), text)
+
+    def _draw_tags(self, painter) -> None:
+        d = self._drag
+        if d is not None and d.get("started") and d.get("at") is not None and "value" in d:
+            kind = "angle" if d.get("rot") else "length"
+            self._draw_tag_box(painter, valuetag.text_of(kind, d["value"]),
+                               d["at"][0] + 18.0, d["at"][1] + 14.0, False)
+            return
+        t = self._tag_alive()
+        if t is None or t.get("editing"):
+            return
+        x, y = self._tag_anchor(t)
+        self._draw_tag_box(painter, valuetag.text_of(t["kind"], t["drag"]["value"]), x, y, True)
+
+    def tag_hit(self, pos) -> bool:
+        """Whether a click lands on the value tag."""
+        t = self._tag_alive()
+        if t is None or t.get("editing"):
+            return False
+        x, y = self._tag_anchor(t)
+        r = self._tag_rect(None, valuetag.text_of(t["kind"], t["drag"]["value"]), x, y)
+        return r.contains(pos)
+
+    def tag_wants_key(self, ev) -> bool:
+        """A key that starts typing a value: while dragging, or just after."""
+        if ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            return False
+        text = ev.text()
+        if not text or text not in valuetag.START_CHARS:
+            return False
+        d = self._drag
+        if d is not None and d.get("started") and "value" in d:
+            return True
+        return self._tag_alive() is not None
+
+    def open_tag(self, first: str | None = None) -> bool:
+        """Open the field on the tag. A drag still going is finished first."""
+        d = self._drag
+        if d is not None and d.get("started") and "value" in d:
+            self._drag = None
+            self._apply_moved(d, d["value"])
+        t = self._tag_alive()
+        if t is None:
+            return False
+        vp = self.app.viewport
+        x, y = self._tag_anchor(t)
+        t["editing"] = True
+
+        def done(val):
+            t["editing"] = False
+            if val is not None:
+                self.retype(val)
+            vp.setFocus()
+            vp.update()
+
+        ed = valuetag.make_editor(vp, t["kind"], t["drag"]["value"], first, done)
+        ed.move(int(x), int(y))
+        ed.show()
+        ed.setFocus()
+        if first is not None:
+            ed.end(False)
+        vp.update()
+        return True
+
+    def retype(self, value: float) -> bool:
+        """Replace the last drag by ``value`` (metres or radians): one undo step."""
+        t = self._tag_alive()
+        if t is None:
+            return False
+        vp = self.app.viewport
+        if not vp.history.undo():
+            return False
+        self._tag = None
+        d = t["drag"]
+        self._apply_moved(d, value)
         vp.update()
         return True
 
@@ -2983,6 +3151,17 @@ class _DragFilter(QObject):
                 elif t in (QEvent.ShortcutOverride, QEvent.KeyPress):
                     if sk.key(ev, t == QEvent.KeyPress):
                         return True
+            pn0 = self.panel
+            if (t in (QEvent.ShortcutOverride, QEvent.KeyPress) and pn0._live is None
+                    and pn0._box_dlg is None and pn0.tag_wants_key(ev)):
+                if t == QEvent.KeyPress:                 # a digit after a drag: type its value
+                    pn0.open_tag(ev.text())
+                ev.accept()
+                return True
+            if (t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton
+                    and pn0._live is None and pn0.tag_hit(ev.position())):
+                pn0.open_tag()
+                return True
             if (t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
                     and ev.button() == Qt.LeftButton and self.panel._live is None):
                 used = self.panel.click_count(ev, t)
