@@ -1479,7 +1479,7 @@ class SubdPanel(QWidget):
         row.addStretch(1)
         self.palettes_box.addLayout(row)
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self._show_ribbons)
+        QTimer.singleShot(700, self._show_ribbons)   # after the host has laid its window out
 
     def _show_ribbons(self) -> None:
         for r in self.ribbons:

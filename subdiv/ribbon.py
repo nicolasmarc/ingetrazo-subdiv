@@ -155,70 +155,70 @@ class Ribbon(QFrame):
         self._close.setToolTip(T("Close the palette (call it back from the SubD column)"))
         self._close.clicked.connect(lambda: self.set_shown(False))
         self.bar = None                                   # the native toolbar while docked
+        self._act = None                                  # the toolbar's action holding the strip
         self._size = _SizeHandle(self)
-        self._body = None
+        self._head = QWidget(self)                        # close, flip, grip
+        self._head_lay = QBoxLayout(QBoxLayout.TopToBottom, self._head)
+        self._head_lay.setContentsMargins(0, 0, 0, 0)
+        self._head_lay.setSpacing(0)
+        self._head_lay.addWidget(self._close)
+        self._head_lay.addWidget(self._flip)
+        self._head_lay.addWidget(self._grip, 1)
+        # the strip holds every icon and lives either here or in a native toolbar; it is never
+        # deleted with the toolbar (a toolbar deletes the widgets it holds)
+        self._strip = QWidget(self)
+        self._strip_lay = QBoxLayout(QBoxLayout.LeftToRight, self._strip)
+        self._strip_lay.setContentsMargins(0, 0, 0, 0)
+        self._strip_lay.setSpacing(3)
         self._outer = QBoxLayout(QBoxLayout.LeftToRight, self)
         self._outer.setContentsMargins(2, 2, 2, 2)
         self._outer.setSpacing(2)
+        self._outer.addWidget(self._head)
+        self._outer.addWidget(self._strip)
+        self._outer.addWidget(self._size)
         self.rebuild()
 
     # ---- layout --------------------------------------------------------------------------
     def rebuild(self) -> None:
-        if self.bar is not None:                   # docked: the icons belong to the toolbar
-            return
         horiz = self.orient == "h"
+        strip = self._strip
         for b in (b for g in self.groups for b in g):
-            b.setParent(self)                      # keep the buttons alive across the rebuild
-        if self._body is not None:
-            self._outer.removeWidget(self._body)
-            self._body.deleteLater()
-        while self._outer.count():
-            self._outer.takeAt(0)
+            b.setParent(strip)                     # keep the buttons alive across the rebuild
+        lay = self._strip_lay
+        while lay.count():
+            item = lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        lay.setDirection(QBoxLayout.LeftToRight if horiz else QBoxLayout.TopToBottom)
         self._outer.setDirection(QBoxLayout.LeftToRight if horiz else QBoxLayout.TopToBottom)
-        head = QWidget(self)
-        hl = QBoxLayout(QBoxLayout.TopToBottom if horiz else QBoxLayout.LeftToRight, head)
-        hl.setContentsMargins(0, 0, 0, 0)
-        hl.setSpacing(0)
-        hl.addWidget(self._close)
-        hl.addWidget(self._flip)
-        self._grip.setParent(head)
+        self._head_lay.setDirection(QBoxLayout.TopToBottom if horiz else QBoxLayout.LeftToRight)
         self._grip.setMinimumSize(GRIP_PX if horiz else 10, 10 if horiz else GRIP_PX)
-        hl.addWidget(self._grip, 1)
-        self._close.setParent(head)
-        self._flip.setParent(head)
-        self._head = head
-        body = QWidget(self)
-        main = QBoxLayout(QBoxLayout.LeftToRight if horiz else QBoxLayout.TopToBottom, body)
-        main.setContentsMargins(0, 0, 0, 0)
-        main.setSpacing(3)
+        self._size.setCursor(Qt.SizeHorCursor if horiz else Qt.SizeVerCursor)
+        self._size.setMinimumSize(5 if horiz else 10, 10 if horiz else 5)
+        lines = 1 if self.bar is not None else self.lines
         for gi, group in enumerate(self.groups):
             if gi:
-                sep = QFrame(body)
+                sep = QFrame(strip)
                 sep.setFrameShape(QFrame.VLine if horiz else QFrame.HLine)
                 sep.setFrameShadow(QFrame.Sunken)
-                main.addWidget(sep)
-            cell = QWidget(body)
+                lay.addWidget(sep)
+            cell = QWidget(strip)
             grid = QGridLayout(cell)
             grid.setContentsMargins(0, 0, 0, 0)
             grid.setSpacing(1)
-            per = -(-len(group) // self.lines)            # buttons along one line
+            per = -(-len(group) // lines)                  # buttons along one line
             for i, b in enumerate(group):
                 b.setParent(cell)
                 line, pos = divmod(i, per)
                 grid.addWidget(b, line if horiz else pos, pos if horiz else line)
                 b.show()
-            main.addWidget(cell)
-        self._body = body
-        self._outer.addWidget(head)
-        self._outer.addWidget(body)
-        self._size.setParent(self)
-        self._size.setCursor(Qt.SizeHorCursor if horiz else Qt.SizeVerCursor)
-        self._size.setMinimumSize(5 if horiz else 10, 10 if horiz else 5)
-        self._outer.addWidget(self._size)
-        self._size.show()
-        self._outer.activate()
-        self.resize(self._outer.sizeHint())
-        self.updateGeometry()
+            lay.addWidget(cell)
+        if self.bar is None:
+            self._outer.activate()
+            self.resize(self._outer.sizeHint())
+            self.updateGeometry()
 
     def length_for(self, lines: int) -> int:
         """Length along the ribbon (px) when each group is spread over ``lines`` lines."""
@@ -295,24 +295,33 @@ class Ribbon(QFrame):
         bar.setIconSize(QSize(26, 26))
         bar.setContextMenuPolicy(Qt.CustomContextMenu)
         bar.customContextMenuRequested.connect(lambda pos, b=bar: self._bar_menu(b.mapToGlobal(pos)))
-        for gi, group in enumerate(self.groups):
-            if gi:
-                bar.addSeparator()
-            for b in group:
-                bar.addWidget(b)
+        self._outer.removeWidget(self._strip)
+        if self._act is None:
+            self._act = bar.addWidget(self._strip)
+        else:
+            bar.addAction(self._act)
+        self.bar = bar
+        self.orient = "v" if area in (Qt.LeftToolBarArea, Qt.RightToolBarArea) else "h"
+        self.rebuild()
         win.addToolBar(area, bar)
         win.insertToolBarBreak(bar)             # its own row / column, beside the native ones
+        bar.orientationChanged.connect(self._bar_orient)
         # should the host ever float the bar, turn it into our own floating ribbon
         bar.topLevelChanged.connect(lambda fl, b=bar: fl and QTimer.singleShot(
             80, lambda: self.undock(b.pos()) if self.bar is b else None))
-        self.bar = bar
         self.hide()
+        self._strip.show()
         bar.show()
         name = {Qt.TopToolBarArea: "top", Qt.BottomToolBarArea: "bottom",
                 Qt.LeftToolBarArea: "left", Qt.RightToolBarArea: "right"}.get(area, "top")
         _settings().setValue(f"subdiv/ribbon/{self.key}/docked", name)
         _settings().setValue(f"subdiv/ribbon/{self.key}/shown", True)
         self.visibility_changed.emit(True)
+
+    def _bar_orient(self, o) -> None:
+        """The user dragged the toolbar to another side: lay the icons out along it."""
+        self.orient = "h" if o == Qt.Horizontal else "v"
+        self.rebuild()
 
     def _bar_menu(self, gpos) -> None:
         from PySide6.QtWidgets import QMenu
@@ -328,12 +337,18 @@ class Ribbon(QFrame):
             return
         pos = at or bar.mapToGlobal(QPoint(0, 0)) + QPoint(30, 30)
         self.bar = None
-        self.rebuild()                          # the buttons come back into the ribbon
+        # take the strip back before the toolbar goes: a toolbar deletes what it holds
+        bar.removeAction(self._act)
+        self._act.setParent(None)
+        self._strip.setParent(self)
+        self._outer.insertWidget(1, self._strip)
+        self._strip.show()
         win = self._window()
         if win is not None:
             win.removeToolBarBreak(bar)
             win.removeToolBar(bar)
         bar.deleteLater()
+        self.rebuild()
         _settings().setValue(f"subdiv/ribbon/{self.key}/docked", "")
         self.move(self.clamped(pos))
         self.show()
