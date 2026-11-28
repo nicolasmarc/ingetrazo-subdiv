@@ -42,7 +42,11 @@ class _Grip(QWidget):
     def mouseReleaseEvent(self, ev) -> None:                   # noqa: N802
         if self._origin is not None:
             self._origin = None
-            self.ribbon.save_state()
+            area = self.ribbon.area_near()
+            if area is not None:                       # dropped on a window edge: dock there
+                self.ribbon.dock(area)
+            else:
+                self.ribbon.save_state()
             ev.accept()
 
     def paintEvent(self, ev) -> None:                          # noqa: N802
@@ -150,6 +154,7 @@ class Ribbon(QFrame):
         self._close.setStyleSheet('padding:0;')
         self._close.setToolTip(T("Close the palette (call it back from the SubD column)"))
         self._close.clicked.connect(lambda: self.set_shown(False))
+        self.bar = None                                   # the native toolbar while docked
         self._size = _SizeHandle(self)
         self._body = None
         self._outer = QBoxLayout(QBoxLayout.LeftToRight, self)
@@ -240,9 +245,94 @@ class Ribbon(QFrame):
         m = QMenu(self)
         m.addAction(T("Horizontal / vertical"), self.toggle_orientation)
         m.addAction(T("Original size"), self.original_size)
+        m.addAction(T("Dock in the toolbars"), lambda: self.dock(self.area_near() or (
+            Qt.LeftToolBarArea if self.orient == "v" else Qt.TopToolBarArea)))
         m.addAction(T("Close the palette (call it back from the SubD column)"),
                     lambda: self.set_shown(False))
         m.exec(ev.globalPos())
+
+    # ---- docking in the application's own toolbar areas ----------------------------------
+    def _window(self):
+        win = self.parentWidget()
+        from PySide6.QtWidgets import QMainWindow
+        return win if isinstance(win, QMainWindow) else None
+
+    def area_near(self):
+        """The window edge this ribbon touches (a Qt.ToolBarArea) or None."""
+        win = self._window()
+        if win is None:
+            return None
+        cw = win.centralWidget()
+        base = cw if cw is not None else win
+        tl = base.mapToGlobal(QPoint(0, 0))
+        rect = QRect(tl, base.size())
+        r = QRect(self.pos(), self.size())
+        near = 22
+        if abs(r.top() - rect.top()) <= near:
+            return Qt.TopToolBarArea
+        if abs(r.left() - rect.left()) <= near:
+            return Qt.LeftToolBarArea
+        if abs(r.right() - rect.right()) <= near:
+            return Qt.RightToolBarArea
+        if abs(r.bottom() - rect.bottom()) <= near:
+            return Qt.BottomToolBarArea
+        return None
+
+    def is_docked(self) -> bool:
+        return self.bar is not None
+
+    def dock(self, area=None) -> None:
+        win = self._window()
+        if win is None or self.bar is not None:
+            return
+        from PySide6.QtWidgets import QToolBar
+        area = area or (Qt.LeftToolBarArea if self.orient == "v" else Qt.TopToolBarArea)
+        bar = QToolBar(self.title, win)
+        bar.setObjectName("subdiv_ribbon_" + self.key)
+        bar.setFloatable(False)
+        bar.setIconSize(QSize(26, 26))
+        bar.setContextMenuPolicy(Qt.CustomContextMenu)
+        bar.customContextMenuRequested.connect(lambda pos, b=bar: self._bar_menu(b.mapToGlobal(pos)))
+        for gi, group in enumerate(self.groups):
+            if gi:
+                bar.addSeparator()
+            for b in group:
+                bar.addWidget(b)
+        win.addToolBarBreak(area)               # its own row / column, beside the native ones
+        win.addToolBar(area, bar)
+        self.bar = bar
+        self.hide()
+        bar.show()
+        name = {Qt.TopToolBarArea: "top", Qt.BottomToolBarArea: "bottom",
+                Qt.LeftToolBarArea: "left", Qt.RightToolBarArea: "right"}.get(area, "top")
+        _settings().setValue(f"subdiv/ribbon/{self.key}/docked", name)
+        _settings().setValue(f"subdiv/ribbon/{self.key}/shown", True)
+        self.visibility_changed.emit(True)
+
+    def _bar_menu(self, gpos) -> None:
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self.bar)
+        m.addAction(T("Float the palette"), self.undock)
+        m.addAction(T("Close the palette (call it back from the SubD column)"),
+                    lambda: self.set_shown(False))
+        m.exec(gpos)
+
+    def undock(self, at=None) -> None:
+        bar, self.bar = self.bar, None
+        if bar is None:
+            return
+        pos = at or bar.mapToGlobal(QPoint(0, 0)) + QPoint(30, 30)
+        self.rebuild()                          # the buttons come back into the ribbon
+        win = self._window()
+        if win is not None:
+            win.removeToolBar(bar)
+        bar.deleteLater()
+        _settings().setValue(f"subdiv/ribbon/{self.key}/docked", "")
+        self.move(self.clamped(pos))
+        self.show()
+        self.raise_()
+        self.save_state()
+        self.visibility_changed.emit(True)
 
     def toggle_orientation(self) -> None:
         self.orient = "v" if self.orient == "h" else "h"
@@ -293,16 +383,26 @@ class Ribbon(QFrame):
             in ("true", "1")
 
     def set_shown(self, on: bool) -> None:
-        if on:
-            self.restore_position()
-            self.show()
-            self.raise_()
+        if self.bar is not None:
+            self.bar.setVisible(bool(on))
+        elif on:
+            saved = str(_settings().value(f"subdiv/ribbon/{self.key}/docked", ""))
+            area = {"top": Qt.TopToolBarArea, "bottom": Qt.BottomToolBarArea,
+                    "left": Qt.LeftToolBarArea, "right": Qt.RightToolBarArea}.get(saved)
+            if area is not None and self._window() is not None:
+                self.dock(area)
+            else:
+                self.restore_position()
+                self.show()
+                self.raise_()
         else:
             self.hide()
         _settings().setValue(f"subdiv/ribbon/{self.key}/shown", bool(on))
         self.visibility_changed.emit(bool(on))
 
     def reset_position(self) -> None:
+        if self.bar is not None:
+            self.undock()
         st = _settings()
         base = f"subdiv/ribbon/{self.key}"
         for k in ("x", "y"):

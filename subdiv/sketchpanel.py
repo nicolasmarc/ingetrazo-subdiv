@@ -48,10 +48,12 @@ PER_SPAN = 8
 
 
 def _icon(key) -> QIcon:
-    pm = QPixmap(26, 26)
-    pm.fill(Qt.transparent)
+    pm = QPixmap(52, 52)               # drawn on a 26 grid, a little smaller than the box, like
+    pm.fill(Qt.transparent)            # the SubD icons, and twice as sharp
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
+    p.translate(3.9, 3.9)
+    p.scale(1.7, 1.7)
     p.setPen(QPen(QColor(60, 60, 60), 1.6))
     p.setBrush(Qt.NoBrush)
     pts = []
@@ -102,10 +104,12 @@ def _icon(key) -> QIcon:
 
 def _op_icon(key) -> QIcon:
     from PySide6.QtGui import QPainterPath
-    pm = QPixmap(26, 26)
-    pm.fill(Qt.transparent)
+    pm = QPixmap(52, 52)               # drawn on a 26 grid, a little smaller than the box, like
+    pm.fill(Qt.transparent)            # the SubD icons, and twice as sharp
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
+    p.translate(3.9, 3.9)
+    p.scale(1.7, 1.7)
     dark = QPen(QColor(60, 60, 60), 1.6)
     p.setPen(dark)
     p.setBrush(Qt.NoBrush)

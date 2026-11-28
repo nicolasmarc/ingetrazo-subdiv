@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Palettes: sketch icons drawn at the same scale as the SubD ones (twice as sharp). A palette dropped against a window edge docks into IngeTrazo's own toolbar areas (own row / column); right-click ▸ Dock in the toolbars / Float the palette. The docked state is remembered.
+
 - Palettes: the sketch icons have the same size as the SubD ones; both palettes start on one line. Drag the strip at their far end to spread the icons over 2-4 lines (or back to one); double-click that strip, or right-click ▸ Original size, to go back to the original size.
 
 - Sketch operations: the small value box (Offset, Fillet, Chamfer, Extrude, Cut at plane, Weld) can be dragged by its title strip, and the result is previewed live (dotted) in the view while you type the value; Esc restores the previous value.

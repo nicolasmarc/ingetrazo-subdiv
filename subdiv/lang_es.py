@@ -797,6 +797,8 @@ ES = {
     'Close the palette (call it back from the SubD column)': 'Cerrar la paleta (volver a llamarla desde la columna SubD)',
     'Original size': 'Tamaño original',
     'Drag to change the number of lines, double-click: original size': 'Arrastrar para cambiar el número de líneas, doble clic: tamaño original',
+    'Float the palette': 'Hacer flotante la paleta',
+    'Dock in the toolbars': 'Acoplar en las barras de herramientas',
     "Reference images": "Imágenes de referencia",
     "Photos or plans placed on a view plane, to model over. Give each one its view and its real width.": "Fotos o planos colocados en un plano de vista, para modelar encima. Da a cada una su vista y su ancho real.",
     "Add image…": "Añadir imagen…",
