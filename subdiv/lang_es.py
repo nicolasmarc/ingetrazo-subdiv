@@ -857,4 +857,8 @@ ES = {
     'Handle placed: {what}': 'Tirador colocado: {what}',
     'Handle turned onto: {what}': 'Tirador orientado: {what}',
     'Select something on the piece first': 'Seleccione primero algo en la pieza',
+    '{what} - type a value to change it': '{what} - escriba un valor para cambiarlo',
+    'Ctrl: extruding a new block': 'Ctrl: extrusión de un bloque nuevo',
+    'Pulling': 'Tirar',
+    'Pulled': 'Tirado',
 }

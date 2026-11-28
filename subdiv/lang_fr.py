@@ -857,4 +857,8 @@ FR = {
     'Handle placed: {what}': 'Poignée placée : {what}',
     'Handle turned onto: {what}': 'Poignée orientée : {what}',
     'Select something on the piece first': "Sélectionnez d'abord quelque chose sur la pièce",
+    '{what} - type a value to change it': '{what} - tapez une valeur pour la changer',
+    'Ctrl: extruding a new block': "Ctrl : extrusion d'un nouveau bloc",
+    'Pulling': 'Tirer',
+    'Pulled': 'Tiré',
 }

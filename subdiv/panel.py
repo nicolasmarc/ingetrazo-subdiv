@@ -2492,6 +2492,8 @@ class SubdPanel(QWidget):
             self._draw_rings(painter, cage)
         if mode in ("both", "move") and not (self._drag and self._drag.get("rot")):
             self._draw_gizmo(painter, cage)
+        if mode != "none":
+            self._draw_pull(painter, cage)
         self._draw_tags(painter)
 
     RING_STEPS = 72
@@ -2769,6 +2771,12 @@ class SubdPanel(QWidget):
         mods = ev.modifiers()
         if mods & Qt.AltModifier:
             return False
+        if (getattr(getattr(vp, "active_tool", None), "name", "") == "Select"
+                and not mods & Qt.ShiftModifier and self.handles.currentData() != "none"):
+            g0 = self.active_group()
+            if g0 is not None and self._grab_pull(g0, ev.position(),
+                                                  bool(mods & Qt.ControlModifier)):
+                return True
         if mods & Qt.ControlModifier:                  # Ctrl + a move handle: drag a copy
             return self._press_copy(ev)
         shift = bool(mods & Qt.ShiftModifier)
@@ -2895,6 +2903,11 @@ class SubdPanel(QWidget):
             return False
         d["pivot"] = QVector3D(*pivot)
         d["view"] = view
+        if d.get("pull"):
+            s0 = subdiv_ops.closest_on_axis(self._xyz(o), self._xyz(ray), d["pivot_t"], d["dir"])
+            d["s0"] = 0.0 if s0 is None else s0
+            d["started"] = True
+            return True
         if d.get("rot"):
             d["pivot_t"] = pivot
             d["rot_axis"] = tuple(self.frame()[d["rot"]])
@@ -2936,6 +2949,25 @@ class SubdPanel(QWidget):
                 return False
         o, ray = vp._pixel_to_ray(pos.x(), pos.y())
         if o is None:
+            return True
+        if d.get("pull"):
+            s1 = subdiv_ops.closest_on_axis(self._xyz(o), self._xyz(ray), d["pivot_t"], d["dir"])
+            if s1 is None:
+                return True
+            v = s1 - d["s0"]
+            d["value"] = v
+            d["delta"] = tuple(c * v for c in d["dir"])
+            d["at"] = (pos.x(), pos.y())
+            prev = d["base"].copy()
+            try:
+                self._pull_apply(prev, d, v)
+            except ValueError:
+                return True
+            d["preview"] = prev
+            verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
+            d["ghost"] = (verts, {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
+                                  for f in faces for i in range(len(f))})
+            vp.update()
             return True
         if d.get("rot"):
             a = subdiv_ops.angle_in_plane(self._xyz(o), self._xyz(ray), d["pivot_t"],
@@ -2995,12 +3027,139 @@ class SubdPanel(QWidget):
         if not d["started"] and d.get("cycle"):
             self._cycle_click()                      # same spot again: the next item
             return True
+        if d["started"] and d.get("pull"):
+            if abs(d.get("value", 0.0)) > 1e-9:
+                self._apply_moved(d, d["value"])
+            vp.update()
+            return True
         if d["started"] and d.get("rot") and abs(d["angle"]) > 1e-9:
             self._apply_moved(d, d["angle"])
         elif d["started"] and any(abs(c) > 1e-9 for c in d["delta"]):
             self._apply_moved(d, d["value"])
         vp.update()
         return True
+
+    # ---- Pull: the yellow arrow on selected faces or open edges -----------------------
+    PULL_FROM_PX = 96.0                # the yellow arrow starts beyond the move arrows
+    PULL_TO_PX = 140.0
+    PULL_COLOR = QColor(235, 185, 25)
+
+    def _pull_target(self, cage):
+        """``(kind, centre, direction)`` for the yellow arrow, or None. Faces: along
+        their mean normal. Open edges (a border): outward, in the plane of their face."""
+        sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
+        if not sels:
+            return None
+        if all(x[0] == "f" for x in sels):
+            cs = [cage.face_centroid(x[1]) for x in sels]
+            ns = [cage.face_normal(x[1]) for x in sels]
+            n = np.sum(np.array(ns, dtype=float), axis=0)
+            if np.linalg.norm(n) < 1e-12:
+                return None
+            c = np.mean(np.array(cs, dtype=float), axis=0)
+            return "faces", c, n / np.linalg.norm(n)
+        if all(x[0] == "e" for x in sels):
+            ef = cage.edge_faces()
+            dirs, mids = [], []
+            for x in sels:
+                if len(ef.get(ekey(x[1], x[2]), ())) != 1:
+                    return None                         # an inner edge: nothing to pull
+                o = subdiv_ops._outward(cage, x[1], x[2])
+                if o is None:
+                    return None
+                dirs.append(o)
+                pa, pb = cage.verts[x[1]], cage.verts[x[2]]
+                mids.append([(pa[k] + pb[k]) / 2 for k in range(3)])
+            n = np.sum(np.array(dirs, dtype=float), axis=0)
+            if np.linalg.norm(n) < 1e-12:
+                return None
+            return "edges", np.mean(np.array(mids, dtype=float), axis=0), n / np.linalg.norm(n)
+        return None
+
+    def _pull_pixels(self, cage):
+        t = self._pull_target(cage)
+        if t is None:
+            return None
+        kind, c, n = t
+        a = c + n * self._world_len(c, self.PULL_FROM_PX)
+        b = c + n * self._world_len(c, self.PULL_TO_PX)
+        xs, ys, front = self.app.world_to_pixels(np.array([a, b], dtype=float))
+        return kind, c, n, QPointF(float(xs[0]), float(ys[0])), QPointF(float(xs[1]), float(ys[1]))
+
+    def _draw_pull(self, painter, cage) -> None:
+        d = self._drag
+        if d is not None and d.get("started") and not d.get("pull"):
+            return
+        pp = self._pull_pixels(cage)                 # (the preview while pulling)
+        if pp is None:
+            return
+        _k, _c, _n, a, b = pp
+        dx, dy = b.x() - a.x(), b.y() - a.y()
+        L = math.hypot(dx, dy)
+        col = self.PULL_COLOR
+        if L < 6.0:
+            painter.setPen(QPen(QColor(120, 90, 0), 1.2))
+            painter.setBrush(QBrush(col))
+            painter.drawEllipse(b, 8.0, 8.0)
+            return
+        ux, uy = dx / L, dy / L
+        base = QPointF(b.x() - ux * 18.0, b.y() - uy * 18.0)
+        painter.setPen(QPen(col, 4.0))
+        painter.drawLine(a, base)
+        painter.setPen(QPen(QColor(120, 90, 0), 1.2))
+        painter.setBrush(QBrush(col))
+        painter.drawPolygon(QPolygonF([QPointF(b.x() + ux * 4.0, b.y() + uy * 4.0),
+                                       QPointF(base.x() - uy * 9.0, base.y() + ux * 9.0),
+                                       QPointF(base.x() + uy * 9.0, base.y() - ux * 9.0)]))
+
+    def _grab_pull(self, g, pos, ctrl: bool) -> bool:
+        """Press on the yellow arrow: get ready to pull (Ctrl: extrude a new block)."""
+        cage = _state(g)[0]
+        pp = self._pull_pixels(cage)
+        if pp is None:
+            return False
+        kind, c, n, a, b = pp
+        if math.hypot(pos.x() - b.x(), pos.y() - b.y()) > 15.0:
+            # anywhere on the shaft counts too
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            L2 = dx * dx + dy * dy
+            if L2 < 1e-6:
+                return False
+            t = max(0.0, min(1.0, ((pos.x() - a.x()) * dx + (pos.y() - a.y()) * dy) / L2))
+            if math.hypot(pos.x() - (a.x() + t * dx), pos.y() - (a.y() + t * dy)) > 7.0:
+                return False
+        sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
+        self._drag = {
+            "press": (pos.x(), pos.y()), "hit": None, "group": g, "pull": kind,
+            "separate": bool(ctrl), "vset": subdiv_ops.vertex_union(cage, sels),
+            "base": cage.copy(), "levels": _state(g)[1], "lines": _state(g)[2],
+            "sym": cage.sym, "whole": False, "started": False, "delta": (0.0, 0.0, 0.0),
+            "preview": None, "pivot_t": tuple(map(float, c)), "dir": tuple(map(float, n)),
+            "axis": tuple(map(float, n)), "items": sels, "sel0": self.sel,
+            "extra0": list(self.extra),
+        }
+        self._say(T("Ctrl: extruding a new block") if ctrl else T("Pulling"))
+        return True
+
+    def _pull_apply(self, cage, d, value: float) -> str:
+        """Pull ``cage`` (a copy) by ``value``: returns the message to show."""
+        items = list(d["items"])
+        if d["pull"] == "faces":
+            sym = d.get("sym")
+            if sym and sym.get("on"):                        # the mirror faces too
+                partners = subdiv_ops.mirror_partners(cage, sym)
+                for x in list(items):
+                    m = subdiv_ops.mirror_selection(cage, x, partners)
+                    if m is not None and m not in items:
+                        items.append(m)
+            res = subdiv_ops.grow_faces(cage, items, value, separate=d.get("separate"))
+            return res.message if hasattr(res, "message") else T("Pulled")
+        if len(items) == 1:
+            res = subdiv_ops.apply_tool(cage, "grow_edge", items[0], value, "auto", None,
+                                        sym=d.get("sym"))
+        else:
+            res = subdiv_ops.grow_items(cage, items, value, "auto")
+        return res.message if hasattr(res, "message") else T("Pulled")
 
     def arrow_under(self, pos):
         """The axis (``"x"``...) of the move arrow under ``pos``, or None."""
@@ -3066,6 +3225,22 @@ class SubdPanel(QWidget):
         cage = d["base"].copy()
         soft = 0.0 if d.get("whole") else d.get("soft", self._soft())
         d["soft"] = soft
+        if d.get("pull"):
+            try:
+                note = self._pull_apply(cage, d, value)
+            except ValueError as exc:
+                self._say(str(exc))
+                return
+            d["delta"] = tuple(c * value for c in d["dir"])
+            d["value"] = value
+            self._commit(d["group"], cage, d["levels"], d["lines"])
+            self.sel, self.extra = d["sel0"], list(d["extra0"])
+            self._sync()
+            self._say(T("{what} - type a value to change it", what=note))
+            stack = getattr(vp.history, "undo_stack", [])
+            self._tag = ({"drag": d, "cmd": stack[-1], "kind": "length"}
+                         if stack and not getattr(vp.history, "last_error", None) else None)
+            return
         if d.get("rot"):
             d["angle"] = value
             subdiv_ops.symmetric_rotate(cage, d["vset"], d["pivot_t"], d["rot_axis"],
@@ -3125,8 +3300,12 @@ class SubdPanel(QWidget):
     def _tag_anchor(self, t):
         """Pixel position of the tag: next to where the handle ended."""
         d = t["drag"]
-        c = list(d.get("pivot_t") or self._xyz(d["pivot"]) if "pivot" in d
-                 else self.handle_centre(d["base"], d["vset"]))
+        if d.get("pivot_t") is not None:
+            c = list(d["pivot_t"])
+        elif "pivot" in d:
+            c = list(self._xyz(d["pivot"]))
+        else:
+            c = list(self.handle_centre(d["base"], d["vset"]))
         if not d.get("rot"):
             c = [c[k] + d["delta"][k] for k in range(3)]
         xs, ys, _f = self.app.world_to_pixels(np.array([c], dtype=float))
