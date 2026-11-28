@@ -302,6 +302,21 @@ def _grow_face(cage, sel, value, axis, pending):
     return Result(sel, _T("Face grown"))
 
 
+def grow_faces(cage, sels, value, separate=False) -> Result:
+    """Grow F on several faces along their normals. Without ``separate`` they are pulled (the
+    points move, no new edge); with it (Ctrl) they are extruded as one block, leaving a
+    separating loop of edges along their contour."""
+    faces = [x[1] for x in sels if x and x[0] == "f"]
+    if not faces or len(faces) != len(sels):
+        raise ValueError(_T("Grow F: select faces"))
+    if separate:
+        cage.extrude_faces(faces, value)
+        sel = ("f", faces[0])
+        return Result(sel, _T("{n} faces extruded with a separating edge", n=len(faces)))
+    cage.pull_faces(faces, value)
+    return Result(("f", faces[0]), _T("{n} faces pulled along their normals", n=len(faces)))
+
+
 def _outward(cage, a, b):
     """Unit direction that leads away from the face an open edge belongs to
     (in that face's plane), or None when it cannot be told."""
@@ -550,6 +565,115 @@ def _bridge(cage, sel, value, axis, pending):
     modeling.bridge_tube(cage, first[3], end[3], rings=_DRILL["rings"], size=_DRILL["size"],
                          curved=_DRILL["curved"], twist=int(round(value)), dir_a=da, dir_b=db)
     return Result(None, _T("Bridged") if drop else _T("Openings bridged"))
+
+
+def _regions(cage, faces):
+    """Connected groups (by shared edges) of the chosen faces."""
+    left, groups = list(dict.fromkeys(faces)), []
+    emap = {}
+    for fi in left:
+        f = cage.faces[fi]
+        for i in range(len(f)):
+            emap.setdefault(ekey(f[i], f[(i + 1) % len(f)]), []).append(fi)
+    seen = set()
+    for fi in left:
+        if fi in seen:
+            continue
+        comp, todo = [], [fi]
+        seen.add(fi)
+        while todo:
+            cur = todo.pop()
+            comp.append(cur)
+            f = cage.faces[cur]
+            for i in range(len(f)):
+                for g in emap[ekey(f[i], f[(i + 1) % len(f)])]:
+                    if g not in seen:
+                        seen.add(g)
+                        todo.append(g)
+        groups.append(comp)
+    return groups
+
+
+def _region_loop(cage, comp):
+    """The single closed contour of a group of faces as a vertex loop (reversed, as a face is
+    for a bridge), and the group's mean normal."""
+    inside = set(comp)
+    ef = {}
+    for fi, f in enumerate(cage.faces):
+        for i in range(len(f)):
+            ef.setdefault(ekey(f[i], f[(i + 1) % len(f)]), []).append(fi)
+    nxt = {}
+    for fi in comp:
+        f = cage.faces[fi]
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]
+            if any(g not in inside for g in ef[ekey(a, b)]) or len(ef[ekey(a, b)]) == 1:
+                if a in nxt:
+                    raise ValueError(_T("A group of faces must have one simple contour (no hole, no pinch)"))
+                nxt[a] = b
+    if not nxt:
+        raise ValueError(_T("A group of faces closing on itself has no opening to bridge"))
+    start = next(iter(nxt))
+    loop, cur = [start], nxt[start]
+    while cur != start:
+        if cur not in nxt or len(loop) > len(nxt) + 1:
+            raise ValueError(_T("A group of faces must have one simple contour (no hole, no pinch)"))
+        loop.append(cur)
+        cur = nxt[cur]
+    if len(loop) != len(nxt):
+        raise ValueError(_T("A group of faces must have one simple contour (no hole, no pinch)"))
+    n = [0.0, 0.0, 0.0]
+    for fi in comp:
+        fn = cage.face_normal(fi)
+        n = [n[k] + fn[k] for k in range(3)]
+    ln = math.sqrt(sum(c * c for c in n)) or 1.0
+    return list(reversed(loop)), tuple(c / ln for c in n)
+
+
+def bridge_faces(cage, sels, value=0.0) -> Result:
+    """Bridge several chosen faces in one go. Faces that touch form one group; the groups
+    are paired by what faces what (close, normals opposed) and every pair is joined by a
+    tube along the contours of its two groups."""
+    faces = [x[1] for x in sels if x and x[0] == "f"]
+    if len(faces) != len(sels):
+        raise ValueError(_T("Bridge: select faces"))
+    groups = _regions(cage, faces)
+    if len(groups) < 2:
+        raise ValueError(_T("Bridge: select at least two separate faces or groups of faces"))
+    info = []
+    for comp in groups:
+        loop, nrm = _region_loop(cage, comp)
+        pts = [cage.verts[v] for v in loop]
+        ctr = tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
+        info.append({"faces": comp, "loop": loop, "n": nrm, "c": ctr, "verts": set(loop)})
+    cost = []
+    for i in range(len(info)):
+        for j in range(i + 1, len(info)):
+            a, b = info[i], info[j]
+            if a["verts"] & b["verts"]:
+                continue
+            dist = math.sqrt(sum((a["c"][k] - b["c"][k]) ** 2 for k in range(3)))
+            facing = sum(a["n"][k] * b["n"][k] for k in range(3))       # -1: face to face
+            cost.append((dist * (1.0 + max(0.0, facing + 0.2)), i, j))
+    cost.sort()
+    used, pairs = set(), []
+    for _c, i, j in cost:
+        if i not in used and j not in used:
+            used.update((i, j))
+            pairs.append((info[i], info[j]))
+    if not pairs:
+        raise ValueError(_T("The groups touch each other: pick faces that do not share a point"))
+    drop = [f for a, b in pairs for f in a["faces"] + b["faces"]]
+    cage.remove_faces(drop)
+    for a, b in pairs:
+        modeling.bridge_tube(cage, a["loop"], b["loop"], rings=_DRILL["rings"],
+                             size=_DRILL["size"], curved=_DRILL["curved"],
+                             twist=int(round(value)), dir_a=a["n"], dir_b=b["n"])
+    left = len(info) - 2 * len(pairs)
+    msg = _T("{n} bridges made", n=len(pairs))
+    if left:
+        msg += _T(" ({k} group(s) left without a partner)", k=left)
+    return Result(None, msg)
 
 
 def bridge_two(cage, first, second, value=0.0) -> Result:

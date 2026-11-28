@@ -230,6 +230,13 @@ class SubdPanel(QWidget):
         self.br_rings.valueChanged.connect(lambda *_: self._sync())
         self.br_size.valueChanged.connect(lambda *_: self._sync())
         self.br_curve.toggled.connect(lambda *_: self._sync())
+        self.extr_sep = QCheckBox(T("Separating edge (Ctrl)"))
+        self.extr_sep.setToolTip(T("Several faces selected: without it they are pulled along "
+                                   "their normals (no new edge, the faces around follow); with "
+                                   "it, or with Ctrl held, they are extruded as one block and a "
+                                   "separating loop of edges is made along their contour."))
+        self.extr_sep.toggled.connect(lambda *_: self._live_refresh())
+        vrow.addWidget(self.extr_sep)
         lay.addLayout(vrow)
 
         self.selection_label = QLabel()
@@ -552,6 +559,7 @@ class SubdPanel(QWidget):
         self.twist.setVisible(self.tool == "loft")
         for w in (self.br_rings, self.br_size, self.br_curve):
             w.setVisible(self.tool == "bridge")
+        self.extr_sep.setVisible(self.tool == "grow_face")
         subdiv_ops._DRILL.update(rings=int(self.br_rings.value()),
                                  size=self.br_size.value() / 100.0,
                                  curved=self.br_curve.isChecked())
@@ -1106,9 +1114,13 @@ class SubdPanel(QWidget):
         else:
             v = v0 + d_px / 6.0 * spec.step
         v = min(spec.hi, max(spec.lo, v))
-        if mods & Qt.ControlModifier and spec.step > 0:
-            v = round(v / spec.step) * spec.step
+        if mods & Qt.ControlModifier and spec.step > 0 and key != "grow_face":
+            v = round(v / spec.step) * spec.step         # (Ctrl means "extrude" on Grow F)
         return v
+
+    def _live_refresh(self) -> None:
+        if self._live is not None:
+            self._live_preview(self._live["v"])
 
     def _start_live(self, key: str) -> bool:
         spec = subdiv_ops.SPECS[key]
@@ -1609,6 +1621,13 @@ class SubdPanel(QWidget):
             return max(1, subdiv_group.auto_levels(cage, FINISH_BUDGET))
         return pick or levels
 
+    def _separate(self) -> bool:
+        """Several faces: Ctrl (or the check box) extrudes with a separating edge instead of
+        just pulling them along their normals."""
+        from PySide6.QtWidgets import QApplication
+        return bool(QApplication.keyboardModifiers() & Qt.ControlModifier) \
+            or self.extr_sep.isChecked()
+
     def _mode(self) -> str:
         """The combo that goes with the current tool: wall side for Shell, cut
         style for Divide, the axis for the rest."""
@@ -1640,8 +1659,16 @@ class SubdPanel(QWidget):
                                          twist_deg=float(self.twist.value()))
         if self.tool == "sweep":
             return subdiv_ops.sweep_items(cage, self._sels(), self._metres(), self._mode())
+        if self.tool == "grow_face":                   # several faces along their normals
+            return subdiv_ops.grow_faces(cage, self._sels(), self._metres(),
+                                         separate=self._separate())
         if self.tool == "bridge":                      # click one end, Shift+click the other
             sels = self._sels()
+            if len(sels) > 2 and all(x and x[0] == "f" for x in sels):
+                return subdiv_ops.bridge_faces(cage, sels, self._metres())
+            if len(sels) == 2 and all(x and x[0] == "f" for x in sels) \
+                    and len(subdiv_ops._regions(cage, [x[1] for x in sels])) == 1:
+                return subdiv_ops.bridge_faces(cage, sels, self._metres())     # one group: error text
             if len(sels) != 2:
                 raise ValueError(T("Bridge: select two faces (click one, Shift+click the other)"))
             return subdiv_ops.bridge_two(cage, sels[0], sels[1], self._metres())

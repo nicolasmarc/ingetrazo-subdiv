@@ -18,6 +18,8 @@ Conventions
 """
 from __future__ import annotations
 
+import math
+
 from .lang import T as _T
 
 import math
@@ -630,6 +632,68 @@ class Cage:
         """Grow F: push a face out along its normal, adding the side walls.
         Returns the new vertices (the face keeps its index)."""
         return self._extrude_core(fi, 0.0, height)
+
+    def region_directions(self, faces: Sequence[int]) -> dict:
+        """For each point of a set of faces: the unit direction to push it along their
+        normals (the mean of the normals of the selected faces around it), scaled so that
+        every face moves by the full distance (a corner between two faces is mitred)."""
+        faces = list(dict.fromkeys(faces))
+        around: dict = {}
+        for fi in faces:
+            n = self.face_normal(fi)
+            for v in self.faces[fi]:
+                around.setdefault(v, []).append(n)
+        out = {}
+        for v, ns in around.items():
+            m = tuple(sum(n[k] for n in ns) / len(ns) for k in range(3))
+            ml = math.sqrt(sum(c * c for c in m))
+            if ml < 1e-9:                      # opposite faces cancel out: use the first
+                m, ml = ns[0], 1.0
+            d = tuple(c / ml for c in m)
+            along = sum(sum(d[k] * n[k] for k in range(3)) for n in ns) / len(ns)
+            out[v] = tuple(c / max(along, 0.34) for c in d)        # at most x3 at a sharp turn
+        return out
+
+    def pull_faces(self, faces: Sequence[int], height: float) -> list[int]:
+        """Pull a set of faces along their normals by ``height``: the points move, nothing is
+        added, the faces around follow (no separating edge). Returns the points moved."""
+        dirs = self.region_directions(faces)
+        for v, d in dirs.items():
+            self.verts[v] = _add(self.verts[v], _mul(d, height))
+        return list(dirs)
+
+    def extrude_faces(self, faces: Sequence[int], height: float) -> list[int]:
+        """Extrude a set of faces as one block along their normals: the faces keep the edges
+        they share, and side walls (a separating loop of edges) run along the contour of the
+        set. Returns the new points."""
+        faces = list(dict.fromkeys(faces))
+        sel = set(faces)
+        edge_faces = self.edge_faces()
+        boundary = []                                   # (a, b) as the selected face runs it
+        for fi in faces:
+            f = self.faces[fi]
+            for i in range(len(f)):
+                a, b = f[i], f[(i + 1) % len(f)]
+                if any(g not in sel for g in edge_faces[ekey(a, b)]) or len(edge_faces[ekey(a, b)]) == 1:
+                    boundary.append((a, b))
+        dirs = self.region_directions(faces)
+        on_border = {v for a, b in boundary for v in (a, b)}
+        new = {}
+        for v, d in dirs.items():
+            q = _add(self.verts[v], _mul(d, height))
+            if v in on_border:
+                new[v] = self._new_vert(q)
+            else:
+                self.verts[v] = q                       # inside the set: it just moves
+        for fi in faces:
+            self.faces[fi] = tuple(new.get(v, v) for v in self.faces[fi])
+        for a, b in boundary:
+            s = self.creases.get(ekey(a, b), 0.0)
+            if s > 0:
+                self.creases[ekey(new[a], new[b])] = s
+            self.faces.append((a, b, new[b], new[a]))
+            self.colors.append(None)
+        return list(new.values())
 
     def inset_face(self, fi: int, amount: float, height: float = 0.0) -> list[int]:
         """Offset F: an inner copy of the face, ``amount`` (0..1) of the way to
