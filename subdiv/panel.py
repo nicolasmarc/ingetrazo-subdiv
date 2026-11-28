@@ -38,7 +38,7 @@ import logging
 import math
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPen, QPolygonF, QVector3D
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout,
@@ -127,6 +127,28 @@ class SubdPanel(QWidget):
         self.groups.currentIndexChanged.connect(self._on_group_chosen)
         row.addWidget(self.groups, 1)
         lay.addLayout(row)
+        self._adv = []                                   # what the simple column hides
+        top = QHBoxLayout()
+        from PySide6.QtWidgets import QMenu
+        self._more_menu = QMenu(self)
+        self._more_menu.aboutToShow.connect(self._fill_more_menu)
+        more = QToolButton()
+        more.setText("⋯ " + T("More"))
+        more.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        more.setPopupMode(QToolButton.InstantPopup)
+        more.setMenu(self._more_menu)
+        more.setToolTip(T("Join, convert, import, export, reference images, zebra stripes, "
+                          "smoothing, finish..."))
+        top.addWidget(more)
+        top.addStretch(1)
+        self.full_box = QCheckBox(T("Full column"))
+        self.full_box.setToolTip(T("Show every setting of the panel, as before. Unticked, the "
+                                   "column keeps only what the selection needs; the rest is "
+                                   "under More and in the right-click menu."))
+        self.full_box.setChecked(QSettings().value("subdiv/column/full", False, type=bool))
+        self.full_box.toggled.connect(self._column_mode)
+        top.addWidget(self.full_box)
+        lay.addLayout(top)
 
         self.buttons = QButtonGroup(self)               # the icons live in a floating ribbon
         self.buttons.setExclusive(True)
@@ -139,7 +161,7 @@ class SubdPanel(QWidget):
             b.setToolButtonStyle(Qt.ToolButtonIconOnly)
             b.setToolTip(f"{T(spec.label)} — {self._tip(spec)}")
             b.setAutoRaise(True)
-            b.clicked.connect(lambda _c=False, k=spec.key: self._pick_tool(k))
+            b.clicked.connect(lambda _c=False, k=spec.key: self._tool_clicked(k))
             self.buttons.addButton(b)
             setattr(self, f"_btn_{spec.key}", b)
         self.palettes_box = QVBoxLayout()               # filled once the ribbons exist
@@ -495,6 +517,7 @@ class SubdPanel(QWidget):
         main.addStretch(1)
 
         self._building = False
+        self._column_mode(self.full_box.isChecked(), save=False)
         self.levels.setEnabled(not self.auto.isChecked())
         getattr(self, f"_btn_{self.tool}").setChecked(True)
         self._pick_tool(self.tool)
@@ -598,6 +621,10 @@ class SubdPanel(QWidget):
         subdiv_ops._DRILL.update(rings=int(self.br_rings.value()),
                                  size=self.br_size.value() / 100.0,
                                  curved=self.br_curve.isChecked())
+        if not self.full_box.isChecked():                # simple column: the tools ask in a box
+            for w in (self.value_label, self.value, self.axis, self.side, self.cut, self.ends,
+                      self.twist, self.br_rings, self.br_size, self.br_curve, self.extr_sep):
+                w.setVisible(False)
         suffix = T("  (waiting for the second opening)") if self.pending else ""
         self.selection_label.setText(subdiv_ops.describe_many(self._sels()) + suffix
                                      + self._loose_note())
@@ -1506,8 +1533,9 @@ class SubdPanel(QWidget):
         win = self.app.viewport.window()
         sp = self.sketch_panel
         tools = [getattr(self, f"_btn_{s.key}") for s in subdiv_ops.TOOL_SPECS]
+        extra = self._make_palette_extra()
         self.ribbons = [
-            Ribbon(win, "tools", T("SubD tools"), [tools], lines=1, order=0),
+            Ribbon(win, "tools", T("SubD tools"), [tools, extra], lines=1, order=0),
             Ribbon(win, "sketch", T("SubD sketch"),
                    [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=1, order=1),
         ]
@@ -1531,13 +1559,52 @@ class SubdPanel(QWidget):
         reset.setAutoRaise(True)
         reset.setToolTip(T("Put the palettes back at their first place"))
         reset.clicked.connect(lambda _c=False: self._reset_ribbons())
+        sk = self.ribbons[1]
+        self._sketch_btn.setChecked(sk.wanted())
+        sk.visibility_changed.connect(lambda on: (self._sketch_btn.blockSignals(True),
+                                                  self._sketch_btn.setChecked(on),
+                                                  self._sketch_btn.blockSignals(False)))
         row.addWidget(reset)
         row.addStretch(1)
         self.palettes_box.addLayout(row)
         from PySide6.QtCore import QTimer
         QTimer.singleShot(700, self._show_ribbons)   # after the host has laid its window out
 
+    def _make_palette_extra(self) -> list:
+        """The palette's last buttons: cage on / off, the sketch palette, More, Finish."""
+        def button(icon, tip, checkable=False):
+            b = QToolButton()
+            b.setIcon(_icon(icon))
+            b.setIconSize(QSize(26, 26))
+            b.setFixedSize(34, 34)
+            b.setAutoRaise(True)
+            b.setCheckable(checkable)
+            b.setToolTip(tip)
+            return b
+        cage = button("subd_cage", T("Show or hide the cage"), True)
+        cage.setChecked(self.show_cage.isChecked())
+        cage.toggled.connect(self.show_cage.setChecked)
+        self.show_cage.toggled.connect(lambda on: (cage.blockSignals(True), cage.setChecked(on),
+                                                   cage.blockSignals(False)))
+        sketch = button("subd_sketch", T("Sketch tools (their own palette)"), True)
+        sketch.toggled.connect(lambda on: self.ribbons[1].set_shown(on))
+        self._sketch_btn = sketch
+        more = button("subd_more", T("More: join, convert, import, export, smoothing, "
+                                     "zebra stripes, reference images..."))
+        more.setPopupMode(QToolButton.InstantPopup)
+        more.setMenu(self._more_menu)
+        fin = button("subd_finish", T("Finish: keep the smooth surface as an ordinary group "
+                                      "(the cage stays stored in it)"))
+        fin.clicked.connect(lambda _c=False: self.finish())
+        self._palette_extra = []
+        return [cage, sketch, more, fin]
+
     def _show_ribbons(self) -> None:
+        st = QSettings()
+        if not self.full_box.isChecked() and not st.value("subdiv/column/one_palette", False,
+                                                           type=bool):
+            st.setValue("subdiv/column/one_palette", True)   # first time: one palette only,
+            self.ribbons[1].set_shown(False)                  # the sketch one on its button
         for r in self.ribbons:
             if r.wanted():
                 r.set_shown(True)
@@ -1546,6 +1613,121 @@ class SubdPanel(QWidget):
         for r in self.ribbons:
             r.reset_position()
             r.set_shown(True)
+
+    # ---- simple column ------------------------------------------------------------------
+    def _column_mode(self, full: bool, save: bool = True) -> None:
+        """Full column: every setting, as before. Simple: only what the selection needs
+        (cage, symmetry, soft selection, the answer line); a palette icon runs its tool
+        at once and asks for its value in a small box."""
+        if save:
+            QSettings().setValue("subdiv/column/full", bool(full))
+        for head, body in self._adv:
+            head.setVisible(full)
+            body.setVisible(full and head.isChecked())
+        for w in (self.hint, self.selection_label, self.apply_btn):
+            w.setVisible(full)
+        for i in range(self.palettes_box.count()):
+            it = self.palettes_box.itemAt(i)
+            w = it.widget()
+            if w is not None:
+                w.setVisible(full)
+            elif it.layout() is not None:
+                lay = it.layout()
+                for k in range(lay.count()):
+                    if lay.itemAt(k).widget() is not None:
+                        lay.itemAt(k).widget().setVisible(full)
+        for b in getattr(self, "_palette_extra", ()):
+            b.setVisible(not full)
+        if not self._building:
+            self._sync()
+
+    def _tool_clicked(self, key: str) -> None:
+        """A palette icon: in the simple column it runs at once (asking for its value in
+        a box when it needs one); in the full column it is picked, then Apply."""
+        if self.full_box.isChecked():
+            self._pick_tool(key)
+            return
+        self._menu_pos = None
+        try:
+            from PySide6.QtGui import QCursor
+            self._menu_pos = QCursor.pos()
+        except Exception:                                        # noqa: BLE001
+            pass
+        self._run_tool(key)
+
+    def _fill_more_menu(self) -> None:
+        m = self._more_menu
+        m.clear()
+        g = self.active_group()
+        m.addAction(T("Import mesh…"), self._mesh_import)
+        a = m.addAction(T("Export…"), self._mesh_export)
+        a.setEnabled(g is not None)
+        m.addAction(T("Convert the selected group to SubD"), self._convert_selected)
+        others = [self.join_with.itemText(i) for i in range(self.join_with.count())
+                  if self.join_with.itemData(i) is not None]
+        jm = m.addMenu(T("Join with"))
+        jm.setEnabled(g is not None and bool(others))
+        for i in range(self.join_with.count()):
+            if self.join_with.itemData(i) is None:
+                continue
+            jm.addAction(self.join_with.itemText(i),
+                         lambda k=i: (self.join_with.setCurrentIndex(k), self.join()))
+        a = m.addAction(T("Split"), self.split)
+        a.setEnabled(g is not None)
+        m.addSeparator()
+        sm = m.addMenu(T("Smoothing"))
+        cur = _state(g)[1] if g is not None else None
+        for n in range(5):
+            a = sm.addAction(str(n))
+            a.setCheckable(True)
+            a.setChecked(not self.auto.isChecked() and cur == n)
+            a.triggered.connect(lambda _c=False, k=n: QTimer.singleShot(0, lambda: self._set_levels(k)))
+        a = sm.addAction(T("Auto"))
+        a.setCheckable(True)
+        a.setChecked(self.auto.isChecked())
+        a.triggered.connect(lambda _c=False: QTimer.singleShot(0, lambda: self._set_levels(None)))
+        a = m.addAction(T("Zebra stripes"))
+        a.setCheckable(True)
+        a.setChecked(self.zebra_box.isChecked())
+        a.triggered.connect(lambda _c=False: self.zebra_box.toggle())
+        m.addAction(T("Reference images…"), lambda: self._open_section(T("Reference images")))
+        m.addAction(T("Flip faces"), self.flip)
+        m.addSeparator()
+        m.addAction(T("Centre on origin"), lambda: self.to_origin("centre"))
+        m.addAction(T("Set on the ground"), lambda: self.to_origin("ground"))
+        m.addSeparator()
+        a = m.addAction(T("Finish"), self.finish)
+        a.setEnabled(g is not None)
+        m.addSeparator()
+        m.addAction(T("Put the palettes back at their first place"), self._reset_ribbons)
+        a = m.addAction(T("Full column"))
+        a.setCheckable(True)
+        a.setChecked(self.full_box.isChecked())
+        a.triggered.connect(lambda _c=False: self.full_box.toggle())
+
+    def _open_section(self, title: str) -> None:
+        """Show the full column with one section opened (for settings with many fields)."""
+        self.full_box.setChecked(True)
+        for head, _body in self._adv:
+            if head.text() == title:
+                head.setChecked(True)
+
+    def _convert_selected(self) -> None:
+        """Convert the group selected in the model (or the one chosen in the list)."""
+        sel = getattr(self.app.viewport.scene, "selection", ()) or ()
+        for i in range(self.convertible.count()):
+            gid = self.convertible.itemData(i)
+            if any(getattr(x, "uid", None) == gid or x is gid for x in sel):
+                self.convertible.setCurrentIndex(i)
+                break
+        else:
+            k = self.convertible.findData("__loose__")
+            if k >= 0 and self._loose()[0]:                    # plain faces are selected
+                self.convertible.setCurrentIndex(k)
+            else:
+                self._say(T("Select a group in the model first"))
+                return
+        self.convert()
 
     def _section(self, parent, title: str, opened: bool = False):
         """A collapsible block (closed at first): returns its inner layout."""
@@ -1567,6 +1749,7 @@ class SubdPanel(QWidget):
         head.toggled.connect(toggle)
         parent.addWidget(head)
         parent.addWidget(body)
+        self._adv.append((head, body))
         if opened:
             head.setChecked(True)
         return inner
