@@ -30,7 +30,8 @@ from . import follow as subdiv_follow
 from .edit import Cage, ekey
 
 KEY = "subdiv"
-KEPT_KEY = "subdiv_cage"        # a finished group keeps its cage here (see make_kept / read_kept)
+KEPT_KEY = "subdiv_source"      # a finished group keeps its cage here (see make_kept / read_kept);
+                                # the STEP export reads this very key (cage, ref, nverts, nfaces)
 LINES = ("cage", "all", "none")
 
 
@@ -419,7 +420,12 @@ def make_kept(cage: Cage, levels: int, lines: str, mesh) -> dict:
     """What a finished (no longer SubD) group keeps of its cage: same payload as the SubD
     one, under another key, so the cage survives «Finish» and can be carried along when the
     group is moved (other extensions, e.g. the STEP export, read it from here)."""
-    return make_ext(cage, levels, lines, mesh)[KEY]
+    data = make_ext(cage, levels, lines, mesh)[KEY]
+    # the surface the cage describes: an exporter trusts the cage only while the mesh still has
+    # these counts (moved, turned or scaled is fine, edited is not)
+    data["nverts"] = len(getattr(mesh, "vertices", []) or [])
+    data["nfaces"] = len(getattr(mesh, "faces", []) or [])
+    return data
 
 
 def read_kept(group):
