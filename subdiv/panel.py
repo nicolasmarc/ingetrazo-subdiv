@@ -1622,9 +1622,11 @@ class SubdPanel(QWidget):
         at once and asks for its value in a small box."""
         if save:
             QSettings().setValue("subdiv/column/full", bool(full))
+        solo = getattr(self, "_solo", None)
         for head, body in self._adv:
-            head.setVisible(full)
-            body.setVisible(full and head.isChecked())
+            shown = full or head is solo
+            head.setVisible(shown)
+            body.setVisible(shown and head.isChecked())
         for w in (self.hint, self.selection_label, self.apply_btn):
             w.setVisible(full)
         for i in range(self.palettes_box.count()):
@@ -1707,11 +1709,24 @@ class SubdPanel(QWidget):
         a.triggered.connect(lambda _c=False: self.full_box.toggle())
 
     def _open_section(self, title: str) -> None:
-        """Show the full column with one section opened (for settings with many fields)."""
-        self.full_box.setChecked(True)
-        for head, _body in self._adv:
-            if head.text() == title:
-                head.setChecked(True)
+        """Open one section (for settings with many fields). The simple column stays
+        simple: only that section shows, until it is closed; the full column is shown
+        only when the user ticks it."""
+        for head, body in self._adv:
+            if head.text() != title:
+                continue
+            if not self.full_box.isChecked():
+                prev = getattr(self, "_solo", None)
+                if prev is not None and prev is not head:
+                    prev.setChecked(False)                   # (hides it)
+                self._solo = head
+                head.setVisible(True)
+            head.setChecked(True)
+            body.setVisible(True)
+            sc = getattr(self, "_scroll", None)
+            if sc is not None:
+                QTimer.singleShot(0, lambda h=head: sc.ensureWidgetVisible(h, 0, 0))
+            return
 
     def _convert_selected(self) -> None:
         """Convert the group selected in the model (or the one chosen in the list)."""
@@ -1747,6 +1762,10 @@ class SubdPanel(QWidget):
         def toggle(on, h=head, b=body):
             h.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
             b.setVisible(on)
+            if not on and getattr(self, "_solo", None) is h:     # simple column: closing the
+                self._solo = None                                 # one opened section hides it
+                if not self.full_box.isChecked():
+                    h.setVisible(False)
         head.toggled.connect(toggle)
         parent.addWidget(head)
         parent.addWidget(body)
