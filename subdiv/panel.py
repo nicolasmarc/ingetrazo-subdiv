@@ -1217,6 +1217,7 @@ class SubdPanel(QWidget):
         live["v"] = v
         try:
             _g, cage, _lv, _ln, _res = self._compute()
+            live["preview"] = cage                       # (the zebra stripes follow it)
             verts, faces = cage.smooth(1 if len(cage.faces) > 150 else 2)
             live["ghost"] = (verts, {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
                                      for f in faces for i in range(len(f))})
@@ -2869,6 +2870,9 @@ class SubdPanel(QWidget):
         verts, edges = ghost
         if not verts:
             return
+        zb = getattr(self, "zebra", None)
+        if zb is not None and zb.enabled and not zb.only_selected and not zb._live_slow:
+            return                       # the zebra stripes already show the new surface
         xs, ys, front = self.app.world_to_pixels(np.array(verts, dtype=float))
         painter.setPen(QPen(GHOST_LINE, 1.0))
         for a, b in edges:

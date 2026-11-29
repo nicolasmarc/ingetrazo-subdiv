@@ -7,7 +7,9 @@ show a sudden change of curvature.
 
 The picture is made in software from the piece's smoothed mesh (a painter's-order id image,
 then the reflection of the view ray at every pixel) and drawn over the viewport, so it needs no
-change to the host's renderer. It is redone a moment after the camera stops.
+change to the host's renderer. While the camera turns or a handle is dragged, a light version
+(a coarser surface, a quarter of the pixels) is redrawn at every frame so the stripes stay on
+and follow the change; the fine picture comes back a moment after the motion stops.
 """
 from __future__ import annotations
 
@@ -22,6 +24,10 @@ log = logging.getLogger(__name__)
 
 AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 CREASE_DEG = 35.0           # across an edge sharper than this the normals are not blended
+LIVE_TRIANGLES = 12000      # the light version, while moving
+LIVE_PIXELS = 0.6e6         # its pixel budget (the fine one: 6 Mpx, 2x supersampled)
+LIVE_MAX_S = 0.25           # slower than this per frame: wait for the rest instead
+REST_S = 0.30               # the motion is over when nothing changed for this long
 
 
 def mesh_triangles(group):
@@ -137,9 +143,14 @@ class Zebra:
         self._timer.setSingleShot(True)
         self._timer.setInterval(140)
         self._timer.timeout.connect(self._compute)
+        self._live_mesh = None       # (key, P, N, SRC) of the light version
+        self._live_slow = False      # the light version was too slow on this piece
+        self._moved_at = 0.0         # when the view or the piece last changed
+        self._live_key = None        # the view the light picture was made for
 
     # ---- settings -----------------------------------------------------------------
     def set(self, enabled=None, axis=None, count=None, only_selected=None) -> None:
+        self._live_key = None
         if enabled is not None:
             self.enabled = bool(enabled)
         if only_selected is not None:
@@ -162,7 +173,16 @@ class Zebra:
         g = self.panel.active_group()
         return (vp.width(), vp.height(), tuple(np.round(np.asarray(px), 1)),
                 tuple(np.round(np.asarray(py), 1)), getattr(g, "uid", None),
-                getattr(vp.scene, "version", 0), self.axis, self.count, self._chosen_faces())
+                getattr(vp.scene, "version", 0), self.axis, self.count, self._chosen_faces(),
+                id(self._preview()))
+
+    def _preview(self):
+        """The cage being dragged (the surface the user is changing), or None."""
+        d = getattr(self.panel, "_drag", None)
+        if d is not None and d.get("started"):
+            return d.get("preview")
+        live = getattr(self.panel, "_live", None)
+        return live.get("preview") if isinstance(live, dict) else None
 
     def _chosen_faces(self):
         """The selected cage faces when only those get stripes, else None."""
@@ -179,7 +199,26 @@ class Zebra:
             return
         key = self._view_key()
         if key != self._key:
-            self._timer.start()                       # redo once the camera rests
+            import time
+            if key == self._live_key:                 # drawn again, nothing moved since
+                if self._img is not None:
+                    painter.drawImage(QRectF(0, 0, viewport.width(), viewport.height()),
+                                      self._img)
+                return
+            self._moved_at = time.monotonic()
+            self._timer.start()                       # the fine picture, once the motion rests
+            self._live_key = key
+            if not self._live_slow:
+                t0 = time.perf_counter()
+                try:
+                    self._render(live=True)           # the light one, now
+                except Exception:                                  # noqa: BLE001
+                    log.exception("zebra (live)")
+                    self._img = None
+                if time.perf_counter() - t0 > LIVE_MAX_S:
+                    self._live_slow = True            # too heavy here: fine picture only
+            if self._img is not None:
+                painter.drawImage(QRectF(0, 0, viewport.width(), viewport.height()), self._img)
             return
         if self._img is not None:
             painter.drawImage(QRectF(0, 0, viewport.width(), viewport.height()), self._img)
@@ -203,7 +242,28 @@ class Zebra:
             self._mesh = (sig, *(data if data is not None else (None, None, None)))
         return self._mesh[1], self._mesh[2], self._mesh[3]
 
+    def _live_triangles(self, g):
+        """The light surface: the dragged cage if there is one, else the piece's cage."""
+        prev = self._preview()
+        sig = ("live", id(prev) if prev is not None else None, getattr(g, "uid", None),
+               getattr(self.app.viewport.scene, "version", 0))
+        if self._live_mesh is None or self._live_mesh[0] != sig:
+            cage = prev
+            if cage is None:
+                from .panel import _state
+                st = _state(g)
+                cage = st[0] if st is not None else None
+            data = (cage_triangles(cage, budget=LIVE_TRIANGLES, with_source=True)
+                    if cage is not None else None)
+            self._live_mesh = (sig, *(data if data is not None else (None, None, None)))
+        return self._live_mesh[1], self._live_mesh[2], self._live_mesh[3]
+
     def _compute(self) -> None:
+        import time
+        if time.monotonic() - self._moved_at < REST_S:
+            self._timer.start()                       # still moving (slow frames): wait
+            return
+        self._live_slow = False
         try:
             self._render()
         except Exception:                                       # noqa: BLE001
@@ -211,19 +271,23 @@ class Zebra:
             self._img = None
         self.app.viewport.update()
 
-    def _render(self) -> None:
+    def _render(self, live: bool = False) -> None:
         vp = self.app.viewport
         g = self.panel.active_group()
         key = self._view_key()
         if g is None:
             self._img, self._key = None, key
             return
-        P, N, SRC = self._triangles(g)
+        if not live and self._preview() is not None:
+            self._timer.start()                       # still dragging: stay on the light one
+            return
+        P, N, SRC = self._live_triangles(g) if live else self._triangles(g)
         if P is None:
             self._img, self._key = None, key
             return
         W, H = vp.width(), vp.height()
-        sc = min(2.0, (6.0e6 / max(1.0, W * H)) ** 0.5)       # 2x supersampled, capped
+        budget = LIVE_PIXELS if live else 6.0e6
+        sc = min(2.0, (budget / max(1.0, W * H)) ** 0.5)      # 2x supersampled, capped
         w, h = max(8, int(W * sc)), max(8, int(H * sc))
         flat = P.reshape(-1, 3)
         px, py, front = self.app.world_to_pixels(flat)
@@ -304,5 +368,7 @@ class Zebra:
         qimg = QImage(out.data, w, h, w * 4, QImage.Format_ARGB32).copy()
         qimg = qimg.convertToFormat(QImage.Format_ARGB32_Premultiplied)
         self._img = (qimg if (w, h) == (W, H)
-                     else qimg.scaled(W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-        self._key = key
+                     else qimg.scaled(W, H, Qt.IgnoreAspectRatio,
+                                      Qt.FastTransformation if live else Qt.SmoothTransformation))
+        if not live:
+            self._key = key
