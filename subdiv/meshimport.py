@@ -35,7 +35,7 @@ class ImportDialog(QDialog):
         lay.addWidget(self.info)
         form = QFormLayout()
         lay.addLayout(form)
-        self.unit = self._combo(_UNIT_NAMES, "auto")
+        self.unit = self._combo(_UNIT_NAMES, str(st.value("subdiv/imp_unit", "auto")))
         self.up = self._combo(_UP_NAMES, str(st.value("subdiv/imp_up", "z")))
         self.turn = QDoubleSpinBox()
         self.turn.setRange(-360.0, 360.0)
@@ -62,6 +62,18 @@ class ImportDialog(QDialog):
         self.weld.setValue(0.01)
         self.weld.setSuffix(" mm")
         self.weld.setToolTip(T("Points closer than this are joined into one."))
+        self.crease = QCheckBox(T("Crease edges over"))
+        self.crease.setToolTip(T("Off (the default): every edge rounds, as in the modeller the "
+                                 "cage comes from. On: edges where two faces meet at more than "
+                                 "this angle stay sharp (useful for a boxy CAD mesh)."))
+        self.crease.setChecked(st.value("subdiv/imp_crease", False, type=bool))
+        self.crease_angle = QDoubleSpinBox()
+        self.crease_angle.setRange(1.0, 180.0)
+        self.crease_angle.setDecimals(0)
+        self.crease_angle.setSuffix("°")
+        self.crease_angle.setValue(float(st.value("subdiv/imp_crease_angle", 30.0)))
+        self.crease_angle.setEnabled(self.crease.isChecked())
+        self.crease.toggled.connect(self.crease_angle.setEnabled)
         form.addRow(T("Unit of the file"), self.unit)
         form.addRow(T("Up axis"), self.up)
         form.addRow(T("Turn about Z"), self.turn)
@@ -72,6 +84,7 @@ class ImportDialog(QDialog):
         form.addRow(self.flip)
         form.addRow(self.split)
         form.addRow(T("Join points within"), self.weld)
+        form.addRow(self.crease, self.crease_angle)
         self.size = QLabel()
         lay.addWidget(self.size)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -96,6 +109,10 @@ class ImportDialog(QDialog):
         i = c.findData(current)
         c.setCurrentIndex(max(0, i))
         return c
+
+    def crease_value(self) -> float:
+        """The crease angle to apply, 0 = none."""
+        return float(self.crease_angle.value()) if self.crease.isChecked() else 0.0
 
     def unit_key(self) -> str:
         k = self.unit.currentData()
@@ -132,14 +149,24 @@ class ImportDialog(QDialog):
         self.info.setText(T("{name}: {faces} faces, {points} points", name=self.mesh.name,
                             faces=len(self.mesh.faces), points=len(self.mesh.verts)))
         guess = (" — " + T("unit guessed: {u}", u=o["unit"])) if self.unit.currentData() == "auto" else ""
-        self.size.setText(T("Size after import: {x} × {y} × {z}", x=f"{size[0] / sc:.{d}f}",
-                            y=f"{size[1] / sc:.{d}f}", z=f"{size[2] / sc:.{d}f}") + u + guess)
+        from .valuetag import format_length
+        text = T("Size after import: {x} × {y} × {z}", x=format_length(float(size[0])),
+                 y=format_length(float(size[1])), z=format_length(float(size[2]))) + guess
+        big = float(size.max()) if len(w) else 0.0
+        if self.unit.currentData() == "auto" and (big > 2.5 or 0.0 < big < 0.02):
+            # a file says nothing of its unit: a hand read as 6.6 m, or a house as 2 cm
+            text = ("<span style='color:#c05000'><b>" + T("Check the unit") + "</b> — " + text
+                    + "</span>")
+        self.size.setText(text)
 
     def done(self, code) -> None:
         if code == QDialog.Accepted:
             st = _settings()
             st.setValue("subdiv/imp_up", self.up.currentData())
             st.setValue("subdiv/imp_place", self.place.currentData())
+            st.setValue("subdiv/imp_unit", self.unit.currentData())
+            st.setValue("subdiv/imp_crease", self.crease.isChecked())
+            st.setValue("subdiv/imp_crease_angle", self.crease_angle.value())
         super().done(code)
 
 
@@ -160,10 +187,13 @@ def import_mesh(panel, path=None) -> int:
     if dlg.exec() != QDialog.Accepted:
         return 0
     return build(panel, mesh, dlg.options(), split=dlg.split.isChecked(),
-                 flip=dlg.flip.isChecked(), weld=dlg.weld.value() * 0.001)
+                 flip=dlg.flip.isChecked(), weld=dlg.weld.value() * 0.001,
+                 crease=dlg.crease_value())
 
 
-def build(panel, mesh, options, split=False, flip=False, weld=1e-5) -> int:
+def build(panel, mesh, options, split=False, flip=False, weld=1e-5, crease=0.0) -> int:
+    """Add the file's cage(s). ``crease``: an angle in degrees above which edges are made
+    sharp, 0 (the default) for none — a file from a modeller is already a cage."""
     from .group import MAX_CAGE_FACES
     world = meshio.place(mesh.verts, **options)
     if options.get("mirror_x"):
@@ -173,7 +203,7 @@ def build(panel, mesh, options, split=False, flip=False, weld=1e-5) -> int:
     except ValueError as exc:
         panel._say(str(exc))
         return 0
-    angle = float(panel.angle.value())
+    angle = float(crease or 0.0)
     made = 0
     for name, cage in cages:
         if len(cage.faces) > MAX_CAGE_FACES:

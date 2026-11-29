@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Import of a modeller's cage (tested on a 1 256-quad hand from Hexagon): no automatic creases by default (they made 930 sharp edges on the hand; a "Crease edges over" box in the import dialog brings them back for a boxy CAD mesh); the automatic smoothing never stays at 0 on a dense cage (level 1 to edit, More ▸ Smoothing to look closer); the file's unit is remembered, the size after import follows the document's units, and a guessed unit giving something over 2.5 m or under 2 cm is flagged "Check the unit". / Import d'une cage de modeleur : pas de plis automatiques par défaut (case dans la boîte d'import), lissage automatique jamais à 0, unité mémorisée, taille dans les unités du document, alerte « Vérifiez l'unité ».
 - Simpler modelling, after the move and pull tools of a well-known direct modeller (behaviour only, our own code and names). / Modélisation simplifiée :
   - Value box on the handles: the distance (or angle) shows while dragging, stays in a blue box after the release, and can be typed (a digit, `-` or `=` opens it; Enter applies, one undo step), in the document's units. / Case de valeur sur les poignées, à taper sur place, une seule annulation.
   - Arrow tips on the move handles; no blue "Whole piece" box: the handles show on a cage selection, or on the piece selected whole (triple-click), and the piece stays selected after the move. / Pointes de flèche ; plus de boîte bleue : poignées sur la sélection ou sur la pièce sélectionnée entière.

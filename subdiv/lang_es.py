@@ -872,4 +872,6 @@ ES = {
     'Sketch tools (their own palette)': 'Herramientas de boceto (su propia paleta)',
     'More: join, convert, import, export, smoothing, zebra stripes, reference images...': 'Más: unir, convertir, importar, exportar, suavizado, cebra, imágenes de referencia…',
     'Finish: keep the smooth surface as an ordinary group (the cage stays stored in it)': 'Terminar: conserva la superficie suave como un grupo normal (la jaula queda guardada en él)',
+    'Off (the default): every edge rounds, as in the modeller the cage comes from. On: edges where two faces meet at more than this angle stay sharp (useful for a boxy CAD mesh).': 'Desmarcado (por defecto): todas las aristas se redondean, como en el modelador de donde viene la jaula. Marcado: las aristas donde dos caras forman más de este ángulo quedan vivas (útil para una malla CAD en caja).',
+    'Check the unit': 'Compruebe la unidad',
 }

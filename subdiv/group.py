@@ -374,11 +374,21 @@ def triangle_count(cage: Cage, levels: int) -> int:
     return 2 * quads
 
 
-def auto_levels(cage: Cage, budget: int = 4000, max_level: int = 4) -> int:
-    """The smoothest level (0..max_level) whose surface stays within ``budget``
-    triangles — dense where the cage is simple, lighter where it is big."""
-    best = 0
-    for lv in range(1, max_level + 1):
+#: Triangles the automatic smoothing may show while editing. The host rebuilds and redraws
+#: the whole surface after each change: on a 1 256-quad hand (measured in IngeTrazo, software
+#: rendering) about 1.5 s at level 1 (10 000 triangles) and 6 s at level 2 (40 000). So a dense
+#: cage is edited at level 1 (never 0: facets look broken); a higher level is for looking
+#: (More ▸ Smoothing) and for Finish (its own budget).
+AUTO_BUDGET = 12000
+
+
+def auto_levels(cage: Cage, budget: int = AUTO_BUDGET, max_level: int = 4,
+                minimum: int = 1) -> int:
+    """The smoothest level (``minimum``..max_level) whose surface stays within ``budget``
+    triangles — dense where the cage is simple, lighter where it is big. Never below
+    ``minimum``: a dense cage shown unsmoothed looks broken (facets everywhere)."""
+    best = min(max(int(minimum), 0), max_level)
+    for lv in range(best + 1, max_level + 1):
         if triangle_count(cage, lv) <= budget:
             best = lv
     return best

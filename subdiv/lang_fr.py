@@ -872,4 +872,6 @@ FR = {
     'Sketch tools (their own palette)': "Outils d'esquisse (leur propre palette)",
     'More: join, convert, import, export, smoothing, zebra stripes, reference images...': 'Plus : joindre, convertir, importer, exporter, lissage, zébrures, images de référence…',
     'Finish: keep the smooth surface as an ordinary group (the cage stays stored in it)': 'Terminer : garde la surface lisse comme un groupe ordinaire (la cage y reste stockée)',
+    'Off (the default): every edge rounds, as in the modeller the cage comes from. On: edges where two faces meet at more than this angle stay sharp (useful for a boxy CAD mesh).': "Décoché (par défaut) : toutes les arêtes s'arrondissent, comme dans le modeleur d'où vient la cage. Coché : les arêtes où deux faces forment plus que cet angle restent vives (utile pour un maillage de CAO en boîte).",
+    'Check the unit': "Vérifiez l'unité",
 }
