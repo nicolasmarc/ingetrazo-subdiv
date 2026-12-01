@@ -934,4 +934,5 @@ ES = {
     'slow': 'lento',
     'No SubD piece here: choose Pieces to select ordinary groups': 'No hay pieza SubD aquí: elija Piezas para seleccionar grupos normales',
     '{n} pieces selected': '{n} pieza(s) seleccionada(s)',
+    'Nothing selected: the lasso must hold a whole piece': 'Nada seleccionado: el lazo debe rodear una pieza entera',
 }

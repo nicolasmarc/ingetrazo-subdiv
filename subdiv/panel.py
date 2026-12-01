@@ -1655,7 +1655,8 @@ class SubdPanel(QWidget):
         extra = self._make_palette_extra()
         picks = self._make_pick_buttons()
         self.ribbons = [
-            Ribbon(win, "tools", T("SubD tools"), [tools, extra, picks], lines=1, order=0),
+            Ribbon(win, "tools", T("SubD tools"), [tools, extra[:-1], picks, extra[-1:]],
+                   lines=1, order=0),
             Ribbon(win, "sketch", T("SubD sketch"),
                    [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=1, order=1),
         ]
@@ -1850,9 +1851,17 @@ class SubdPanel(QWidget):
             if sk is not None:
                 sk.set_picked(marquee.pick_curves(shape, geom, sk.curves, to_px), m["mode"])
             return
-        if self.pick_kind == "pieces":
-            self._marquee_pieces(shape, geom, m["mode"], to_px)
-            return
+        kind = self.pick_kind
+        if kind == "pieces":
+            if self._marquee_pieces(shape, geom, m["mode"], to_px):
+                return
+            kind = "faces"              # no whole piece: the faces of a SubD piece under it
+            if not any(_state(g) is not None for g in self.app.scene.groups):
+                self._say(T("Nothing selected: the lasso must hold a whole piece"))
+                return
+        self._marquee_items(kind, shape, geom, m["mode"], to_px)
+
+    def _marquee_items(self, kind, shape, geom, mode, to_px) -> None:
         groups = [self.active_group()] if self.active_group() is not None else []
         groups += [g for g in self.app.scene.groups if _state(g) is not None and g not in groups]
         if not groups:
@@ -1861,7 +1870,7 @@ class SubdPanel(QWidget):
         g, items = None, []
         for g in groups:
             cage = _state(g)[0]
-            items = marquee.pick(self.pick_kind, shape, geom, cage.verts, cage.faces, to_px)
+            items = marquee.pick(kind, shape, geom, cage.verts, cage.faces, to_px)
             if items or g is groups[-1]:
                 break
         if g is not None and g is not self.active_group():
@@ -1869,8 +1878,8 @@ class SubdPanel(QWidget):
                 return
             self.active_uid = g.uid
             self.sel, self.extra = None, []
-        old = self._sels() if m["mode"] != "replace" else []
-        res = marquee.combine(old, items, m["mode"])
+        old = self._sels() if mode != "replace" else []
+        res = marquee.combine(old, items, mode)
         self.sel = res[0] if res else None
         self.extra = res[1:]
         clear = getattr(self.app.viewport.scene, "clear_selection", None)
@@ -1878,7 +1887,7 @@ class SubdPanel(QWidget):
             clear()
         self._sync()
         kinds = {"points": T("points"), "edges": T("edges"), "faces": T("faces")}
-        self._say(T("{n} {what} selected", n=len(res), what=kinds.get(self.pick_kind, "")))
+        self._say(T("{n} {what} selected", n=len(res), what=kinds.get(kind, "")))
 
     def _group_points(self, g):
         """Points to test a whole group with: its cage for a SubD piece, else its mesh
@@ -1897,9 +1906,14 @@ class SubdPanel(QWidget):
             pts.append((p.x(), p.y(), p.z()))
         return np.asarray(pts, dtype=float)
 
-    def _marquee_pieces(self, shape, geom, mode, to_px) -> None:
-        """Lasso or brush with the Pieces filter: whole groups. The lasso takes a group
-        lying wholly inside it, the brush a group it passes over."""
+    def _marquee_pieces(self, shape, geom, mode, to_px) -> bool:
+        """Lasso or brush with the Pieces filter. The lasso takes the groups lying wholly
+        inside it; when it holds none, or for a brush stroke over a SubD piece, the faces of
+        that piece are taken instead (False is returned: the caller picks the faces)."""
+        if shape == "brush" and any(
+                marquee.pick("faces", shape, geom, _state(g)[0].verts, _state(g)[0].faces, to_px)
+                for g in self.app.scene.groups if _state(g) is not None):
+            return False
         hits = []
         for g in self.app.scene.groups:
             if getattr(g, "hidden", False):
@@ -1912,6 +1926,8 @@ class SubdPanel(QWidget):
             inside &= np.asarray(front, bool)
             if (inside.any() if shape == "brush" else inside.all()):
                 hits.append(g)
+        if not hits:
+            return False
         scene = self.app.viewport.scene
         sel = getattr(scene, "select", None)
         if callable(sel):
@@ -1921,6 +1937,7 @@ class SubdPanel(QWidget):
         self.sel, self.extra = None, []
         self._sync()
         self._say(T("{n} pieces selected", n=len(hits)))
+        return True
 
     def _draw_marquee(self, painter) -> None:
         m = self._mq
@@ -3261,37 +3278,67 @@ class SubdPanel(QWidget):
         self._draw_plane(painter, cage)
         if live:
             self._draw_ghost(painter, drag["ghost"])
+        from PySide6.QtCore import QLineF
         xs, ys, front = self.app.world_to_pixels(np.array(cage.verts, dtype=float))
-        pt = [QPointF(float(x), float(y)) for x, y in zip(xs, ys)]
-
+        xs, ys, front = np.asarray(xs, float), np.asarray(ys, float), np.asarray(front, bool)
+        dense = len(cage.verts) > 3000             # a whole body: lighter lines, no dots
         sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
-        for sel in sels:
-            if sel[0] == "f":
-                face = cage.faces[sel[1]]
-                if all(front[v] for v in face):
-                    painter.setPen(Qt.NoPen)
-                    painter.setBrush(QBrush(QColor(243, 115, 41, 70)))
-                    painter.drawPolygon(QPolygonF([pt[v] for v in face]))
         hot_edges = {frozenset((x[1], x[2])) for x in sels if x[0] == "e"}
         hot_points = {x[1] for x in sels if x[0] == "v"}
 
-        for (a, b) in cage.edge_faces():
-            if not (front[a] and front[b]):
-                continue
-            creased = cage.creases.get((a, b), 0) > 0
-            hot = frozenset((a, b)) in hot_edges
-            painter.setPen(QPen(CREASE_LINE if creased else CAGE_LINE,
-                                3.2 if hot else (2.2 if creased else 1.3)))
-            painter.drawLine(pt[a], pt[b])
+        # lines: one call per kind (a body has 20 000 edges)
+        E = self._edge_array(cage)
+        if len(E):
+            E = E[front[E[:, 0]] & front[E[:, 1]]]
+        plain, creased, hot = [], [], []
+        for a_, b_ in E.tolist():
+            line = QLineF(xs[a_], ys[a_], xs[b_], ys[b_])
+            if hot_edges and frozenset((a_, b_)) in hot_edges:
+                hot.append(line)
+            elif cage.creases.get((a_, b_), 0) > 0:
+                creased.append(line)
+            else:
+                plain.append(line)
+        if plain:
+            pen = QPen(CAGE_LINE, 0.8 if dense else 1.3)
+            if dense:
+                c = QColor(CAGE_LINE)
+                c.setAlpha(110)
+                pen.setColor(c)
+            painter.setPen(pen)
+            painter.drawLines(plain)
+        if creased:
+            painter.setPen(QPen(CREASE_LINE, 2.2))
+            painter.drawLines(creased)
 
-        painter.setPen(Qt.NoPen)
-        for i, p in enumerate(pt):
-            if not front[i]:
-                continue
-            hot = i in hot_points
-            painter.setBrush(QBrush(QColor(255, 255, 255) if hot else ACCENT))
-            r = 5.5 if hot else 3.2
-            painter.drawEllipse(p, r, r)
+        # the selected faces over the lines, clearly filled
+        polys = []
+        for sel in sels:
+            if sel[0] == "f":
+                face = cage.faces[sel[1]]
+                if front[list(face)].all():
+                    polys.append(QPolygonF([QPointF(xs[v], ys[v]) for v in face]))
+        if polys:
+            painter.setPen(QPen(QColor(40, 110, 230, 230), 1.0))
+            painter.setBrush(QBrush(QColor(60, 140, 255, 120 if dense else 90)))
+            for poly in polys:
+                painter.drawPolygon(poly)
+        if hot:
+            painter.setPen(QPen(CAGE_LINE, 3.2))
+            painter.drawLines(hot)
+
+        idx = np.nonzero(front)[0]
+        if not dense and len(idx):
+            pen = QPen(ACCENT, 6.4)
+            pen.setCapStyle(Qt.RoundCap)
+            painter.setPen(pen)
+            painter.drawPoints([QPointF(xs[i], ys[i]) for i in idx.tolist() if i not in hot_points])
+        if hot_points:
+            painter.setPen(QPen(QColor(40, 40, 40), 1.0))
+            painter.setBrush(QBrush(QColor(255, 255, 255)))
+            for i in hot_points:
+                if i < len(front) and front[i]:
+                    painter.drawEllipse(QPointF(xs[i], ys[i]), 5.5, 5.5)
         self._draw_handles(painter, cage)
 
     def _draw_handles(self, painter, cage) -> None:
