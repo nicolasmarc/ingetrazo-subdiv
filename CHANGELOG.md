@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Import: choose the smoothing level (Auto, 1, 2, 3, 4) with the triangle count it gives (orange past 200 000), and whether the cage shows after import; both remembered. / Import : niveau de lissage (Auto, 1 à 4, avec le nombre de triangles) et « Afficher la cage après l'import », mémorisés.
 - Moving, pulling or turning points of a SubD piece (same faces) moves the surface's points in place instead of rebuilding it: on a whole body (11 000 quads) the SubD work of an edit drops from 3.4 s to 0.26 s, undo is instant; what remains is IngeTrazo's own smooth shading of the surface. / Déplacer, tirer, tourner des points met à jour la surface sur place au lieu de la reconstruire (3,4 s → 0,26 s sur un corps entier).
 - Isolate the selection (More, right-click): the selected faces and one ring around them become a piece of their own, the rest waits beside it untouched; edits rebuild only the zone (a hand: about 1 s instead of 6 s). Sew the isolated zone back merges them again and joins the seam (new faces made in the zone come along); Ctrl+Z returns to the isolated zone. / Isoler la sélection puis Recoudre la zone isolée.
 - A large inactive cage is no longer drawn line by line on every frame (0.9 s a frame for the rest of a body). / Une grande cage inactive n'est plus redessinée trait par trait.

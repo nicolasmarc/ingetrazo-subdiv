@@ -926,4 +926,10 @@ FR = {
     'No isolated zone here': 'Pas de zone isolée ici',
     'Sewn back, but {k} of the {n} seam points had moved and stay apart (Ctrl+Z to go back to the isolated zone)': 'Recousue, mais {k} des {n} points de la couture avaient bougé et restent séparés (Ctrl+Z pour revenir à la zone isolée)',
     'Sewn back: one piece again ({n} faces)': 'Recousue : une seule pièce à nouveau ({n} faces)',
+    'Subdivision steps the surface is built with. Auto keeps it light; each step multiplies the triangles by 4.': 'Nombre de subdivisions de la surface. Auto la garde légère ; chaque niveau multiplie les triangles par 4.',
+    'Smoothing level': 'Niveau de lissage',
+    'Show the cage after import': "Afficher la cage après l'import",
+    'light, adapted to the size': 'léger, adapté à la taille',
+    '≈ {n} triangles': '≈ {n} triangles',
+    'slow': 'lent',
 }

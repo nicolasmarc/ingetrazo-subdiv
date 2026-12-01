@@ -926,4 +926,10 @@ ES = {
     'No isolated zone here': 'No hay zona aislada aquí',
     'Sewn back, but {k} of the {n} seam points had moved and stay apart (Ctrl+Z to go back to the isolated zone)': 'Cosida, pero {k} de los {n} puntos de la costura se habían movido y quedan separados (Ctrl+Z para volver a la zona aislada)',
     'Sewn back: one piece again ({n} faces)': 'Cosida: de nuevo una sola pieza ({n} caras)',
+    'Subdivision steps the surface is built with. Auto keeps it light; each step multiplies the triangles by 4.': 'Número de subdivisiones de la superficie. Auto la mantiene ligera; cada nivel multiplica los triángulos por 4.',
+    'Smoothing level': 'Nivel de suavizado',
+    'Show the cage after import': 'Mostrar la jaula tras importar',
+    'light, adapted to the size': 'ligero, adaptado al tamaño',
+    '≈ {n} triangles': '≈ {n} triángulos',
+    'slow': 'lento',
 }

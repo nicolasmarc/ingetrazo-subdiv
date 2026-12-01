@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                               QFileDialog, QFormLayout, QLabel, QVBoxLayout)
+                               QFileDialog, QFormLayout, QHBoxLayout, QLabel, QVBoxLayout)
 
 from . import meshio
 from .lang import T
@@ -83,6 +83,31 @@ class ImportDialog(QDialog):
         form.addRow(self.split)
         form.addRow(T("Join points within"), self.weld)
         form.addRow(self.crease, self.crease_angle)
+        # the smoothing to build with: Auto, or a level chosen here (a light level imports
+        # and edits faster on a large cage)
+        lrow = QHBoxLayout()
+        self.level = QComboBox()
+        self.level.addItem(T("Auto"), "auto")
+        for k in (1, 2, 3, 4):
+            self.level.addItem(str(k), k)
+        self.level.setToolTip(T("Subdivision steps the surface is built with. Auto keeps it light; "
+                                "each step multiplies the triangles by 4."))
+        i = self.level.findData(st.value("subdiv/imp_level", "auto"))
+        if i < 0:
+            try:
+                i = self.level.findData(int(st.value("subdiv/imp_level", "auto")))
+            except (TypeError, ValueError):
+                i = 0
+        self.level.setCurrentIndex(max(0, i))
+        self.level_info = QLabel()
+        lrow.addWidget(self.level)
+        lrow.addWidget(self.level_info, 1)
+        form.addRow(T("Smoothing level"), lrow)
+        self.show_cage = QCheckBox(T("Show the cage after import"))
+        self.show_cage.setChecked(st.value("subdiv/imp_show_cage", True, type=bool))
+        form.addRow(self.show_cage)
+        self.level.currentIndexChanged.connect(self._level_info)
+        self._level_info()
         self.size = QLabel()
         lay.addWidget(self.size)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -113,6 +138,23 @@ class ImportDialog(QDialog):
         from . import valuetag
         v = valuetag.parse("length", self.weld.text())
         return max(0.0, v) if v is not None else 1e-5
+
+    def level_value(self):
+        """None for Auto, else the level chosen."""
+        k = self.level.currentData()
+        return None if k == "auto" else int(k)
+
+    def _level_info(self, *_a) -> None:
+        nq = sum(len(f) for f in getattr(self.mesh, "faces", ()))
+        k = self.level_value()
+        if k is None:
+            self.level_info.setText(T("light, adapted to the size"))
+            return
+        tris = 2 * nq * 4 ** (k - 1)
+        text = T("≈ {n} triangles", n=f"{tris:,}".replace(",", " "))
+        if tris > 200000:
+            text = "<span style='color:#c05000'><b>" + text + "</b> — " + T("slow") + "</span>"
+        self.level_info.setText(text)
 
     def crease_value(self) -> float:
         """The crease angle to apply, 0 = none."""
@@ -171,6 +213,8 @@ class ImportDialog(QDialog):
             st.setValue("subdiv/imp_unit", self.unit.currentData())
             st.setValue("subdiv/imp_crease", self.crease.isChecked())
             st.setValue("subdiv/imp_crease_angle", self.crease_angle.value())
+            st.setValue("subdiv/imp_level", str(self.level.currentData()))
+            st.setValue("subdiv/imp_show_cage", self.show_cage.isChecked())
         super().done(code)
 
 
@@ -192,7 +236,8 @@ def import_mesh(panel, path=None) -> int:
         return 0
     return build(panel, mesh, dlg.options(), split=dlg.split.isChecked(),
                  flip=dlg.flip.isChecked(), weld=dlg.weld_metres(),
-                 crease=dlg.crease_value())
+                 crease=dlg.crease_value(), level=dlg.level_value(),
+                 show_cage=dlg.show_cage.isChecked())
 
 
 def _small_length(metres: float, scene=None) -> str:
@@ -208,7 +253,8 @@ def _small_length(metres: float, scene=None) -> str:
         return f"{metres * 1000.0:.4g} mm"
 
 
-def build(panel, mesh, options, split=False, flip=False, weld=1e-5, crease=0.0) -> int:
+def build(panel, mesh, options, split=False, flip=False, weld=1e-5, crease=0.0,
+          level="keep", show_cage=None) -> int:
     """Add the file's cage(s). ``crease``: an angle in degrees above which edges are made
     sharp, 0 (the default) for none — a file from a modeller is already a cage."""
     from .group import IMPORT_MAX_FACES as MAX_CAGE_FACES
@@ -222,6 +268,13 @@ def build(panel, mesh, options, split=False, flip=False, weld=1e-5, crease=0.0) 
         return 0
     angle = float(crease or 0.0)
     made = 0
+    if level is None:                           # Auto
+        panel.auto.setChecked(True)
+    elif level != "keep":
+        panel.auto.setChecked(False)
+        panel.levels.setValue(int(level))
+    if show_cage is not None:
+        panel.show_cage.setChecked(bool(show_cage))
     for name, cage in cages:
         if len(cage.faces) > MAX_CAGE_FACES:
             panel._say(T("That mesh has {v0} faces: a cage should be coarse (under {max_faces}). "
