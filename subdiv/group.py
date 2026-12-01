@@ -225,7 +225,7 @@ def _fill_bulk(mesh, bulk, det, cage, regions, flat, quad_of, tri_of, poly_of) -
 
 
 def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
-              merge_flat: bool = False) -> list:
+              merge_flat: bool = False, info: dict | None = None) -> list:
     """Add the smoothed cage to ``mesh`` as triangles. Returns the faces added.
     With ``merge_flat`` every flat patch (a box face) becomes ONE polygon
     instead of hundreds of triangles: far lighter for the ordinary tools that
@@ -270,6 +270,9 @@ def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
     for face, ids in list(tri_of.items()) + list(poly_of.items()):
         for vertex, k in zip(face.loop, ids):
             vindex[vertex] = k
+    if info is not None:
+        info["vindex"] = vindex
+        info["flat"] = bool(regions)
 
     mine = set(added)
     for e in mesh.edges:
@@ -401,9 +404,129 @@ def build_group(cage: Cage, levels: int, Group, Mesh, vec3,
                 name: str | None = None, lines: str = "cage", merge_flat: bool = False):
     """A new group holding the smoothed surface, with the cage in ``ext``."""
     group = Group(Mesh(), name=name) if name else Group(Mesh())
-    fill_mesh(group.mesh, cage, levels, vec3, lines, merge_flat)
+    info: dict = {}
+    fill_mesh(group.mesh, cage, levels, vec3, lines, merge_flat, info)
     group.ext = make_ext(cage, levels, lines, group.mesh)
+    remember_build(group, cage, levels, lines, info, merge_flat)
     return group
+
+
+# ---- moving the surface's points in place -------------------------------------------
+# A move, pull or turn of cage points keeps the cage's faces: the smoothed surface has the
+# same faces too, only its points move. Rebuilding the whole mesh for that is what makes a
+# large cage (a whole body) slow; instead the mesh's points are put at their new places.
+_FAST: dict = {}                    # id(group) -> what in-place updates need (not saved)
+
+
+def topology_key(cage: Cage, levels: int, lines: str):
+    """What must stay the same for the surface to keep its faces and edge looks."""
+    return (int(levels), lines, tuple(tuple(f) for f in cage.faces),
+            tuple(sorted((k, float(v)) for k, v in cage.creases.items())),
+            tuple(sorted((int(k), float(v)) for k, v in (cage.vcreases or {}).items())),
+            tuple(None if c is None else tuple(c) for c in cage.colors))
+
+
+def remember_build(group, cage: Cage, levels: int, lines: str, info: dict, merge_flat) -> None:
+    import numpy as np
+    vindex = info.get("vindex")
+    mesh = group.mesh
+    if not vindex or merge_flat or info.get("flat"):
+        _FAST.pop(id(group), None)
+        return
+    hv = list(getattr(mesh, "vertices", []) or [])
+    if not hv or any(v not in vindex for v in hv):
+        _FAST.pop(id(group), None)
+        return
+    while len(_FAST) >= 6:                       # the pieces being worked on (keeps memory low)
+        _FAST.pop(next(iter(_FAST)))
+    _FAST[id(group)] = {"group": group, "mesh": mesh, "nv": len(hv), "verts": hv,
+                        "idx": np.fromiter((vindex[v] for v in hv), dtype=np.int64, count=len(hv)),
+                        "key": topology_key(cage, levels, lines)}
+
+
+def forget_build(group) -> None:
+    _FAST.pop(id(group), None)
+
+
+def can_update_in_place(group, cage: Cage, levels: int, lines: str) -> bool:
+    fast = _FAST.get(id(group))
+    if fast is None or fast["group"] is not group or fast["mesh"] is not group.mesh:
+        return False
+    if getattr(group, "xform", None) is not None and not group.xform.isIdentity():
+        return False
+    if len(getattr(group.mesh, "vertices", []) or []) != fast["nv"]:
+        return False
+    return fast["key"] == topology_key(cage, levels, lines)
+
+
+def positions_of(group):
+    """The current points of a group's surface, in the order in-place updates use."""
+    import numpy as np
+    fast = _FAST[id(group)]
+    return np.array([(v.position.x(), v.position.y(), v.position.z()) for v in fast["verts"]],
+                    dtype=float)
+
+
+def new_positions(group, cage: Cage, levels: int):
+    import numpy as np
+    fast = _FAST[id(group)]
+    V = np.asarray(cage.smooth(levels)[0], dtype=float).reshape(-1, 3)
+    return V[fast["idx"]]
+
+
+def place_positions(group, P, vec3) -> None:
+    """Put the surface's points at ``P`` (rows in the in-place order)."""
+    fast = _FAST[id(group)]
+    mesh = group.mesh
+    place = getattr(mesh, "place_vertex", None)
+    for v, (x, y, z) in zip(fast["verts"], P.tolist()):
+        if place is not None:
+            place(v, vec3(x, y, z))
+        else:
+            v.position = vec3(x, y, z)
+    for name in ("_chunk_dirty",):
+        if hasattr(mesh, name):
+            setattr(mesh, name, True)
+
+
+def ext_after_move(group, cage: Cage, levels: int, lines: str, P) -> dict:
+    """The group's ``ext`` once its surface points are ``P``: new cage, and the reference
+    points the cage follows the group with, read at the same places."""
+    import copy
+    ext = copy.copy(group.ext)
+    data = dict(ext.get(KEY) or {})
+    data["cage"] = cage.to_dict()
+    data["levels"] = int(levels)
+    data["lines"] = lines
+    ref = data.get("ref")
+    if ref:
+        idx = ref["idx"]
+        ref = dict(ref)
+        ref["pts"] = [list(map(float, P[i])) for i in idx]
+        ref["c"] = [float(x) for x in P.mean(axis=0)]
+        data["ref"] = ref
+    ext[KEY] = data
+    return ext
+
+
+class MoveInPlace:
+    """Undoable change of a SubD group's points (same faces): the group stays, its
+    surface points and stored cage change. Qt-free; the plugin mixes in ``Command``."""
+
+    def __init__(self, group, old_ext, new_ext, old_pos, new_pos, vec3) -> None:
+        self.group, self.old_ext, self.new_ext = group, old_ext, new_ext
+        self.old_pos, self.new_pos, self.vec3 = old_pos, new_pos, vec3
+
+    def _set(self, scene, ext, pos) -> None:
+        place_positions(self.group, pos, self.vec3)
+        self.group.ext = ext
+        scene.version += 1
+
+    def do(self, scene) -> None:
+        self._set(scene, self.new_ext, self.new_pos)
+
+    def undo(self, scene) -> None:
+        self._set(scene, self.old_ext, self.old_pos)
 
 
 def mesh_positions(mesh) -> list:
@@ -501,6 +624,10 @@ def carry_over(old, new) -> None:
     (name, layer, BIM tag, visibility, paint, uid), so a rebuild keeps them."""
     new.name, new.layer, new.ifc = old.name, old.layer, old.ifc
     new.hidden, new.material, new.uid = old.hidden, old.material, old.uid
+    o = ((getattr(old, "ext", None) or {}).get(KEY) or {})
+    n = ((getattr(new, "ext", None) or {}).get(KEY))
+    if n is not None and "isolated" in o:            # an isolated zone stays one
+        n["isolated"] = dict(o["isolated"])
 
 
 class StateCache:

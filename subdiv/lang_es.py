@@ -917,4 +917,13 @@ ES = {
     'Show everything': 'Mostrar todo',
     'Simple column': 'Columna simple',
     'control points': 'puntos de control',
+    'Isolate the selection': 'Aislar la selección',
+    'Sew the isolated zone back': 'Volver a coser la zona aislada',
+    'Select the faces to isolate first (click, box, lasso or brush)': 'Seleccione primero las caras que aislar (clic, marco, lazo o pincel)',
+    'That is the whole piece: select only a part of it': 'Es la pieza entera: seleccione solo una parte',
+    'isolated': 'aislado',
+    'Zone isolated: {n} faces (the rest, {m} faces, waits beside it). Work on it, then More ▸ Sew the isolated zone back': 'Zona aislada: {n} caras (el resto, {m} caras, espera al lado). Trabaje en ella y luego Más ▸ Volver a coser la zona aislada',
+    'No isolated zone here': 'No hay zona aislada aquí',
+    'Sewn back, but {k} of the {n} seam points had moved and stay apart (Ctrl+Z to go back to the isolated zone)': 'Cosida, pero {k} de los {n} puntos de la costura se habían movido y quedan separados (Ctrl+Z para volver a la zona aislada)',
+    'Sewn back: one piece again ({n} faces)': 'Cosida: de nuevo una sola pieza ({n} caras)',
 }

@@ -917,4 +917,13 @@ FR = {
     'Show everything': 'Tout afficher',
     'Simple column': 'Colonne simple',
     'control points': 'points de contrôle',
+    'Isolate the selection': 'Isoler la sélection',
+    'Sew the isolated zone back': 'Recoudre la zone isolée',
+    'Select the faces to isolate first (click, box, lasso or brush)': "Sélectionnez d'abord les faces à isoler (clic, cadre, lasso ou pinceau)",
+    'That is the whole piece: select only a part of it': "C'est la pièce entière : sélectionnez-en seulement une partie",
+    'isolated': 'isolé',
+    'Zone isolated: {n} faces (the rest, {m} faces, waits beside it). Work on it, then More ▸ Sew the isolated zone back': 'Zone isolée : {n} faces (le reste, {m} faces, attend à côté). Travaillez dessus, puis Plus ▸ Recoudre la zone isolée',
+    'No isolated zone here': 'Pas de zone isolée ici',
+    'Sewn back, but {k} of the {n} seam points had moved and stay apart (Ctrl+Z to go back to the isolated zone)': 'Recousue, mais {k} des {n} points de la couture avaient bougé et restent séparés (Ctrl+Z pour revenir à la zone isolée)',
+    'Sewn back: one piece again ({n} faces)': 'Recousue : une seule pièce à nouveau ({n} faces)',
 }
