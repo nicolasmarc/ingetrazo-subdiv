@@ -88,6 +88,7 @@ class ImportDialog(QDialog):
         lrow = QHBoxLayout()
         self.level = QComboBox()
         self.level.addItem(T("Auto"), "auto")
+        self.level.addItem(T("0 (the cage itself, fastest)"), 0)
         for k in (1, 2, 3, 4):
             self.level.addItem(str(k), k)
         self.level.setToolTip(T("Subdivision steps the surface is built with. Auto keeps it light; "
@@ -150,7 +151,10 @@ class ImportDialog(QDialog):
         if k is None:
             self.level_info.setText(T("light, adapted to the size"))
             return
-        tris = 2 * nq * 4 ** (k - 1)
+        if k == 0:
+            tris = sum(max(len(f) - 2, 0) for f in getattr(self.mesh, "faces", ()))
+        else:
+            tris = 2 * nq * 4 ** (k - 1)
         text = T("≈ {n} triangles", n=f"{tris:,}".replace(",", " "))
         if tris > 200000:
             text = "<span style='color:#c05000'><b>" + text + "</b> — " + T("slow") + "</span>"

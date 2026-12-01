@@ -941,4 +941,5 @@ ES = {
     'Other groups hidden (Show all brings them back)': 'Otros grupos ocultos (Mostrar todo los recupera)',
     'Piece hidden (Show all brings it back)': 'Pieza oculta (Mostrar todo la recupera)',
     'Everything shown': 'Todo visible',
+    '0 (the cage itself, fastest)': '0 (la propia jaula, lo más rápido)',
 }

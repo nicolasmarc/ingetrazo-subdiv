@@ -941,4 +941,5 @@ FR = {
     'Other groups hidden (Show all brings them back)': 'Autres groupes cachés (Afficher tout les fait revenir)',
     'Piece hidden (Show all brings it back)': 'Pièce cachée (Afficher tout la fait revenir)',
     'Everything shown': 'Tout est affiché',
+    '0 (the cage itself, fastest)': '0 (la cage elle-même, le plus rapide)',
 }
