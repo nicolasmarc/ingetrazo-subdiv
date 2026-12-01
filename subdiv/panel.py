@@ -753,6 +753,43 @@ class SubdPanel(QWidget):
             self._auto_ghost = ghost
             self.app.viewport.update()
 
+    def editing_shown(self) -> bool:
+        """Something of the SubD editing is on screen: picked items, handles, a sketch tool."""
+        sk = getattr(self, "sketch_panel", None)
+        if self._sels() or (sk is not None and sk.active):
+            return True
+        g = self.active_group()
+        sel = getattr(self.app.viewport.scene, "selection", None) or ()
+        return g is not None and g in sel
+
+    def leave_editing(self) -> bool:
+        """Esc with nothing else to cancel: drop what SubD shows (picked faces, handles,
+        a sketch tool) and give the plain Select arrow back."""
+        if not self.editing_shown():
+            return False
+        sk = getattr(self, "sketch_panel", None)
+        if sk is not None and sk.active:
+            if getattr(sk, "pts", None) and hasattr(sk, "finish"):
+                sk.finish()
+            if sk.active:
+                sk.choose(sk.tool)
+        self.pending = None
+        self._clear_sel()
+        vp = self.app.viewport
+        try:
+            vp.clear_extension_pick()
+        except Exception:                                    # noqa: BLE001
+            pass
+        try:
+            vp.scene.select([])
+        except Exception:                                    # noqa: BLE001
+            pass
+        self._ready_to_pick()                                 # IngeTrazo's Select
+        self.clear_hover()
+        self._sync()
+        vp.update()
+        return True
+
     def cancel_tool(self) -> bool:
         """Esc: leave the tool and make nothing (back to Edit cage, nothing selected)."""
         busy = (self.tool != "edit" or self.pending is not None or self._auto_ghost is not None
@@ -4545,12 +4582,14 @@ class _DragFilter(QObject):
                 if self.panel.cancel_drag():
                     return True
                 if self.panel._live is None and self.panel._box_dlg is None:
-                    return bool(self.panel.cancel_tool())
+                    done = bool(self.panel.cancel_tool())
+                    return self.panel.leave_editing() or done
                 return False
             if (t == QEvent.ShortcutOverride and ev.key() == Qt.Key_Escape
                     and self.panel._live is None and self.panel._box_dlg is None
                     and (self.panel.tool != "edit" or self.panel.pending is not None
-                         or self.panel._auto_ghost is not None)):
+                         or self.panel._auto_ghost is not None
+                         or self.panel.editing_shown())):
                 ev.accept()                          # the model's Esc must not take it first
                 return True
             if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
