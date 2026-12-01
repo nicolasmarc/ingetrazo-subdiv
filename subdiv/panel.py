@@ -1716,8 +1716,7 @@ class SubdPanel(QWidget):
         extra = self._make_palette_extra()
         picks = self._make_pick_buttons()
         self.ribbons = [
-            Ribbon(win, "tools", T("SubD tools"), [tools, extra[:-1], picks, extra[-1:]],
-                   lines=1, order=0),
+            Ribbon(win, "tools", T("SubD tools"), [tools, extra, picks], lines=1, order=0),
             Ribbon(win, "sketch", T("SubD sketch"),
                    [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=1, order=1),
         ]
