@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- The box works like the lasso with the Pieces filter when there are SubD pieces: left to right it takes the pieces wholly inside, else the faces wholly inside; right to left the faces it touches (or the pieces, when it touches no SubD face). / Le cadre fonctionne comme le lasso avec le filtre Pièces.
 - Esc leaves SubD editing: the picked faces, edges or points, the handles of a piece selected whole and a sketch tool go away, and IngeTrazo's plain Select arrow is back (a tool or a drag under way is still cancelled first). / Échap quitte l'édition SubD et rend la flèche de sélection.
 - Hide the others, Hide this one, Show all (More and right-click), undoable: work on an isolated zone alone on screen (the rest of a body costs nothing to draw while hidden); a hidden piece is neither drawn nor picked; sewing back shows the whole piece again. / Cacher les autres, Cacher celui-ci, Afficher tout.
 - Pieces filter made smart: a lasso holding no whole piece, or a brush stroke over a SubD piece, selects that piece's faces (the lasso around an arm takes the arm). Selected faces show in blue over the cage; a dense cage (a whole body) is drawn with lighter lines and no dots, in one call per kind (it was an orange blob, and 20 000 single lines a frame). / Filtre Pièces intelligent (lasso ou pinceau sur une pièce SubD = ses faces), faces sélectionnées en bleu, cage dense allégée.

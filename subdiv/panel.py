@@ -1837,7 +1837,9 @@ class SubdPanel(QWidget):
             return False
         vp = self.app.viewport
         if t == QEvent.MouseButtonPress:
-            if ((self.pick_kind == "pieces" and self.pick_shape == "rect")   # IngeTrazo's own box
+            if ((self.pick_kind == "pieces" and self.pick_shape == "rect"   # no SubD piece:
+                 and not any(_state(g) is not None and not getattr(g, "hidden", False)
+                             for g in self.app.scene.groups))           # IngeTrazo's own box
                     or ev.button() != Qt.LeftButton
                     or ev.modifiers() & Qt.AltModifier or self._live is not None
                     or getattr(getattr(vp, "active_tool", None), "name", "") != "Select"):
@@ -1970,7 +1972,8 @@ class SubdPanel(QWidget):
         """Lasso or brush with the Pieces filter. The lasso takes the groups lying wholly
         inside it; when it holds none, or for a brush stroke over a SubD piece, the faces of
         that piece are taken instead (False is returned: the caller picks the faces)."""
-        if shape == "brush" and any(
+        touch = shape == "brush" or (shape == "rect" and marquee.crossing(geom))
+        if touch and any(
                 marquee.pick("faces", shape, geom, _state(g)[0].verts, _state(g)[0].faces, to_px)
                 for g in self.app.scene.groups if _state(g) is not None):
             return False
@@ -1984,7 +1987,7 @@ class SubdPanel(QWidget):
             xs, ys, front = to_px(P)
             inside = marquee.inside(shape, geom, np.asarray(xs, float), np.asarray(ys, float))
             inside &= np.asarray(front, bool)
-            if (inside.any() if shape == "brush" else inside.all()):
+            if (inside.any() if touch else inside.all()):
                 hits.append(g)
         if not hits:
             return False
