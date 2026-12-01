@@ -225,7 +225,7 @@ def _fill_bulk(mesh, bulk, det, cage, regions, flat, quad_of, tri_of, poly_of) -
 
 
 def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
-              merge_flat: bool = False, info: dict | None = None) -> list:
+              merge_flat: bool = False, info: dict | None = None, only=None) -> list:
     """Add the smoothed cage to ``mesh`` as triangles. Returns the faces added.
     With ``merge_flat`` every flat patch (a box face) becomes ONE polygon
     instead of hundreds of triangles: far lighter for the ordinary tools that
@@ -233,6 +233,12 @@ def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
     if lines not in LINES:
         raise ValueError(f"lines must be one of {LINES}")
     det = cage.smooth_detailed(levels, line_level=0)
+    if only is not None:                   # a part of the surface: the faces of these cage faces
+        from .subdivide import Detailed
+        keep = [i for i, src in enumerate(det.source) if src in only]
+        det = Detailed(det.verts, [det.faces[i] for i in keep], [det.source[i] for i in keep],
+                       det.lines)
+        merge_flat = False
     added, quad_of, tri_of, poly_of = [], {}, {}, {}
     regions = _flat_regions(det, cage.colors) if merge_flat else []
     flat = {src for srcs, _ in regions for src in srcs}
@@ -401,13 +407,28 @@ def auto_levels(cage: Cage, budget: int = AUTO_BUDGET, max_level: int = 4,
 
 
 def build_group(cage: Cage, levels: int, Group, Mesh, vec3,
-                name: str | None = None, lines: str = "cage", merge_flat: bool = False):
-    """A new group holding the smoothed surface, with the cage in ``ext``."""
+                name: str | None = None, lines: str = "cage", merge_flat: bool = False,
+                only=None):
+    """A new group holding the smoothed surface, with the cage in ``ext``. With ``only``
+    (cage face indices) the group shows just the surface of those faces (a work zone)."""
     group = Group(Mesh(), name=name) if name else Group(Mesh())
     info: dict = {}
-    fill_mesh(group.mesh, cage, levels, vec3, lines, merge_flat, info)
+    fill_mesh(group.mesh, cage, levels, vec3, lines, merge_flat, info, only=only)
     group.ext = make_ext(cage, levels, lines, group.mesh)
-    remember_build(group, cage, levels, lines, info, merge_flat)
+    remember_build(group, cage, levels, lines, info, merge_flat, only)
+    return group
+
+
+ZONE_REST = "subdiv_zone_rest"     # ext key of the surface left aside during a work zone
+
+
+def build_rest(cage: Cage, levels: int, faces, Group, Mesh, vec3, owner_uid,
+               name: str | None = None, lines: str = "cage"):
+    """The surface of the cage faces outside a work zone, as a plain group (not SubD):
+    it stays as it is while the zone is edited, and goes away when the zone ends."""
+    group = Group(Mesh(), name=name) if name else Group(Mesh())
+    fill_mesh(group.mesh, cage, levels, vec3, lines, False, None, only=set(faces))
+    group.ext = {ZONE_REST: owner_uid}
     return group
 
 
@@ -426,7 +447,8 @@ def topology_key(cage: Cage, levels: int, lines: str):
             tuple(None if c is None else tuple(c) for c in cage.colors))
 
 
-def remember_build(group, cage: Cage, levels: int, lines: str, info: dict, merge_flat) -> None:
+def remember_build(group, cage: Cage, levels: int, lines: str, info: dict, merge_flat,
+                   only=None) -> None:
     import numpy as np
     vindex = info.get("vindex")
     mesh = group.mesh
@@ -441,20 +463,23 @@ def remember_build(group, cage: Cage, levels: int, lines: str, info: dict, merge
         _FAST.pop(next(iter(_FAST)))
     _FAST[id(group)] = {"group": group, "mesh": mesh, "nv": len(hv), "verts": hv,
                         "idx": np.fromiter((vindex[v] for v in hv), dtype=np.int64, count=len(hv)),
-                        "key": topology_key(cage, levels, lines)}
+                        "key": topology_key(cage, levels, lines),
+                        "only": None if only is None else frozenset(only)}
 
 
 def forget_build(group) -> None:
     _FAST.pop(id(group), None)
 
 
-def can_update_in_place(group, cage: Cage, levels: int, lines: str) -> bool:
+def can_update_in_place(group, cage: Cage, levels: int, lines: str, only=None) -> bool:
     fast = _FAST.get(id(group))
     if fast is None or fast["group"] is not group or fast["mesh"] is not group.mesh:
         return False
     if getattr(group, "xform", None) is not None and not group.xform.isIdentity():
         return False
     if len(getattr(group.mesh, "vertices", []) or []) != fast["nv"]:
+        return False
+    if fast.get("only") != (None if only is None else frozenset(only)):
         return False
     return fast["key"] == topology_key(cage, levels, lines)
 
@@ -628,6 +653,8 @@ def carry_over(old, new) -> None:
     n = ((getattr(new, "ext", None) or {}).get(KEY))
     if n is not None and "isolated" in o:            # an isolated zone stays one
         n["isolated"] = dict(o["isolated"])
+    if n is not None and "zone" in o and "zone" not in n:   # a work zone too
+        n["zone"] = dict(o["zone"])
 
 
 class StateCache:
@@ -730,3 +757,38 @@ def join_cages(a: Cage, b: Cage) -> Cage:
     out = a.copy()
     out.merge(b)
     return out
+
+
+class ReplaceGroups:
+    """Undoable swap of several groups for others (``olds`` leave, ``news`` take the place
+    of the first of them); undo puts ``olds`` back where they were."""
+
+    def __init__(self, olds, news) -> None:
+        self.olds, self.news = [g for g in olds if g is not None], list(news)
+        self._places = None
+
+    def do(self, scene) -> None:
+        groups = scene.groups
+        self._places = [(groups.index(g), g) for g in self.olds if g in groups]
+        at = min((i for i, _g in self._places), default=len(groups))
+        keep = [g for g in groups if all(g is not o for o in self.olds)]
+        at = min(at, len(keep))
+        keep[at:at] = self.news
+        groups[:] = keep
+        sel = getattr(scene, "selection", None)
+        if sel is not None:
+            for g in self.olds:
+                sel.discard(g)
+        scene.version += 1
+
+    def undo(self, scene) -> None:
+        groups = scene.groups
+        keep = [g for g in groups if all(g is not n for n in self.news)]
+        for i, g in sorted(self._places or [], key=lambda p: p[0]):
+            keep.insert(min(i, len(keep)), g)
+        groups[:] = keep
+        sel = getattr(scene, "selection", None)
+        if sel is not None:
+            for g in self.news:
+                sel.discard(g)
+        scene.version += 1

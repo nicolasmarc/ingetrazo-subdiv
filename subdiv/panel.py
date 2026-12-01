@@ -59,6 +59,7 @@ from . import modeling
 from . import valuetag
 from . import marquee
 from . import isolate
+from . import zone as subdiv_zone
 
 ACCENT = QColor(243, 115, 41)
 CAGE_LINE = QColor(243, 115, 41, 200)
@@ -138,6 +139,10 @@ class _SetHidden(Command):
 
     def undo(self, scene) -> None:
         self._apply(scene, 2)
+
+
+class _ReplaceGroups(subdiv_group.ReplaceGroups, Command):
+    """Several groups swapped for others (work zone start, end, rest rebuilt)."""
 
 
 class _SetExt(subdiv_group.SetExt, Command):
@@ -1049,7 +1054,11 @@ class SubdPanel(QWidget):
         if g is not None:
             menu.addSeparator()
             menu.addAction(T("Select all faces"), self.select_all_faces)
-        if g is not None and sels and self._isolation(g) is None:
+        if g is not None and self._zone_info(g) is not None:
+            menu.addAction(T("End the work zone"), self.end_zone)
+        elif g is not None and sels:
+            menu.addAction(T("Work on the selection"), self.start_zone)
+        if g is not None and sels and self._isolation(g) is None and self._zone_info(g) is None:
             menu.addAction(T("Isolate the selection"), self.isolate_selection)
         if g is not None and self._isolation(g) is not None:
             menu.addAction(T("Sew the isolated zone back"), self.sew_back)
@@ -1998,6 +2007,9 @@ class SubdPanel(QWidget):
             self.active_uid = g.uid
         kind = "faces" if self.pick_kind == "pieces" else self.pick_kind
         items = marquee.brush_items(kind, _state(g)[0], m["painter"], m["pts"], self.brush_px)
+        zi = self._zone_info(g)
+        if zi is not None:
+            items = subdiv_zone.keep_in_zone(items, zi["sets"])
         res = marquee.combine(m["old"], items, m["mode"])
         self.sel = res[0] if res else None
         self.extra = res[1:]
@@ -2055,6 +2067,9 @@ class SubdPanel(QWidget):
                 seen = self._seen_faces(g)
                 if seen is not None:
                     items = marquee.keep_visible(items, cage, seen)
+            zi = self._zone_info(g)
+            if items and zi is not None:
+                items = subdiv_zone.keep_in_zone(items, zi["sets"])
             if items or g is groups[-1]:
                 break
         if g is not None and g is not self.active_group():
@@ -2336,6 +2351,11 @@ class SubdPanel(QWidget):
                          lambda k=i: (self.join_with.setCurrentIndex(k), self.join()))
         a = m.addAction(T("Split"), self.split)
         a.setEnabled(g is not None)
+        if g is not None and self._zone_info(g) is not None:
+            m.addAction(T("End the work zone"), self.end_zone)
+        else:
+            a = m.addAction(T("Work on the selection"), self.start_zone)
+            a.setEnabled(g is not None and bool(self._sels()))
         iso = self._isolation(g) if g is not None else None
         if iso is None:
             a = m.addAction(T("Isolate the selection"), self.isolate_selection)
@@ -2471,6 +2491,13 @@ class SubdPanel(QWidget):
         g = self.active_group()
         if g is None:
             return None
+        z = self._zone_info(g)
+        if z is not None:                        # a work zone: only its own points, edges, faces
+            hit = self._pick_item_any(g, px, py, skip)
+            return hit if subdiv_zone.keep_in_zone([hit], z["sets"]) else None
+        return self._pick_item_any(g, px, py, skip)
+
+    def _pick_item_any(self, g, px: float, py: float, skip=()):
         if self.show_cage.isChecked():
             hit = self._pick_on_cage(g, px, py, skip)
             if hit is not None and (hit[0] != "f" or not self.skin_pick.isChecked()):
@@ -2484,6 +2511,11 @@ class SubdPanel(QWidget):
     def _pick_on_cage(self, g, px: float, py: float, skip=()):
         cage = _state(g)[0]
         xs, ys, front = self.app.world_to_pixels(np.array(cage.verts, dtype=float))
+        z = self._zone_info(g)
+        if z is not None:                        # the rest's points must not catch the click
+            mask = np.zeros(len(cage.verts), bool)
+            mask[list(z["sets"][1])] = True
+            front = np.asarray(front, bool) & mask
         ray = None
         try:                                    # lets the face nearest the viewer win
             o, d = self.app.viewport._pixel_to_ray(px, py)
@@ -2505,6 +2537,9 @@ class SubdPanel(QWidget):
             cage.orient()                   # mixed winding shows as blue back faces
         if self.auto.isChecked():
             levels = subdiv_group.auto_levels(cage)
+        if old is not None and self._zone_info(old) is not None:
+            self._commit_zone(old, cage, levels, lines)
+            return
         if old is not None and self._commit_in_place(old, cage, levels, lines):
             return
         light = levels
@@ -2541,11 +2576,153 @@ class SubdPanel(QWidget):
 
     _refine_gen = 0
 
-    def _commit_in_place(self, old, cage: Cage, levels: int, lines: str) -> bool:
+    # ---- work zone: edit a part of a large piece without detaching it ------------------
+    _ZONE_CACHE: dict = {}
+
+    def _zone_info(self, g):
+        """The work zone of ``g`` (edit faces, shown faces, zone sets, rest group), or None."""
+        if g is None:
+            return None
+        data = ((getattr(g, "ext", None) or {}).get(subdiv_group.KEY) or {}).get("zone")
+        if not data:
+            return None
+        st = _state(g)
+        if st is None:
+            return None
+        cage = st[0]
+        key = (id(data), id(cage), len(cage.faces))
+        hit = self._ZONE_CACHE.get(g.uid)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        edit = {int(i) for i in data.get("edit", ()) if 0 <= int(i) < len(cage.faces)}
+        show = {int(i) for i in data.get("show", ()) if 0 <= int(i) < len(cage.faces)}
+        rest = next((x for x in self.app.scene.groups
+                     if (getattr(x, "ext", None) or {}).get(subdiv_group.ZONE_REST) == g.uid), None)
+        info = {"edit": edit, "show": show, "rest": rest,
+                "sets": subdiv_zone.zone_sets(cage, edit)}
+        self._ZONE_CACHE.clear()
+        self._ZONE_CACHE[g.uid] = (key, info)
+        return info
+
+    @staticmethod
+    def _set_zone_data(g, edit, show) -> None:
+        g.ext[subdiv_group.KEY]["zone"] = {"edit": sorted(int(i) for i in edit),
+                                           "show": sorted(int(i) for i in show)}
+
+    def start_zone(self) -> None:
+        """Work on the selected faces: the piece stays whole, only the zone (and two rings
+        of faces around it) is rebuilt at each edit; the rest waits as it is."""
+        g = self.active_group()
+        if g is None or self._zone_info(g) is not None:
+            return
+        cage, levels, lines = _state(g)
+        picked = isolate.faces_of(cage, self._sels())
+        if not picked:
+            self._say(T("Select the faces to work on first (click, box, lasso or brush)"))
+            return
+        try:
+            edit, show = subdiv_zone.start(cage, picked)
+        except ValueError:
+            self._say(T("That is the whole piece: select only a part of it"))
+            return
+        if self.auto.isChecked():
+            levels = subdiv_group.auto_levels(cage)
+        rest_faces = set(range(len(cage.faces))) - show
+        g_zone = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D, name=g.name,
+                                          lines=lines, only=show)
+        subdiv_group.carry_over(g, g_zone)
+        self._set_zone_data(g_zone, edit, show)
+        g_rest = subdiv_group.build_rest(cage, levels, rest_faces, Group, Mesh, QVector3D,
+                                         g.uid, name=f"{g.name} — {T('rest')}", lines=lines)
+        g_rest.layer, g_rest.material = g.layer, g.material
+        vp = self.app.viewport
+        vp.history.execute(_ReplaceGroups([g], [g_zone, g_rest]))
+        err = getattr(vp.history, "last_error", None)
+        if err:
+            self._say(T("Could not apply: {err}", err=err))
+            return
+        self.active_uid = g_zone.uid
+        self._clear_sel()
+        notify = getattr(vp, "notify_scene_changed", None)
+        if callable(notify):
+            notify()
+        self._say(T("Work zone: {n} faces to edit (the rest of the piece stays as it is). "
+                    "More ▸ End the work zone when done", n=len(edit)))
+        self.refresh()
+        self._sync()
+        vp.update()
+
+    def end_zone(self, g=None) -> None:
+        """The whole piece shown as one surface again."""
+        g = g or self.active_group()
+        z = self._zone_info(g)
+        if z is None:
+            self._say(T("No work zone here"))
+            return
+        cage, levels, lines = _state(g)
+        if self.auto.isChecked():
+            levels = subdiv_group.auto_levels(cage)
+        new = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D, name=g.name,
+                                       lines=lines)
+        subdiv_group.carry_over(g, new)
+        new.ext[subdiv_group.KEY].pop("zone", None)
+        vp = self.app.viewport
+        vp.history.execute(_ReplaceGroups([g, z["rest"]], [new]))
+        err = getattr(vp.history, "last_error", None)
+        if err:
+            self._say(T("Could not apply: {err}", err=err))
+            return
+        self.active_uid = new.uid
+        self._clear_sel()
+        notify = getattr(vp, "notify_scene_changed", None)
+        if callable(notify):
+            notify()
+        self._say(T("Work zone ended: the whole piece again ({n} faces)", n=len(cage.faces)))
+        self.refresh()
+        self._sync()
+        vp.update()
+
+    def _commit_zone(self, old, cage: Cage, levels: int, lines: str) -> None:
+        """An edit inside a work zone: only the zone's surface is rebuilt, unless the change
+        reaches the rest (then both, once)."""
+        z = self._zone_info(old)
+        before = _state(old)[0]
+        edit, show, kept = subdiv_zone.update(before, cage, z["edit"], z["show"])
+        if kept and show == z["show"] and self._commit_in_place(old, cage, levels, lines,
+                                                                 only=z["show"]):
+            return
+        vp = self.app.viewport
+        new = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D, name=old.name,
+                                       lines=lines, only=show)
+        subdiv_group.carry_over(old, new)
+        self._set_zone_data(new, edit, show)
+        olds, news = [old], [new]
+        if not kept:
+            rest_faces = set(range(len(cage.faces))) - show
+            rest = subdiv_group.build_rest(cage, levels, rest_faces, Group, Mesh, QVector3D,
+                                           old.uid, name=f"{old.name} — {T('rest')}",
+                                           lines=lines)
+            if z["rest"] is not None:
+                rest.layer, rest.material = z["rest"].layer, z["rest"].material
+                olds.append(z["rest"])
+            news.append(rest)
+        self._refine_gen += 1
+        vp.history.execute(_ReplaceGroups(olds, news))
+        err = getattr(vp.history, "last_error", None)
+        if err:
+            self._say(T("Could not apply: {err}", err=err))
+            return
+        self.active_uid = new.uid
+        notify = getattr(vp, "notify_scene_changed", None)
+        if callable(notify):
+            notify()
+        vp.update()
+
+    def _commit_in_place(self, old, cage: Cage, levels: int, lines: str, only=None) -> bool:
         """Same faces as the group's surface (points moved, pulled, turned): move the
         surface's points instead of rebuilding it. False when it does not apply."""
         try:
-            if not subdiv_group.can_update_in_place(old, cage, levels, lines):
+            if not subdiv_group.can_update_in_place(old, cage, levels, lines, only):
                 return False
             old_pos = subdiv_group.positions_of(old)
             new_pos = subdiv_group.new_positions(old, cage, levels)
@@ -3237,6 +3414,9 @@ class SubdPanel(QWidget):
         if g is None:
             self._say(T("No SubD group to finish"))
             return
+        if self._zone_info(g) is not None:        # the whole surface first
+            self.end_zone(g)
+            g = self.active_group()
         cage, levels, lines = _state(g)
         ok, problems, vol = cage.solid_report()
         cage = cage.copy()
@@ -3526,7 +3706,12 @@ class SubdPanel(QWidget):
         from PySide6.QtCore import QLineF
         xs, ys, front = self.app.world_to_pixels(np.array(cage.verts, dtype=float))
         xs, ys, front = np.asarray(xs, float), np.asarray(ys, float), np.asarray(front, bool)
-        dense = len(cage.verts) > 3000             # a whole body: lighter lines, no dots
+        z = self._zone_info(self.active_group())
+        if z is not None:                          # a work zone: only its cage is drawn
+            mask = np.zeros(len(front), bool)
+            mask[list(z["sets"][1])] = True
+            front = front & mask
+        dense = int(front.sum()) > 3000            # a whole body: lighter lines, no dots
         sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
         hot_edges = {frozenset((x[1], x[2])) for x in sels if x[0] == "e"}
         hot_points = {x[1] for x in sels if x[0] == "v"}
@@ -3535,6 +3720,9 @@ class SubdPanel(QWidget):
         E = self._edge_array(cage)
         if len(E):
             E = E[front[E[:, 0]] & front[E[:, 1]]]
+        if z is not None and len(E):
+            zedges = z["sets"][2]
+            E = np.array([e for e in E.tolist() if (e[0], e[1]) in zedges], dtype=np.int64).reshape(-1, 2)
         plain, creased, hot = [], [], []
         for a_, b_ in E.tolist():
             line = QLineF(xs[a_], ys[a_], xs[b_], ys[b_])

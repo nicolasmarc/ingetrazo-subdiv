@@ -947,4 +947,11 @@ ES = {
     'On: the box and the lasso also take what is hidden behind (the far side of an arm). Off: only what you see.': 'Activado: el marco y el lazo también toman lo que está oculto detrás (el otro lado de un brazo). Desactivado: solo lo que ve.',
     'Select through: on': 'Selección a través: activada',
     'Select through: off': 'Selección a través: desactivada',
+    'rest': 'resto',
+    'Select the faces to work on first (click, box, lasso or brush)': 'Seleccione primero las caras que trabajar (clic, marco, lazo o pincel)',
+    'Work zone: {n} faces to edit (the rest of the piece stays as it is). More ▸ End the work zone when done': 'Zona de trabajo: {n} caras que editar (el resto de la pieza queda igual). Más ▸ Terminar la zona de trabajo al acabar',
+    'No work zone here': 'No hay zona de trabajo aquí',
+    'Work zone ended: the whole piece again ({n} faces)': 'Zona de trabajo terminada: de nuevo la pieza entera ({n} caras)',
+    'End the work zone': 'Terminar la zona de trabajo',
+    'Work on the selection': 'Trabajar en la selección',
 }
