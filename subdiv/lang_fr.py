@@ -932,4 +932,6 @@ FR = {
     'light, adapted to the size': 'léger, adapté à la taille',
     '≈ {n} triangles': '≈ {n} triangles',
     'slow': 'lent',
+    'No SubD piece here: choose Pieces to select ordinary groups': 'Pas de pièce SubD ici : choisissez Pièces pour sélectionner des groupes ordinaires',
+    '{n} pieces selected': '{n} pièce(s) sélectionnée(s)',
 }

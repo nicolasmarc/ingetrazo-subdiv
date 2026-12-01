@@ -932,4 +932,6 @@ ES = {
     'light, adapted to the size': 'ligero, adaptado al tamaño',
     '≈ {n} triangles': '≈ {n} triángulos',
     'slow': 'lento',
+    'No SubD piece here: choose Pieces to select ordinary groups': 'No hay pieza SubD aquí: elija Piezas para seleccionar grupos normales',
+    '{n} pieces selected': '{n} pieza(s) seleccionada(s)',
 }

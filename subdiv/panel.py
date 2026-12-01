@@ -1739,9 +1739,32 @@ class SubdPanel(QWidget):
     def _set_pick(self, attr, value, key) -> None:
         setattr(self, attr, value)
         QSettings().setValue(f"subdiv/pick/{key}", value)
+        self._ready_to_pick()
         if attr == "pick_kind":
             labels = {k: T(lab) for k, _i, lab, _t in self.PICK_KINDS}
             self._say(labels[value])
+
+    def _ready_to_pick(self) -> None:
+        """A selection button was pressed: leave a sketch tool (a curve under way is
+        finished) and come back to IngeTrazo's Select, so the box, lasso or brush works."""
+        sk = getattr(self, "sketch_panel", None)
+        try:
+            if sk is not None and sk.active:
+                if getattr(sk, "pts", None) and hasattr(sk, "finish"):
+                    sk.finish()
+                if sk.active:
+                    sk.choose(sk.tool)                      # (choosing it again turns it off)
+        except Exception:                                   # noqa: BLE001
+            log.exception("leave sketch tool")
+        vp = self.app.viewport
+        if getattr(getattr(vp, "active_tool", None), "name", "") != "Select":
+            win = vp.window()
+            act = getattr(win, "_activate_tool", None)
+            if callable(act):
+                try:
+                    act("select")
+                except Exception:                           # noqa: BLE001
+                    pass
 
     _mq = None                  # the selection gesture under way
     _mq_replay = False
@@ -1753,7 +1776,8 @@ class SubdPanel(QWidget):
             return False
         vp = self.app.viewport
         if t == QEvent.MouseButtonPress:
-            if (self.pick_kind == "pieces" or ev.button() != Qt.LeftButton
+            if ((self.pick_kind == "pieces" and self.pick_shape == "rect")   # IngeTrazo's own box
+                    or ev.button() != Qt.LeftButton
                     or ev.modifiers() & Qt.AltModifier or self._live is not None
                     or getattr(getattr(vp, "active_tool", None), "name", "") != "Select"):
                 return False
@@ -1826,8 +1850,15 @@ class SubdPanel(QWidget):
             if sk is not None:
                 sk.set_picked(marquee.pick_curves(shape, geom, sk.curves, to_px), m["mode"])
             return
+        if self.pick_kind == "pieces":
+            self._marquee_pieces(shape, geom, m["mode"], to_px)
+            return
         groups = [self.active_group()] if self.active_group() is not None else []
         groups += [g for g in self.app.scene.groups if _state(g) is not None and g not in groups]
+        if not groups:
+            self._say(T("No SubD piece here: choose Pieces to select ordinary groups"))
+            return
+        g, items = None, []
         for g in groups:
             cage = _state(g)[0]
             items = marquee.pick(self.pick_kind, shape, geom, cage.verts, cage.faces, to_px)
@@ -1848,6 +1879,48 @@ class SubdPanel(QWidget):
         self._sync()
         kinds = {"points": T("points"), "edges": T("edges"), "faces": T("faces")}
         self._say(T("{n} {what} selected", n=len(res), what=kinds.get(self.pick_kind, "")))
+
+    def _group_points(self, g):
+        """Points to test a whole group with: its cage for a SubD piece, else its mesh
+        (placed where the group is)."""
+        st = _state(g)
+        if st is not None:
+            return np.asarray(st[0].verts, dtype=float).reshape(-1, 3)
+        mesh = getattr(g, "mesh", None)
+        verts = list(getattr(mesh, "vertices", []) or [])
+        if not verts:
+            return np.zeros((0, 3))
+        xf = getattr(g, "xform", None)
+        pts = []
+        for v in verts[:: max(1, len(verts) // 4000)]:     # a sample is enough to decide
+            p = xf.map(v.position) if xf is not None else v.position
+            pts.append((p.x(), p.y(), p.z()))
+        return np.asarray(pts, dtype=float)
+
+    def _marquee_pieces(self, shape, geom, mode, to_px) -> None:
+        """Lasso or brush with the Pieces filter: whole groups. The lasso takes a group
+        lying wholly inside it, the brush a group it passes over."""
+        hits = []
+        for g in self.app.scene.groups:
+            if getattr(g, "hidden", False):
+                continue
+            P = self._group_points(g)
+            if not len(P):
+                continue
+            xs, ys, front = to_px(P)
+            inside = marquee.inside(shape, geom, np.asarray(xs, float), np.asarray(ys, float))
+            inside &= np.asarray(front, bool)
+            if (inside.any() if shape == "brush" else inside.all()):
+                hits.append(g)
+        scene = self.app.viewport.scene
+        sel = getattr(scene, "select", None)
+        if callable(sel):
+            sel(hits, mode={"replace": "replace", "add": "add", "remove": "remove"}[mode])
+        if hits and _state(hits[0]) is not None:
+            self.active_uid = hits[0].uid
+        self.sel, self.extra = None, []
+        self._sync()
+        self._say(T("{n} pieces selected", n=len(hits)))
 
     def _draw_marquee(self, painter) -> None:
         m = self._mq
