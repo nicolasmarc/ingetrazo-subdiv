@@ -1045,3 +1045,106 @@ def bridge_tube(cage: Cage, loop_a, loop_b, rings: int = 1, size: float = 1.0,
             cage.colors.append(None)
             out.append(len(cage.faces) - 1)
     return out
+
+
+# ---- Loft between two open edges (two surfaces side by side) ----------------------------
+def _arc_params(pts):
+    """0..1 along a polyline, by length."""
+    d = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        d.append(d[-1] + math.dist(a, b))
+    total = d[-1] or 1.0
+    return [x / total for x in d]
+
+
+def _at_param(pts, params, u):
+    for i in range(len(params) - 1):
+        if params[i] <= u <= params[i + 1]:
+            span = params[i + 1] - params[i]
+            t = 0.0 if span <= 1e-15 else (u - params[i]) / span
+            return _lerp(pts[i], pts[i + 1], t)
+    return pts[-1]
+
+
+def bridge_chains(cage: Cage, chain_a: Sequence[int], chain_b: Sequence[int],
+                  segments: int = 1) -> int:
+    """A strip of faces joining two open chains of points (the free edges of two
+    surfaces, say), welded to both: the surface between them. ``segments`` rows of
+    faces run across. The second chain is turned round when that brings the ends
+    together. Chains of different lengths get triangles where one side has more
+    points (the rows in between follow the longer one). Returns the faces added."""
+    a, b = list(chain_a), list(chain_b)
+    if len(a) < 2 or len(b) < 2:
+        raise ValueError(_T("Each edge must have at least one segment"))
+    if set(a) & set(b):
+        raise ValueError(_T("The two edges must not touch"))
+    P = cage.verts
+    same = math.dist(P[a[0]], P[b[0]]) + math.dist(P[a[-1]], P[b[-1]])
+    flip = math.dist(P[a[0]], P[b[-1]]) + math.dist(P[a[-1]], P[b[0]])
+    if flip < same:
+        b = b[::-1]
+    segments = max(1, int(round(segments)))
+    if len(b) > len(a):                         # rows between follow the longer chain
+        a, b, swapped = b, a, True
+    else:
+        swapped = False
+    pa = [P[v] for v in a]
+    pb = [P[v] for v in b]
+    ua, ub = _arc_params(pa), _arc_params(pb)
+    pb_on_a = [_at_param(pb, ub, u) for u in ua]        # the short side, at the long side's steps
+    snap = _snapshot(cage)
+    added = 0
+    try:
+        rows = [list(a)]
+        for s in range(1, segments):
+            t = s / segments
+            rows.append([cage._new_vert(_lerp(p, q, t)) for p, q in zip(pa, pb_on_a)])
+        for r0, r1 in zip(rows, rows[1:]):
+            for j in range(len(r0) - 1):
+                cage.faces.append((r0[j], r0[j + 1], r1[j + 1], r1[j]))
+                cage.colors.append(None)
+                added += 1
+        # the last row (long side's steps) meets the short chain: walk both by length
+        last, ul = rows[-1], ua
+        i = j = 0
+        while i < len(last) - 1 or j < len(b) - 1:
+            adv_a = i < len(last) - 1 and (j >= len(b) - 1 or ul[i + 1] <= ub[j + 1] + 1e-12)
+            adv_b = j < len(b) - 1 and (i >= len(last) - 1 or ub[j + 1] <= ul[i + 1] + 1e-12)
+            if adv_a and adv_b:
+                cage.faces.append((last[i], last[i + 1], b[j + 1], b[j]))
+                i += 1
+                j += 1
+            elif adv_a:
+                cage.faces.append((last[i], last[i + 1], b[j]))
+                i += 1
+            else:
+                cage.faces.append((last[i], b[j + 1], b[j]))
+                j += 1
+            cage.colors.append(None)
+            added += 1
+        if swapped:
+            pass                                 # (orientation is fixed below either way)
+        cage.orient()
+    except Exception:
+        _restore(cage, snap)
+        raise
+    return added
+
+
+def open_chains(cage: Cage, edges) -> list:
+    """The selected edges as separate chains of points: ``[(points, closed), ...]``."""
+    left = [ekey(a, b) for a, b in edges]
+    out = []
+    while left:
+        comp = [left.pop()]
+        grew = True
+        while grew:
+            grew = False
+            verts = {v for e in comp for v in e}
+            for e in list(left):
+                if e[0] in verts or e[1] in verts:
+                    comp.append(e)
+                    left.remove(e)
+                    grew = True
+        out.append(chain_from_edges(comp))
+    return out

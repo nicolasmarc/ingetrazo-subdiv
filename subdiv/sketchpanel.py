@@ -287,6 +287,8 @@ class SketchPanel(QWidget):
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.setToolTip(T("Ctrl-click or Shift-click several curves to loft or sweep them."))
         self.list.currentRowChanged.connect(self._list_pick)
+        self.list.itemSelectionChanged.connect(self._list_sel_changed)
+        self.picked = []                 # ids of the curves chosen together (extrude, loft...)
         lay.addWidget(self.list)
         self.info = QLabel()
         lay.addWidget(self.info)
@@ -674,8 +676,34 @@ class SketchPanel(QWidget):
         row = next((i for i, c in enumerate(self.curves) if c.get("id") == self.sel), -1)
         self.list.blockSignals(True)
         self.list.setCurrentRow(row)
+        ids = [c.get("id") for c in self.curves]
+        self.picked = [i for i in self.picked if i in ids]
+        for k, cid in enumerate(ids):
+            self.list.item(k).setSelected(cid in self.picked or (cid == self.sel and not self.picked))
         self.list.blockSignals(False)
         self._sync_ui()
+
+    def _list_sel_changed(self) -> None:
+        rows = sorted(self.list.row(i) for i in self.list.selectedItems())
+        self.picked = [self.curves[r]["id"] for r in rows if 0 <= r < len(self.curves)]
+        self.app.viewport.update()
+
+    def set_picked(self, ids, mode="replace") -> None:
+        """Choose several curves at once (a selection box, Ctrl / Shift + click)."""
+        from . import marquee
+        base = list(self.picked) or ([self.sel] if self.sel is not None else [])
+        self.picked = marquee.combine(base, list(ids), mode)
+        self.sel = self.picked[-1] if self.picked else None
+        self.sel_pt = None
+        self._fill_list()
+        n = len(self.picked)
+        if n:
+            self.panel._say(T("{n} curves chosen (Shift adds, Ctrl removes)", n=n))
+        self.app.viewport.update()
+
+    def toggle_pick(self, cid) -> None:
+        base = list(self.picked) or ([self.sel] if self.sel is not None else [])
+        self.set_picked([cid], "remove" if cid in base else "add")
 
     def _sync_ui(self) -> None:
         c = self._sel()
@@ -695,6 +723,7 @@ class SketchPanel(QWidget):
 
     def _select(self, cid, pt=None) -> None:
         self.sel, self.sel_pt = cid, pt
+        self.picked = [cid] if cid is not None else []
         self._fill_list()
         self.app.viewport.update()
 
@@ -970,9 +999,8 @@ class SketchPanel(QWidget):
 
     # ---- to SubD ----------------------------------------------------------------------
     def _chosen(self) -> list:
-        """The curves picked in the list (list order); the current one when none."""
-        rows = sorted(self.list.row(i) for i in self.list.selectedItems())
-        cs = [self.curves[r] for r in rows if 0 <= r < len(self.curves)]
+        """The curves chosen together (in the list's order); the current one when none."""
+        cs = [c for c in self.curves if c["id"] in self.picked]
         if not cs:
             c = self._sel()
             cs = [c] if c is not None else []
@@ -1477,11 +1505,7 @@ class SketchPanel(QWidget):
             hit = self._hit_curve(pos.x(), pos.y())
             if hit is None:
                 return False
-            row = self.curves.index(hit[0])
-            it = self.list.item(row)
-            it.setSelected(not it.isSelected())
-            self.sel = hit[0]["id"]
-            self.app.viewport.update()
+            self.toggle_pick(hit[0]["id"])
             return True
         best = None
         for c in self.curves:
@@ -1711,7 +1735,7 @@ class SketchPanel(QWidget):
             self._draw_preview(painter)
         total = sum(len(c["pts"]) for c in self.curves)
         for c in self.curves:
-            self._draw_curve(painter, c, c["id"] == self.sel, total < 600)
+            self._draw_curve(painter, c, c["id"] == self.sel or c["id"] in self.picked, total < 600)
         if self.pts and self.tool is not None:
             self._draw_progress(painter)
         if self.tool is not None and self.cursor is not None and self.snapped:

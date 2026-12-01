@@ -744,9 +744,27 @@ def _sections(cage, sels):
 
 
 def loft_items(cage, sels, value, axis="closed", twist_deg=0.0) -> Result:
+    edges = [(x[1], x[2]) for x in sels if x and x[0] == "e"]
+    if edges and not any(x and x[0] != "e" for x in sels):
+        ef = cage.edge_faces()
+        free = [e for e in edges if len(ef.get(modeling.ekey(*e), ())) == 1]
+        chains = []
+        # the free borders first: a stray inner edge picked by a box or a brush is ignored
+        for pick in ([free] if free else []) + [edges]:
+            try:
+                chains = modeling.open_chains(cage, pick)
+            except ValueError:
+                chains = []
+            if len(chains) == 2:
+                break
+        if len(chains) == 2 and not any(closed for _p, closed in chains):
+            # two open edges (the free borders of two surfaces): the surface between them
+            n = modeling.bridge_chains(cage, chains[0][0], chains[1][0], int(round(value)))
+            return Result(None, _T("Surface made between the two edges: {n} faces added", n=n))
     sections, faces = _sections(cage, sels)
     if len(sections) < 2:
-        raise ValueError(_T("Loft: select two or more faces (click one, Shift+click the others)"))
+        raise ValueError(_T("Loft: select two or more faces, or two open edges (click one, "
+                            "Shift+click the others)"))
     sections, faces = _order_both(cage, sections, faces)
     seg = int(round(value))
     if twist_deg and seg < 3:

@@ -2,6 +2,9 @@
 
 ## 1.5 (trial)
 
+- Selection box, lasso and brush in the SubD palette, with a filter (pieces, faces, edges, points, sketch curves): left-to-right box takes what is wholly inside, right-to-left takes what it touches; Shift adds, Ctrl removes; a plain click still selects as before. / Sélection par cadre, lasso et pinceau avec filtre (pièces, faces, arêtes, points, courbes) : gauche→droite = entièrement dedans, droite→gauche = touché ; Maj ajoute, Ctrl retire.
+- Several sketch curves can be chosen together (Ctrl/Shift + click in the view, or the curves filter) and extruded at once. / Plusieurs courbes d'esquisse se choisissent ensemble (Ctrl/Maj + clic ou filtre courbes) et s'extrudent d'un coup.
+- Loft between two open edges: select the free border of each surface (same SubD piece) and Loft makes the surface between them, with as many rows as asked; inner edges caught by the box or brush are ignored. / Loft entre deux bords libres : la surface entre deux bandes.
 - Every project tab works: the handles, Pull, the guides, the value box and the sketch tools listened to the first view only, so in a file opened in a new tab (IngeTrazo 0.6.4) they did nothing; each view is watched now. / Chaque onglet fonctionne : les outils n'écoutaient que la première vue.
 - Sketch tools take typed values: a box beside the cursor shows the length, the two sizes, the radius or the sides; type a length, `600;400`, or `8s` (sides / segments); just after a rectangle, ellipse, polygon or circle, a typed value still changes it. / Les outils d'esquisse prennent des valeurs tapées (longueur, `600;400`, `8s` pour les côtés), modifiables juste après le tracé.
 - Fill follows its sketch: the outline's corners stay corners and a smooth outline passes through its points (a hexagon used to come out as a disc 16 % smaller). / Combler suit l'esquisse (coins vifs, bord passant par les points).

@@ -38,11 +38,11 @@ import logging
 import math
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPen, QPolygonF, QVector3D
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF, QVector3D
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout,
-    QHBoxLayout, QLabel, QPushButton, QScrollArea, QSpinBox, QToolButton,
+    QApplication, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSpinBox, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -57,6 +57,7 @@ from core.mesh import Mesh
 from .edit import Cage, ekey
 from . import modeling
 from . import valuetag
+from . import marquee
 
 ACCENT = QColor(243, 115, 41)
 CAGE_LINE = QColor(243, 115, 41, 200)
@@ -1612,8 +1613,9 @@ class SubdPanel(QWidget):
         sp = self.sketch_panel
         tools = [getattr(self, f"_btn_{s.key}") for s in subdiv_ops.TOOL_SPECS]
         extra = self._make_palette_extra()
+        picks = self._make_pick_buttons()
         self.ribbons = [
-            Ribbon(win, "tools", T("SubD tools"), [tools, extra], lines=1, order=0),
+            Ribbon(win, "tools", T("SubD tools"), [tools, extra, picks], lines=1, order=0),
             Ribbon(win, "sketch", T("SubD sketch"),
                    [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=1, order=1),
         ]
@@ -1647,6 +1649,194 @@ class SubdPanel(QWidget):
         self.palettes_box.addLayout(row)
         from PySide6.QtCore import QTimer
         QTimer.singleShot(700, self._show_ribbons)   # after the host has laid its window out
+
+    # ---- selecting many: filter (what) and shape (how) --------------------------------
+    PICK_KINDS = (("pieces", "pick_pieces", "Select: whole pieces",
+                   "A selection box picks whole pieces (IngeTrazo's own selection)."),
+                  ("points", "pick_points", "Select: points",
+                   "A selection box, a lasso or the brush picks points of the cage."),
+                  ("edges", "pick_edges", "Select: edges",
+                   "A selection box, a lasso or the brush picks edges of the cage."),
+                  ("faces", "pick_faces", "Select: faces",
+                   "A selection box, a lasso or the brush picks faces of the cage."),
+                  ("curves", "pick_curves", "Select: sketch curves",
+                   "A selection box, a lasso or the brush picks sketch curves (to extrude, "
+                   "fill or loft them together)."))
+    PICK_SHAPES = (("rect", "shape_rect", "Selection box",
+                    "Drag left to right: what lies wholly inside. Right to left: what it "
+                    "touches too."),
+                   ("lasso", "shape_lasso", "Lasso", "Draw a loop round what to pick."),
+                   ("brush", "shape_brush", "Brush", "Paint over what to pick."))
+
+    def _make_pick_buttons(self) -> list:
+        """Filter and shape of the selection: what a box, a lasso or the brush picks.
+        Shift adds to the selection, Ctrl takes away; a plain click works as before."""
+        from PySide6.QtWidgets import QButtonGroup
+        st = QSettings()
+        self.pick_kind = str(st.value("subdiv/pick/kind", "pieces"))
+        self.pick_shape = str(st.value("subdiv/pick/shape", "rect"))
+        out = []
+        for items, attr, key in ((self.PICK_KINDS, "pick_kind", "kind"),
+                                 (self.PICK_SHAPES, "pick_shape", "shape")):
+            grp = QButtonGroup(self)
+            grp.setExclusive(True)
+            for k, icon, label, tip in items:
+                b = QToolButton()
+                b.setIcon(_icon(icon))
+                b.setIconSize(QSize(22, 22))
+                b.setFixedSize(30, 30)
+                b.setAutoRaise(True)
+                b.setCheckable(True)
+                b.setChecked(getattr(self, attr) == k)
+                b.setToolTip(f"<b>{T(label)}</b><br>{T(tip)}<br>"
+                             + T("Shift adds to the selection, Ctrl takes away."))
+                b.clicked.connect(lambda _c=False, a=attr, v=k, kk=key: self._set_pick(a, v, kk))
+                grp.addButton(b)
+                out.append(b)
+            setattr(self, f"_pick_group_{key}", grp)
+        return out
+
+    def _set_pick(self, attr, value, key) -> None:
+        setattr(self, attr, value)
+        QSettings().setValue(f"subdiv/pick/{key}", value)
+        if attr == "pick_kind":
+            labels = {k: T(lab) for k, _i, lab, _t in self.PICK_KINDS}
+            self._say(labels[value])
+
+    _mq = None                  # the selection gesture under way
+    _mq_replay = False
+
+    def marquee_event(self, ev, t) -> bool:
+        """A box, a lasso or a brush stroke drawn in the view (filter other than whole
+        pieces). A click without a drag is handed back to the usual click."""
+        if self._mq_replay:
+            return False
+        vp = self.app.viewport
+        if t == QEvent.MouseButtonPress:
+            if (self.pick_kind == "pieces" or ev.button() != Qt.LeftButton
+                    or ev.modifiers() & Qt.AltModifier or self._live is not None
+                    or getattr(getattr(vp, "active_tool", None), "name", "") != "Select"):
+                return False
+            sk = getattr(self, "sketch_panel", None)
+            if sk is not None and sk.active:
+                return False
+            pos = ev.position()
+            if self.handle_under(pos) or self.tag_hit(pos):
+                return False
+            mods = ev.modifiers()
+            mode = ("remove" if mods & Qt.ControlModifier else
+                    "add" if mods & Qt.ShiftModifier else "replace")
+            self._mq = {"start": (pos.x(), pos.y()), "pts": [(pos.x(), pos.y())], "mode": mode,
+                        "moved": False, "ev": (pos, ev.button(), ev.buttons(), mods)}
+            return True
+        if self._mq is None:
+            return False
+        if t == QEvent.MouseMove:
+            pos = ev.position()
+            m = self._mq
+            p = (pos.x(), pos.y())
+            if math.hypot(p[0] - m["start"][0], p[1] - m["start"][1]) > 4.0:
+                m["moved"] = True
+            if self.pick_shape == "rect":
+                m["pts"] = [m["start"], p]
+            elif math.hypot(p[0] - m["pts"][-1][0], p[1] - m["pts"][-1][1]) > 2.0:
+                m["pts"].append(p)
+            vp.update()
+            return True
+        if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+            m, self._mq = self._mq, None
+            if m["moved"]:
+                self._apply_marquee(m)
+            else:
+                self._replay_click(m)
+            vp.update()
+            return True
+        if t in (QEvent.KeyPress, QEvent.ShortcutOverride) and ev.key() == Qt.Key_Escape:
+            self._mq = None
+            vp.update()
+            ev.accept()
+            return True
+        return False
+
+    def _replay_click(self, m) -> None:
+        """No drag: the press and release go to the usual click (pick, loops, cycling)."""
+        from PySide6.QtGui import QMouseEvent
+        vp = self.app.viewport
+        pos, button, buttons, mods = m["ev"]
+        self._mq_replay = True
+        try:
+            for kind, bts in ((QEvent.MouseButtonPress, buttons), (QEvent.MouseButtonRelease, Qt.NoButton)):
+                QApplication.sendEvent(vp, QMouseEvent(kind, pos, vp.mapToGlobal(pos), button, bts, mods))
+        finally:
+            self._mq_replay = False
+
+    def _mq_geom(self, m):
+        if self.pick_shape == "rect":
+            (x0, y0), (x1, y1) = m["start"], m["pts"][-1]
+            return "rect", (x0, y0, x1, y1)
+        if self.pick_shape == "lasso":
+            return "lasso", list(m["pts"])
+        return "brush", (list(m["pts"]), marquee.BRUSH_PX)
+
+    def _apply_marquee(self, m) -> None:
+        shape, geom = self._mq_geom(m)
+        to_px = lambda P: self.app.world_to_pixels(np.asarray(P, dtype=float))
+        if self.pick_kind == "curves":
+            sk = getattr(self, "sketch_panel", None)
+            if sk is not None:
+                sk.set_picked(marquee.pick_curves(shape, geom, sk.curves, to_px), m["mode"])
+            return
+        groups = [self.active_group()] if self.active_group() is not None else []
+        groups += [g for g in self.app.scene.groups if _state(g) is not None and g not in groups]
+        for g in groups:
+            cage = _state(g)[0]
+            items = marquee.pick(self.pick_kind, shape, geom, cage.verts, cage.faces, to_px)
+            if items or g is groups[-1]:
+                break
+        if g is not None and g is not self.active_group():
+            if not items:
+                return
+            self.active_uid = g.uid
+            self.sel, self.extra = None, []
+        old = self._sels() if m["mode"] != "replace" else []
+        res = marquee.combine(old, items, m["mode"])
+        self.sel = res[0] if res else None
+        self.extra = res[1:]
+        clear = getattr(self.app.viewport.scene, "clear_selection", None)
+        if callable(clear):
+            clear()
+        self._sync()
+        kinds = {"points": T("points"), "edges": T("edges"), "faces": T("faces")}
+        self._say(T("{n} {what} selected", n=len(res), what=kinds.get(self.pick_kind, "")))
+
+    def _draw_marquee(self, painter) -> None:
+        m = self._mq
+        if m is None or not m["moved"]:
+            return
+        shape, geom = self._mq_geom(m)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        blue, green = QColor(40, 110, 220), QColor(30, 150, 70)
+        if shape == "rect":
+            cross = marquee.crossing(geom)
+            col = green if cross else blue
+            painter.setPen(QPen(col, 1.2, Qt.DashLine if cross else Qt.SolidLine))
+            painter.setBrush(QBrush(QColor(col.red(), col.green(), col.blue(), 40)))
+            x0, y0, x1, y1 = geom
+            painter.drawRect(QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)))
+        elif shape == "lasso":
+            painter.setPen(QPen(blue, 1.2, Qt.DashLine))
+            painter.setBrush(QBrush(QColor(40, 110, 220, 35)))
+            painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in geom]))
+        else:
+            path, r = geom
+            pen = QPen(QColor(40, 110, 220, 90), 2 * r)
+            pen.setCapStyle(Qt.RoundCap)
+            pen.setJoinStyle(Qt.RoundJoin)
+            painter.setPen(pen)
+            for (ax, ay), (bx, by) in zip(path, path[1:]):
+                painter.drawLine(QPointF(ax, ay), QPointF(bx, by))
+        painter.restore()
 
     def _make_palette_extra(self) -> list:
         """The palette's last buttons: cage on / off, the sketch palette, More, Finish."""
@@ -2696,6 +2886,7 @@ class SubdPanel(QWidget):
         sk = getattr(self, "sketch_panel", None)
         if sk is not None:
             sk.draw(viewport, painter)
+        self._draw_marquee(painter)
         multi = self._multi()
         if multi and self.active_group() not in multi:        # a selection box took pieces
             self.active_uid = multi[0].uid
@@ -3078,6 +3269,13 @@ class SubdPanel(QWidget):
             g0 = self.active_group()
             if g0 is not None and self._grab_pull(g0, ev.position(),
                                                   bool(mods & Qt.ControlModifier)):
+                return True
+        sk = getattr(self, "sketch_panel", None)
+        if (mods & (Qt.ControlModifier | Qt.ShiftModifier) and sk is not None and sk.curves
+                and not sk.active and not self.handle_under(ev.position())):
+            hit = sk._hit_curve(ev.position().x(), ev.position().y())
+            if hit is not None:                        # Ctrl / Shift + a curve: choose several
+                sk.toggle_pick(hit[0]["id"])
                 return True
         if mods & Qt.ControlModifier:                  # Ctrl + a move handle: drag a copy
             return self._press_copy(ev)
@@ -3824,6 +4022,9 @@ class _DragFilter(QObject):
                     if sk.key(ev, t == QEvent.KeyPress):
                         return True
             pn0 = self.panel
+            if t in (QEvent.MouseButtonPress, QEvent.MouseMove, QEvent.MouseButtonRelease,
+                     QEvent.KeyPress, QEvent.ShortcutOverride) and pn0.marquee_event(ev, t):
+                return True
             if (t in (QEvent.ShortcutOverride, QEvent.KeyPress) and pn0._live is None
                     and pn0._box_dlg is None and pn0.tag_wants_key(ev)):
                 if t == QEvent.KeyPress:                 # a digit after a drag: type its value

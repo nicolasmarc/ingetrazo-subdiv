@@ -456,6 +456,74 @@ def _more(p, ink):
 
 
 
+# ---- selection filter and shape ---------------------------------------------------------
+def _pick_pieces(p, ink):
+    """Pieces: a whole box."""
+    _cube(p, ink, 2.4)
+
+
+def _pick_points(p, ink):
+    """Points: the corners of a quad."""
+    _outline(p, ((10, 12), (38, 10), (40, 38), (8, 36)), ink, 1.6, Qt.DashLine)
+    for x, y in ((10, 12), (38, 10), (40, 38), (8, 36)):
+        _node(p, x, y, 4.6)
+
+
+def _pick_edges(p, ink):
+    """Edges: one side of a quad, highlighted."""
+    _outline(p, ((10, 12), (38, 10), (40, 38), (8, 36)), ink, 1.6, Qt.DashLine)
+    _seg(p, (8, 36), (40, 38), _acc(), 5.0)
+
+
+def _pick_faces(p, ink):
+    """Faces: a filled quad."""
+    p.save()
+    p.setPen(_pen(ink, 2.4))
+    p.setBrush(QBrush(QColor(_acc().red(), _acc().green(), _acc().blue(), 150)))
+    p.drawPolygon(QPolygonF([QPointF(10, 12), QPointF(38, 10), QPointF(40, 38), QPointF(8, 36)]))
+    p.restore()
+
+
+def _pick_curves(p, ink):
+    """Sketch curves: two curves."""
+    p.save()
+    p.setPen(_pen(_acc(), 2.8))
+    for dy in (0, 14):
+        path = QPainterPath(QPointF(6, 18 + dy))
+        path.cubicTo(QPointF(16, 6 + dy), QPointF(30, 30 + dy), QPointF(42, 14 + dy))
+        p.drawPath(path)
+    p.restore()
+
+
+def _shape_rect(p, ink):
+    _outline(p, ((7, 10), (41, 10), (41, 38), (7, 38)), ink, 2.4, Qt.DashLine)
+    _node(p, 41, 38, 3.4)
+
+
+def _shape_lasso(p, ink):
+    p.save()
+    p.setPen(_pen(ink, 2.4, Qt.DashLine))
+    path = QPainterPath(QPointF(24, 8))
+    path.cubicTo(QPointF(46, 8), QPointF(44, 34), QPointF(24, 34))
+    path.cubicTo(QPointF(6, 34), QPointF(2, 10), QPointF(24, 8))
+    p.drawPath(path)
+    p.restore()
+    _seg(p, (20, 34), (16, 44), ink, 2.2)
+
+
+def _shape_brush(p, ink):
+    p.save()
+    p.setPen(_pen(QColor(_acc().red(), _acc().green(), _acc().blue(), 170), 9.0))
+    path = QPainterPath(QPointF(8, 34))
+    path.cubicTo(QPointF(16, 14), QPointF(30, 40), QPointF(40, 14))
+    p.drawPath(path)
+    p.restore()
+    p.save()
+    p.setPen(_pen(ink, 1.6))
+    p.drawEllipse(QPointF(40, 14), 6, 6)
+    p.restore()
+
+
 #: ``tool_icon`` key -> draw function(painter, ink).
 SUBD_ICONS = {
     "subd_create": _create,
@@ -491,6 +559,14 @@ SUBD_ICONS = {
     "subd_finish": _finish,
     "subd_sketch": _sketch_toggle,
     "subd_more": _more,
+    "pick_pieces": _pick_pieces,
+    "pick_points": _pick_points,
+    "pick_edges": _pick_edges,
+    "pick_faces": _pick_faces,
+    "pick_curves": _pick_curves,
+    "shape_rect": _shape_rect,
+    "shape_lasso": _shape_lasso,
+    "shape_brush": _shape_brush,
 }
 
 
