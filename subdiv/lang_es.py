@@ -909,4 +909,11 @@ ES = {
     'edges': 'aristas',
     'faces': 'caras',
     '{n} curves chosen (Shift adds, Ctrl removes)': '{n} curvas elegidas (Mayús añade, Ctrl quita)',
+    'Column': 'Columna',
+    'Choose what the column shows: tick the blocks you want (for example only Sketch and Reference images).': 'Elegir lo que muestra la columna: marque los bloques que quiera (por ejemplo solo Boceto e Imágenes de referencia).',
+    'Tool settings and Apply': 'Ajustes de la herramienta y Aplicar',
+    'Palette choice': 'Elección de paletas',
+    'Selection on the skin, cage, symmetry, soft': 'Selección sobre la piel, jaula, simetría, suave',
+    'Show everything': 'Mostrar todo',
+    'Simple column': 'Columna simple',
 }

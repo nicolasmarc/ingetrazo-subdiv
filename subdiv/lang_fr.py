@@ -909,4 +909,11 @@ FR = {
     'edges': 'arêtes',
     'faces': 'faces',
     '{n} curves chosen (Shift adds, Ctrl removes)': '{n} courbes choisies (Maj ajoute, Ctrl retire)',
+    'Column': 'Colonne',
+    'Choose what the column shows: tick the blocks you want (for example only Sketch and Reference images).': 'Choisir ce que la colonne affiche : cochez les blocs voulus (par exemple seulement Esquisse et Images de référence).',
+    'Tool settings and Apply': "Réglages de l'outil et Appliquer",
+    'Palette choice': 'Choix des palettes',
+    'Selection on the skin, cage, symmetry, soft': 'Sélection sur la peau, cage, symétrie, doux',
+    'Show everything': 'Tout afficher',
+    'Simple column': 'Colonne simple',
 }

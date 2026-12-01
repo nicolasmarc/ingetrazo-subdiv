@@ -41,7 +41,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF, QVector3D
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout,
+    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QMenu,
     QApplication, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSpinBox, QToolButton,
     QVBoxLayout, QWidget,
 )
@@ -71,6 +71,17 @@ PLANE_LINE = QColor(60, 140, 255, 170)
 _SUFFIX = {"m": " m", "cm": " cm", "mm": " mm", "in": " in", "ft": " ft",
            "ft-in": " in", "in-frac": " in", "ft-in-frac": " in"}
 log = logging.getLogger(__name__)
+
+
+class _StayOpenMenu(QMenu):
+    """A menu whose ticks do not close it: several blocks can be ticked in one go."""
+
+    def mouseReleaseEvent(self, ev):                    # noqa: N802
+        a = self.actionAt(ev.position().toPoint()) if hasattr(ev, "position") else self.actionAt(ev.pos())
+        if a is not None and a.isCheckable() and a.isEnabled():
+            a.trigger()
+            return
+        super().mouseReleaseEvent(ev)
 
 
 class _Swap(subdiv_group.SwapGroup, Command):
@@ -153,6 +164,7 @@ class SubdPanel(QWidget):
         row.addWidget(self.groups, 1)
         lay.addLayout(row)
         self._adv = []                                   # what the simple column hides
+        self._adv_keys = []                              # their keys, in the same order
         top = QHBoxLayout()
         from PySide6.QtWidgets import QMenu
         self._more_menu = QMenu(self)
@@ -166,13 +178,21 @@ class SubdPanel(QWidget):
                           "smoothing, finish..."))
         top.addWidget(more)
         top.addStretch(1)
-        self.full_box = QCheckBox(T("Full column"))
-        self.full_box.setToolTip(T("Show every setting of the panel, as before. Unticked, the "
-                                   "column keeps only what the selection needs; the rest is "
-                                   "under More and in the right-click menu."))
-        self.full_box.setChecked(QSettings().value("subdiv/column/full", False, type=bool))
-        self.full_box.toggled.connect(self._column_mode)
-        top.addWidget(self.full_box)
+        # what the column shows: each block ticked or not (Column ▾, also under More)
+        self._col_show = self._load_column()
+        self.full_box = QCheckBox()                       # internal: the tool settings are
+        self.full_box.setVisible(False)                   # shown (palette icon = pick + Apply)
+        self.full_box.setChecked("tool" in self._col_show)
+        self._col_menu = _StayOpenMenu(self)
+        self._col_menu.aboutToShow.connect(lambda: self._fill_column_menu(self._col_menu))
+        colb = QToolButton()
+        colb.setText(T("Column"))
+        colb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        colb.setPopupMode(QToolButton.InstantPopup)
+        colb.setMenu(self._col_menu)
+        colb.setToolTip(T("Choose what the column shows: tick the blocks you want "
+                          "(for example only Sketch and Reference images)."))
+        top.addWidget(colb)
         lay.addLayout(top)
 
         self.buttons = QButtonGroup(self)               # the icons live in a floating ribbon
@@ -192,6 +212,11 @@ class SubdPanel(QWidget):
         self.palettes_box = QVBoxLayout()               # filled once the ribbons exist
         lay.addLayout(self.palettes_box)
 
+        outer = lay
+        self._tool_box = QWidget()                     # the tool's settings and Apply
+        lay = QVBoxLayout(self._tool_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._tool_box)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         self.hint.setTextFormat(Qt.RichText)
@@ -276,9 +301,14 @@ class SubdPanel(QWidget):
         self.apply_btn = QPushButton(T("Apply"))
         self.apply_btn.clicked.connect(self.apply)
         lay.addWidget(self.apply_btn)
+        lay = outer
         self.status = QLabel()                     # right under Apply, so the answer is
         self.status.setWordWrap(True)              # always in view (no scrolling)
         lay.addWidget(self.status)
+        self._view_box = QWidget()                 # skin picking, cage, symmetry, soft
+        lay = QVBoxLayout(self._view_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._view_box)
 
         prow = QHBoxLayout()
         self.skin_pick = QCheckBox(T("Pick on the skin"))
@@ -327,8 +357,9 @@ class SubdPanel(QWidget):
         sym.addWidget(self.soft_radius, 1)
         lay.addLayout(sym)
 
+        lay = outer
         main = lay
-        lay = self._section(main, T("Join, split, convert"))
+        lay = self._section(main, T("Join, split, convert"), key="join")
         join = QHBoxLayout()
         join.addWidget(QLabel(T("Join with")))
         self.join_with = QComboBox()
@@ -388,25 +419,25 @@ class SubdPanel(QWidget):
         fr.addWidget(exp, 1)
         lay.addLayout(fr)
 
-        lay = self._section(main, T("Move by values"), opened=True)
+        lay = self._section(main, T("Move by values"), key="move", opened=True)
         from .movepanel import MovePanel
         self.move_panel = MovePanel(self)
         lay.addWidget(self.move_panel)
         from .guides import Guides
         self.guides = Guides(self)
 
-        lay = self._section(main, T("Sketch"))
+        lay = self._section(main, T("Sketch"), key="sketch")
         from .sketchpanel import SketchPanel
         self.sketch_panel = SketchPanel(self)
         lay.addWidget(self.sketch_panel)
         self._make_ribbons()
 
-        lay = self._section(main, T("Reference images"))
+        lay = self._section(main, T("Reference images"), key="images")
         from .refpanel import RefPanel
         self.ref_panel = RefPanel(self)
         lay.addWidget(self.ref_panel)
 
-        lay = self._section(main, T("Analysis"))
+        lay = self._section(main, T("Analysis"), key="analysis")
         from .zebra import Zebra
         self.zebra = Zebra(self)
         self.zebra_box = QCheckBox(T("Zebra stripes"))
@@ -437,7 +468,7 @@ class SubdPanel(QWidget):
             lambda *_: self.zebra.set(axis=self.zebra_dir.currentData()))
         self.zebra_n.valueChanged.connect(lambda v: self.zebra.set(count=v))
 
-        lay = self._section(main, T("Smoothing, finish, handles"))
+        lay = self._section(main, T("Smoothing, finish, handles"), key="smoothing")
         self.menu_only = QCheckBox(T("Right-click: SubD tools only"))
         self.menu_only.setChecked(True)
         self.menu_only.setToolTip(T("Right-click on the SubD piece shows a menu of SubD tools "
@@ -542,7 +573,7 @@ class SubdPanel(QWidget):
         main.addStretch(1)
 
         self._building = False
-        self._column_mode(self.full_box.isChecked(), save=False)
+        self._apply_column()
         self.levels.setEnabled(not self.auto.isChecked())
         getattr(self, f"_btn_{self.tool}").setChecked(True)
         self._pick_tool(self.tool)
@@ -1883,29 +1914,92 @@ class SubdPanel(QWidget):
             r.set_shown(True)
 
     # ---- simple column ------------------------------------------------------------------
-    def _column_mode(self, full: bool, save: bool = True) -> None:
-        """Full column: every setting, as before. Simple: only what the selection needs
-        (cage, symmetry, soft selection, the answer line); a palette icon runs its tool
-        at once and asks for its value in a small box."""
+    COLUMN_BLOCKS = (("tool", "Tool settings and Apply"),
+                     ("palettes", "Palette choice"),
+                     ("view", "Selection on the skin, cage, symmetry, soft"))
+    SECTION_NAMES = (("join", "Join, split, convert"), ("move", "Move by values"),
+                     ("sketch", "Sketch"), ("images", "Reference images"),
+                     ("analysis", "Analysis"), ("smoothing", "Smoothing, finish, handles"))
+    SIMPLE_COLUMN = ("view",)
+
+    def _all_column_keys(self) -> list:
+        return [k for k, _t in self.COLUMN_BLOCKS] + [k for k, _t in self.SECTION_NAMES]
+
+    def _load_column(self) -> set:
+        """What the column shows, as the user last chose (the old Full column tick counts)."""
+        st = QSettings()
+        raw = st.value("subdiv/column/show", None)
+        if raw is None:
+            full = st.value("subdiv/column/full", False, type=bool)
+            return set(self._all_column_keys()) if full else set(self.SIMPLE_COLUMN)
+        if isinstance(raw, str):
+            raw = [x for x in raw.split(",") if x]
+        return {str(x) for x in raw} & set(self._all_column_keys())
+
+    def _set_column(self, keys, save: bool = True) -> None:
+        keys = set(keys) & set(self._all_column_keys())
+        opened = keys - self._col_show
+        self._col_show = keys
         if save:
-            QSettings().setValue("subdiv/column/full", bool(full))
+            QSettings().setValue("subdiv/column/show", sorted(keys) or "")
+            QSettings().setValue("subdiv/column/full", keys == set(self._all_column_keys()))
+        for key, (head, _body) in zip(self._adv_keys, self._adv):
+            if key in opened:                          # just ticked: show it open
+                head.setChecked(True)
+        self._apply_column()
+
+    def _toggle_column(self, key: str, on: bool) -> None:
+        keys = set(self._col_show)
+        (keys.add if on else keys.discard)(key)
+        self._set_column(keys)
+
+    def _fill_column_menu(self, m) -> None:
+        m.clear()
+        allk = set(self._all_column_keys())
+        a = m.addAction(T("Show everything"))
+        a.triggered.connect(lambda _c=False: self._set_column(allk))
+        a = m.addAction(T("Simple column"))
+        a.triggered.connect(lambda _c=False: self._set_column(self.SIMPLE_COLUMN))
+        m.addSeparator()
+        for group in (self.COLUMN_BLOCKS, self.SECTION_NAMES):
+            for key, text in group:
+                a = m.addAction(T(text))
+                a.setCheckable(True)
+                a.setChecked(key in self._col_show)
+                a.toggled.connect(lambda on, k=key: self._toggle_column(k, on))
+            m.addSeparator()
+        m.addAction(T("Put the palettes back at their first place"), self._reset_ribbons)
+
+    def _column_mode(self, full: bool, save: bool = True) -> None:
+        """Kept for older calls: everything, or the simple column."""
+        self._set_column(self._all_column_keys() if full else self.SIMPLE_COLUMN, save)
+
+    def _apply_column(self) -> None:
+        """Show the blocks ticked in Column ▾. With the tool settings shown, a palette icon
+        picks its tool and Apply runs it; without, the icon runs it at once and asks for its
+        value in a small box."""
+        shown = self._col_show
+        full = "tool" in shown
+        if self.full_box.isChecked() != full:
+            self.full_box.setChecked(full)
         solo = getattr(self, "_solo", None)
-        for head, body in self._adv:
-            shown = full or head is solo
-            head.setVisible(shown)
-            body.setVisible(shown and head.isChecked())
-        for w in (self.hint, self.selection_label, self.apply_btn):
-            w.setVisible(full)
+        for key, (head, body) in zip(self._adv_keys, self._adv):
+            vis = key in shown or head is solo
+            head.setVisible(vis)
+            body.setVisible(vis and head.isChecked())
+        self._tool_box.setVisible(full)
+        self._view_box.setVisible("view" in shown)
+        pal = "palettes" in shown
         for i in range(self.palettes_box.count()):
             it = self.palettes_box.itemAt(i)
             w = it.widget()
             if w is not None:
-                w.setVisible(full)
+                w.setVisible(pal)
             elif it.layout() is not None:
                 lay = it.layout()
                 for k in range(lay.count()):
                     if lay.itemAt(k).widget() is not None:
-                        lay.itemAt(k).widget().setVisible(full)
+                        lay.itemAt(k).widget().setVisible(pal)
         for b in getattr(self, "_palette_extra", ()):
             b.setVisible(not full)
         if not self._building:
@@ -1969,11 +2063,9 @@ class SubdPanel(QWidget):
         a = m.addAction(T("Finish"), self.finish)
         a.setEnabled(g is not None)
         m.addSeparator()
-        m.addAction(T("Put the palettes back at their first place"), self._reset_ribbons)
-        a = m.addAction(T("Full column"))
-        a.setCheckable(True)
-        a.setChecked(self.full_box.isChecked())
-        a.triggered.connect(lambda _c=False: self.full_box.toggle())
+        cm = _StayOpenMenu(T("Column"), m)
+        self._fill_column_menu(cm)
+        m.addMenu(cm)
 
     def _open_section(self, title: str) -> None:
         """Open one section (for settings with many fields). The simple column stays
@@ -1982,8 +2074,9 @@ class SubdPanel(QWidget):
         for head, body in self._adv:
             if head.text() != title:
                 continue
-            if not self.full_box.isChecked():
-                prev = getattr(self, "_solo", None)
+            key = self._adv_keys[self._adv.index((head, body))]
+            if key not in self._col_show:               # not chosen for the column: shown
+                prev = getattr(self, "_solo", None)      # alone until it is closed
                 if prev is not None and prev is not head:
                     prev.setChecked(False)                   # (hides it)
                 self._solo = head
@@ -2012,7 +2105,7 @@ class SubdPanel(QWidget):
                 return
         self.convert()
 
-    def _section(self, parent, title: str, opened: bool = False):
+    def _section(self, parent, title: str, opened: bool = False, key: str | None = None):
         """A collapsible block (closed at first): returns its inner layout."""
         head = QToolButton()
         head.setText(title)
@@ -2029,14 +2122,14 @@ class SubdPanel(QWidget):
         def toggle(on, h=head, b=body):
             h.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
             b.setVisible(on)
-            if not on and getattr(self, "_solo", None) is h:     # simple column: closing the
-                self._solo = None                                 # one opened section hides it
-                if not self.full_box.isChecked():
-                    h.setVisible(False)
+            if not on and getattr(self, "_solo", None) is h:     # a section opened alone
+                self._solo = None                                 # (not chosen for the column)
+                h.setVisible(False)                               # hides again once closed
         head.toggled.connect(toggle)
         parent.addWidget(head)
         parent.addWidget(body)
         self._adv.append((head, body))
+        self._adv_keys.append(key or title)
         if opened:
             head.setChecked(True)
         return inner
