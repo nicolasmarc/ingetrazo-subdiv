@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
-from . import docstore, refimg, sketch
+from . import docstore, refimg, sketch, sketchvalues, valuetag
 from .lang import T
 
 ORANGE = QColor(232, 112, 42)
@@ -620,6 +620,7 @@ class SketchPanel(QWidget):
         self.app.viewport.update()
 
     def choose(self, key) -> None:
+        self._last = None
         if self.tool == key:
             key = None
         self.tool = key
@@ -992,6 +993,7 @@ class SketchPanel(QWidget):
             return
         from .edit import Cage
         verts, faces, base = [], [], 0
+        corners = {}
         k = self.ext_dir.currentData()
         direction = None if k is None or k < 0 else np.eye(3)[int(k)]
         for c in cs:
@@ -999,13 +1001,26 @@ class SketchPanel(QWidget):
                                           int(self.ext_n.value()), self.caps.isChecked(),
                                           direction, self.both.isChecked(),
                                           self.taper.value() / 100.0)
+            if distance == 0 and f:
+                # A flat fill follows its outline: the sketch's corners are corners of
+                # the surface (a hexagon stays a hexagon, not a disc inside it).
+                n = len(v) - 1
+                pts0 = np.array(v[:n])
+                src = sketch._clean(np.asarray(c["pts"], dtype=float), True)
+                same = len(src) == n and np.allclose(src, pts0)
+                order = list(range(n)) if same else list(range(n))[::-1]
+                cps = [order[i] if not same else i for i in sketch.corner_points(c["pts"], True)]
+                for i in cps:
+                    corners[base + i] = 10.0
+                ring = sketch.through_points(pts0, cps, True)
+                v = [tuple(map(float, q)) for q in ring] + list(v[n:])
             verts += v
             faces += [tuple(i + base for i in fc) for fc in f]
             base += len(v)
         if not faces:
             self.panel.status.setText(T("A flat face needs a closed curve."))
             return
-        self._send(Cage(verts, faces))
+        self._send(Cage(verts, faces, vcreases=corners))
 
     def make_fill(self) -> None:
         self._make(0.0)
@@ -1186,6 +1201,7 @@ class SketchPanel(QWidget):
         uv, snapped = self._point_at(ev, bool(ev.modifiers() & Qt.ShiftModifier))
         if uv is None:
             return True
+        self._last = None
         if self.tool in ("poly", "spline"):
             if dbl:
                 self.finish()
@@ -1233,7 +1249,125 @@ class SketchPanel(QWidget):
             self._sync_ui()
         return True
 
+    # ---- typed values (lengths, sizes, sides) -----------------------------------------
+    _last = None              # the shape just made, which a typed value can still change
+    _editing = False
+
+    def _wants_typing(self, ev) -> bool:
+        if self.tool in (None, "edit") or self._editing:
+            return False
+        if ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            return False
+        text = ev.text()
+        return bool(text) and text in valuetag.START_CHARS
+
+    def _cursor_pixel(self):
+        view, off = self._plane()
+        uv = self.cursor if self.cursor is not None else (self.pts[-1] if self.pts else None)
+        if uv is None and self._last is not None:
+            uv = self._last["p1"]
+        if uv is None:
+            return None
+        px, py, fr = self.app.world_to_pixels(sketch.to_world(view, off, [uv]))
+        return (float(px[0]), float(py[0])) if bool(np.all(fr)) else None
+
+    def open_value(self, first=None) -> None:
+        """A field beside the cursor: a length, two sizes (``600;400``) or sides (``8s``)."""
+        vp = self.app.viewport
+        at = self._cursor_pixel() or (vp.width() / 2.0, vp.height() / 2.0)
+        self._editing = True
+
+        def done(res):
+            self._editing = False
+            if res is not None:
+                self.apply_typed(res)
+            vp.setFocus()
+            vp.update()
+
+        ed = valuetag.make_editor(vp, "length", 0.0, first, done, parser=sketchvalues.read)
+        ed.setToolTip(T("A length, two sizes (600;400) or a number of sides (8s); "
+                        "Enter applies, Esc cancels"))
+        ed.move(int(at[0] + 18), int(at[1] + 14))
+        ed.show()
+        ed.setFocus()
+        if first is not None:
+            ed.end(False)
+
+    def apply_typed(self, res) -> None:
+        t = self.tool
+        say = self.panel.status.setText
+        if "count" in res:
+            n = int(res["count"])
+            spin = self.sides if t == "polygon" else self.seg
+            spin.setValue(max(spin.minimum(), min(spin.maximum(), n)))
+            if self._last is not None and not self.pts:
+                self._remake_last()
+            say(T("{n} sides", n=spin.value()) if t == "polygon"
+                else T("{n} segments", n=spin.value()))
+            return
+        sizes = res["sizes"]
+        if self.pts:
+            start = self.pts[-1] if t in ("poly", "spline") else self.pts[0]
+            toward = self.cursor if self.cursor is not None else start
+            if t in ("poly", "spline"):
+                p = sketchvalues.point_at(start, toward, sizes[0])
+                self.pts.append(p)
+                self.cursor = p
+            elif t in sketchvalues.TWO_SIZES:
+                w = sizes[0]
+                h = sizes[1] if len(sizes) > 1 else sizes[0]
+                self.pts.append(sketchvalues.corner_at(start, toward, w, h))
+                self._make_shape()
+            elif t in ("polygon", "circle"):
+                self.pts.append(sketchvalues.point_at(start, toward, sizes[0]))
+                self._make_shape()
+            else:
+                say(T("This tool takes clicks only"))
+            self.app.viewport.update()
+            return
+        if self._last is not None and self._last["tool"] == t:
+            last = self._last
+            p0, p1 = last["p0"], last["p1"]
+            if t in sketchvalues.TWO_SIZES:
+                w = sizes[0]
+                h = sizes[1] if len(sizes) > 1 else sizes[0]
+                last["p1"] = sketchvalues.corner_at(p0, p1, w, h)
+            else:
+                last["p1"] = sketchvalues.point_at(p0, p1, sizes[0])
+            self._remake_last()
+            return
+        say(T("Click the first point, then type the value"))
+
+    def _remake_last(self) -> None:
+        """Rebuild the shape just made with its new size or number of sides."""
+        last = self._last
+        c = next((x for x in self.curves if x["id"] == last["id"]), None)
+        if c is None:
+            self._last = None
+            return
+        p0, p1, t = last["p0"], last["p1"], last["tool"]
+        if t == "rect":
+            uv = sketch.rect_pts(p0, p1)
+        elif t == "ellipse":
+            uv = sketch.ellipse_pts(p0, p1, self.seg.value())
+        elif t == "polygon":
+            uv = sketch.polygon_pts(p0, p1, self.sides.value())
+        else:
+            uv = sketch.circle_pts(p0, math.dist(p0, p1), self.seg.value())
+        view, off = c["view"], float(c.get("offset", 0.0))
+        new = dict(c)
+        new["pts"] = [[float(x) for x in q] for q in sketch.to_world(view, off, np.array(uv))]
+        self.curves = [new if x["id"] == c["id"] else x for x in self.curves]
+        self._save()
+        self._sync_ui()
+        self.app.viewport.update()
+
     def key(self, ev, press) -> bool:
+        if self._wants_typing(ev):
+            if press:
+                self.open_value(ev.text())
+            ev.accept()
+            return True
         k = ev.key()
         if k == Qt.Key_Escape:
             if press:
@@ -1298,6 +1432,10 @@ class SketchPanel(QWidget):
     def _make_shape(self) -> None:
         p, t = self.pts, self.tool
         self.pts = []
+        self._last = None
+        if t in ("rect", "ellipse", "polygon", "circle") and len(p) >= 2:
+            self._last = {"tool": t, "p0": tuple(p[0]), "p1": tuple(p[1]),
+                          "id": sketch.next_id(self.curves)}
         if t == "rect":
             if abs(p[0][0] - p[1][0]) < 1e-9 or abs(p[0][1] - p[1][1]) < 1e-9:
                 return
@@ -1565,6 +1703,7 @@ class SketchPanel(QWidget):
     # ---- drawing -------------------------------------------------------------------------
     def draw(self, viewport, painter) -> None:
         if not self.curves and not self.pts:
+            self._draw_readout(painter)
             return
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
@@ -1582,7 +1721,29 @@ class SketchPanel(QWidget):
                 painter.setPen(QPen(ORANGE, 1.5))
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRect(float(px[0]) - 5, float(py[0]) - 5, 10, 10)
+        self._draw_readout(painter)
         painter.restore()
+
+    def _draw_readout(self, painter) -> None:
+        """The measure beside the cursor while drawing; after a shape, its size stays
+        in a blue box that a typed value changes."""
+        if self.tool in (None, "edit") or self._editing:
+            return
+        count = self.sides.value() if self.tool == "polygon" else None
+        if self.pts:
+            text = sketchvalues.measure_text(self.tool, self.pts, self.cursor, count, T)
+            editable = False
+        elif self._last is not None and self._last["tool"] == self.tool:
+            last = self._last
+            text = sketchvalues.measure_text(self.tool, [last["p0"]], last["p1"], count, T)
+            editable = True
+        else:
+            text = sketchvalues.measure_text(self.tool, [], None, count, T)
+            editable = False
+        at = self._cursor_pixel()
+        if not text or at is None:
+            return
+        self.panel._draw_tag_box(painter, text, at[0] + 18.0, at[1] + 14.0, editable)
 
     def _draw_curve(self, painter, c, selected, dots) -> None:
         pts = np.array(c["pts"])

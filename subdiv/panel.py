@@ -76,6 +76,30 @@ class _Swap(subdiv_group.SwapGroup, Command):
     """SwapGroup (do/undo) registered as an app Command."""
 
 
+class _SwapMany(Command):
+    """Replace several groups at once (moving or copying several pieces): one undo step.
+    ``pairs``: ``(old, new)``; ``old`` None adds ``new``."""
+
+    def __init__(self, pairs) -> None:
+        self.pairs = list(pairs)
+
+    def do(self, scene) -> None:
+        for old, new in self.pairs:
+            if old is None:
+                scene.groups.append(new)
+            else:
+                scene.groups[scene.groups.index(old)] = new
+        scene.version += 1
+
+    def undo(self, scene) -> None:
+        for old, new in reversed(self.pairs):
+            if old is None:
+                scene.groups.remove(new)
+            else:
+                scene.groups[scene.groups.index(new)] = old
+        scene.version += 1
+
+
 class _SetExt(subdiv_group.SetExt, Command):
     """Change a group's stored settings (e.g. the symmetry plane), undoably."""
 
@@ -552,6 +576,20 @@ class SubdPanel(QWidget):
             return subdiv_ops.vertex_union(cage, sels), False
         return list(range(len(cage.verts))), True
 
+    def selected_pieces(self) -> list:
+        """The SubD pieces selected whole in the model (triple-click, a selection box)."""
+        sel = getattr(self.app.viewport.scene, "selection", ()) or ()
+        if not sel:
+            return []
+        return [g for g in self.app.scene.groups if g in sel and _state(g) is not None]
+
+    def _multi(self) -> list:
+        """Several pieces selected whole: the handles act on all of them."""
+        if self._sels():
+            return []
+        pieces = self.selected_pieces()
+        return pieces if len(pieces) >= 2 else []
+
     def _handle_idx(self, cage):
         """What the handles act on, or ``([], False)``: nothing selected in the cage and
         the piece not selected whole in the model leaves the view clean, no handles."""
@@ -586,6 +624,10 @@ class SubdPanel(QWidget):
         a = self._anchor
         if a is not None and a[0] == self._hkey():
             return tuple(float(x) for x in a[1])
+        multi = self._multi()
+        if multi and self.active_group() in multi:            # the middle of all the pieces
+            pts = [p for g in multi for p in _state(g)[0].verts]
+            return tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
         pts = [cage.verts[i] for i in idx]
         return tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
 
@@ -1377,8 +1419,43 @@ class SubdPanel(QWidget):
         return True
 
     # ---- document / selection --------------------------------------------------------
+    def watch_viewports(self) -> None:
+        """Listen to the mouse and keys of every view. IngeTrazo opens each project in
+        a tab with a view of its own (and a layout may show several views): a view
+        made after start-up must be watched too, else the handles, Pull, the guides,
+        the value box and the sketch tools stay deaf in that tab. Overlays and
+        pickables are shared by the host; the event filter is not."""
+        app = self.app
+        win = getattr(app, "window", None)
+        views = []
+        for name in ("all_viewports", "shown_viewports"):
+            fn = getattr(win, name, None)
+            if callable(fn):
+                try:
+                    views += list(fn())
+                except Exception:                                    # noqa: BLE001
+                    pass
+        views.append(app.viewport)
+        seen = getattr(self, "_watched", None)
+        if seen is None:
+            import weakref
+            seen = self._watched = weakref.WeakSet()
+        for vp in views:
+            if vp is None or vp in seen:
+                continue
+            vp.installEventFilter(self._filter)
+            vp.setMouseTracking(True)               # so the item under the cursor can light up
+            seen.add(vp)
+        gd = getattr(self, "guides", None)          # the guides live in the view in front
+        if gd is not None and gd.parentWidget() is not app.viewport:
+            gd.setParent(app.viewport)
+            gd.armed = None
+            gd.hide()
+
     def refresh(self) -> None:
-        """Called on every document change (edit, undo, New, Open)."""
+        """Called on every document change (edit, undo, New, Open, another tab)."""
+        if getattr(self, "_filter", None) is not None:
+            self.watch_viewports()
         self._units_refresh()
         rp = getattr(self, "ref_panel", None)
         if rp is not None:
@@ -1892,6 +1969,10 @@ class SubdPanel(QWidget):
             subdiv_group.carry_over(light, full)
             groups[groups.index(light)] = full
             cmd.new = full
+            sel = getattr(vp.scene, "selection", None)
+            if sel is not None and light in sel:          # still selected whole: the full
+                sel.discard(light)                        # surface takes its place there
+                sel.add(full)
             vp.scene.version += 1
             if self.active_uid == light.uid:              # (the same uid: just keep it)
                 self.active_uid = full.uid
@@ -2615,6 +2696,9 @@ class SubdPanel(QWidget):
         sk = getattr(self, "sketch_panel", None)
         if sk is not None:
             sk.draw(viewport, painter)
+        multi = self._multi()
+        if multi and self.active_group() not in multi:        # a selection box took pieces
+            self.active_uid = multi[0].uid
         mv = getattr(self, "move_panel", None)
         if mv is not None:
             mv.draw(painter)
@@ -2809,6 +2893,7 @@ class SubdPanel(QWidget):
             "started": False, "delta": (0.0, 0.0, 0.0), "preview": None,
             "rot": best, "angle": 0.0, "total": 0.0,
         }
+        self._drag["others"] = [(o, _state(o)[0].copy()) for o in self._multi() if o is not g]
         return True
 
     def _gizmo(self, cage):
@@ -2880,6 +2965,8 @@ class SubdPanel(QWidget):
                     "started": False, "delta": (0.0, 0.0, 0.0), "preview": None,
                     "forced": axis,
                 }
+                self._drag["others"] = [(o, _state(o)[0].copy()) for o in self._multi()
+                                       if o is not g]
                 return True
         return False
 
@@ -2944,16 +3031,25 @@ class SubdPanel(QWidget):
         vp = self.app.viewport
         if getattr(getattr(vp, "active_tool", None), "name", "") != "Select":
             return False
-        if ev.modifiers() & Qt.ShiftModifier or not self._has_face_sel():
+        if ev.modifiers() & Qt.ShiftModifier:
             return False
         if self.handles.currentData() not in ("both", "move"):
             return False
         g = self.active_group()
-        if g is None or not self._grab_handle(g, ev.position()):
+        if g is None:
+            return False
+        whole = (not self._sels() and g in self.selected_pieces())
+        if not whole and not self._has_face_sel():
+            return False
+        if not self._grab_handle(g, ev.position()):
             return False
         d = self._drag
         cage = _state(g)[0]
-        faces = sorted({x[1] for x in self._sels() if x and x[0] == "f" and x[1] < len(cage.faces)})
+        if whole:                                   # the piece(s) selected whole: copies
+            faces = list(range(len(cage.faces)))
+        else:
+            faces = sorted({x[1] for x in self._sels()
+                            if x and x[0] == "f" and x[1] < len(cage.faces)})
         d["sym"] = None
         if len(faces) == len(cage.faces):                       # the whole piece: a new group
             d["newgroup"] = True
@@ -3367,6 +3463,25 @@ class SubdPanel(QWidget):
             res = subdiv_ops.grow_items(cage, items, value, "auto")
         return res.message if hasattr(res, "message") else T("Pulled")
 
+    def handle_under(self, pos) -> bool:
+        """A move arrow, a turning ring or the yellow Pull arrow under ``pos``."""
+        if self.arrow_under(pos) is not None:
+            return True
+        g = self.active_group()
+        if g is None:
+            return False
+        cage = _state(g)[0]
+        pp = self._pull_pixels(cage)
+        if pp is not None and math.hypot(pos.x() - pp[4].x(), pos.y() - pp[4].y()) <= 15.0:
+            return True
+        r = self._rings(cage)
+        if r is not None:
+            for pts in r[2].values():
+                for q in pts:
+                    if math.hypot(pos.x() - q.x(), pos.y() - q.y()) <= 6.0:
+                        return True
+        return False
+
     def arrow_under(self, pos):
         """The axis (``"x"``...) of the move arrow under ``pos``, or None."""
         g = self.active_group()
@@ -3465,13 +3580,22 @@ class SubdPanel(QWidget):
         d["value"] = value
         sel = getattr(vp.scene, "selection", None)
         was_whole = sel is not None and d["group"] in sel
-        if d.get("newgroup") or d.get("copy"):
+        if d.get("others"):
+            self._commit_many(d, cage, value)
+        elif d.get("newgroup") or d.get("copy"):
             self._commit(None if d.get("newgroup") else d["group"], cage,
                          d["levels"], d["lines"])
             faces = d["copy_faces"]
-            self.sel = ("f", faces[0])
-            self.extra = [("f", i) for i in faces[1:]]
-            self._say(T("Copy made: {n} faces", n=len(faces)))
+            if was_whole and d.get("newgroup"):          # a whole piece copied: the copy is
+                self.sel, self.extra = None, []          # selected whole, as the original was
+                g2 = self.active_group()
+                if g2 is not None:
+                    vp.scene.select([g2])
+                self._say(T("Piece copied - type a value to change the distance"))
+            else:
+                self.sel = ("f", faces[0])
+                self.extra = [("f", i) for i in faces[1:]]
+                self._say(T("Copy made: {n} faces", n=len(faces)))
         else:
             self._commit(d["group"], cage, d["levels"], d["lines"])
             if d.get("hit") is not None:
@@ -3481,7 +3605,9 @@ class SubdPanel(QWidget):
                             axis=d['rot'].upper()))
             else:
                 self._say(T("Moved {v} - type a value to change it", v=valuetag.format_length(value)))
-        if was_whole and not d.get("newgroup"):          # the piece stays selected whole
+        if d.get("others"):
+            pass                                         # (reselected by _commit_many)
+        elif was_whole and not d.get("newgroup"):        # the piece stays selected whole
             g2 = self.active_group()
             if g2 is not None:
                 vp.scene.select([g2])
@@ -3491,6 +3617,47 @@ class SubdPanel(QWidget):
                          "kind": "angle" if d.get("rot") else "length"}
         else:
             self._tag = None
+
+    def _commit_many(self, d, cage, value: float) -> None:
+        """Several pieces moved, turned or copied together: every piece gets the same
+        motion (about the common centre), in one undo step; they stay selected."""
+        vp = self.app.viewport
+        jobs = [(d["group"], cage)]
+        for other, base in d["others"]:
+            c2 = base.copy()
+            allv = list(range(len(c2.verts)))
+            if d.get("rot"):
+                subdiv_ops.symmetric_rotate(c2, allv, d["pivot_t"], d["rot_axis"], value, None)
+            else:
+                subdiv_ops.symmetric_move(c2, allv, d["delta"], None, 0.0)
+            jobs.append((other, c2))
+        copy = bool(d.get("newgroup"))
+        pairs, news = [], []
+        for old, c in jobs:
+            st = _state(old)
+            lv = subdiv_group.auto_levels(c) if self.auto.isChecked() else st[1]
+            new = subdiv_group.build_group(c, lv, Group, Mesh, QVector3D, name=old.name,
+                                           lines=st[2])
+            if not copy:
+                subdiv_group.carry_over(old, new)
+            pairs.append((None if copy else old, new))
+            news.append(new)
+        vp.history.execute(_SwapMany(pairs))
+        if getattr(vp.history, "last_error", None):
+            self._say(T("Could not apply: {err}", err=vp.history.last_error))
+            return
+        self.active_uid = news[0].uid
+        vp.scene.select(news)
+        notify = getattr(vp, "notify_scene_changed", None)
+        if callable(notify):
+            notify()
+        if copy:
+            self._say(T("{n} pieces copied", n=len(news)))
+        elif d.get("rot"):
+            self._say(T("{n} pieces turned {a}°", n=len(news), a=f"{math.degrees(value):+.1f}"))
+        else:
+            self._say(T("{n} pieces moved {v} - type a value to change it", n=len(news),
+                        v=valuetag.format_length(value)))
 
     def _tag_alive(self):
         """The tag, while its drag is still the last thing done (else it is dropped)."""
@@ -3664,7 +3831,8 @@ class _DragFilter(QObject):
                 ev.accept()
                 return True
             if (t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton
-                    and pn0._live is None and pn0.tag_hit(ev.position())):
+                    and pn0._live is None and pn0.tag_hit(ev.position())
+                    and not pn0.handle_under(ev.position())):     # a handle wins over the box
                 pn0.open_tag()
                 return True
             if (t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
@@ -3808,7 +3976,6 @@ def setup(app) -> None:
         app.add_context_menu(panel.context_menu)
     panel.axis.currentIndexChanged.connect(lambda _i: app.viewport.update())
     panel._filter = _DragFilter(panel)                 # freestyle dragging
-    app.viewport.installEventFilter(panel._filter)
-    app.viewport.setMouseTracking(True)           # so the item under the cursor can light up
+    panel.watch_viewports()                            # (and again for each new tab: refresh)
     app.add_menu_action(T("SubD panel"), lambda: app.show_panel(dock), None,
                         tip=T("Show the subdivision-modelling panel."))

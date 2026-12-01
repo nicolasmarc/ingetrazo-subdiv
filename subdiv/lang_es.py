@@ -874,4 +874,13 @@ ES = {
     'Finish: keep the smooth surface as an ordinary group (the cage stays stored in it)': 'Terminar: conserva la superficie suave como un grupo normal (la jaula queda guardada en él)',
     'Off (the default): every edge rounds, as in the modeller the cage comes from. On: edges where two faces meet at more than this angle stay sharp (useful for a boxy CAD mesh).': 'Desmarcado (por defecto): todas las aristas se redondean, como en el modelador de donde viene la jaula. Marcado: las aristas donde dos caras forman más de este ángulo quedan vivas (útil para una malla CAD en caja).',
     'Check the unit': 'Compruebe la unidad',
+    '{n} sides': '{n} lados',
+    '{n} segments': '{n} segmentos',
+    'A length, two sizes (600;400) or a number of sides (8s); Enter applies, Esc cancels': 'Una longitud, dos tamaños (600;400) o un número de lados (8s); Intro aplica, Esc cancela',
+    'This tool takes clicks only': 'Esta herramienta solo funciona con clics',
+    'Click the first point, then type the value': 'Haga clic en el primer punto y luego escriba el valor',
+    '{n} pieces copied': '{n} piezas copiadas',
+    '{n} pieces turned {a}°': '{n} piezas giradas {a}°',
+    '{n} pieces moved {v} - type a value to change it': '{n} piezas movidas {v} - escriba un valor para cambiarlo',
+    'Piece copied - type a value to change the distance': 'Pieza copiada - escriba un valor para cambiar la distancia',
 }

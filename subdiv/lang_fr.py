@@ -874,4 +874,13 @@ FR = {
     'Finish: keep the smooth surface as an ordinary group (the cage stays stored in it)': 'Terminer : garde la surface lisse comme un groupe ordinaire (la cage y reste stockée)',
     'Off (the default): every edge rounds, as in the modeller the cage comes from. On: edges where two faces meet at more than this angle stay sharp (useful for a boxy CAD mesh).': "Décoché (par défaut) : toutes les arêtes s'arrondissent, comme dans le modeleur d'où vient la cage. Coché : les arêtes où deux faces forment plus que cet angle restent vives (utile pour un maillage de CAO en boîte).",
     'Check the unit': "Vérifiez l'unité",
+    '{n} sides': '{n} côtés',
+    '{n} segments': '{n} segments',
+    'A length, two sizes (600;400) or a number of sides (8s); Enter applies, Esc cancels': 'Une longueur, deux tailles (600;400) ou un nombre de côtés (8s) ; Entrée applique, Échap annule',
+    'This tool takes clicks only': 'Cet outil se règle au clic seulement',
+    'Click the first point, then type the value': 'Cliquez le premier point, puis tapez la valeur',
+    '{n} pieces copied': '{n} pièces copiées',
+    '{n} pieces turned {a}°': '{n} pièces tournées de {a}°',
+    '{n} pieces moved {v} - type a value to change it': '{n} pièces déplacées de {v} - tapez une valeur pour la changer',
+    'Piece copied - type a value to change the distance': 'Pièce copiée - tapez une valeur pour changer la distance',
 }

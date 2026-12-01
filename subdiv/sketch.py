@@ -517,6 +517,7 @@ def cage_from_curve(pts, closed, view, distance, segments=1, caps=True, directio
         verts = [tuple(p) for p in P] + [tuple(centre)]
         faces = _fan(list(range(n)), n, False) if n % 2 == 0 and n >= 4 else [tuple(range(n))]
         return verts, faces
+
     D = N if direction is None else np.asarray(direction, dtype=float)
     D = D / max(np.linalg.norm(D), 1e-12)
     dn = float(D @ N)
@@ -738,3 +739,51 @@ def block_from_silhouettes(sil, divisions=(12, 6, 5), steps=96):
         prev = np.where(ok & ~found, s, prev)
     verts = centre + d * t[:, None]
     return [tuple(map(float, v)) for v in verts], faces
+
+
+#: A point of a sketch where the outline turns by more than this is a corner of the
+#: surface made from it (the outline is followed exactly); gentler turns stay smooth.
+CORNER_DEG = 25.0
+
+
+def through_points(P, corners, closed=True, rounds: int = 40):
+    """Control points whose smoothed outline passes through the points ``P``.
+
+    Along a smooth stretch of a subdivision boundary, the limit point of a cage point
+    is (previous + 4 x it + next) / 6: the outline runs inside the sketch. Solving it
+    back (a few correction rounds; corners stay where they are) puts the cage points
+    a little outside, so the smoothed edge goes through every sketched point."""
+    P = np.asarray(P, dtype=float)
+    n = len(P)
+    fixed = set(corners)
+    if not closed:
+        fixed |= {0, n - 1}
+    C = P.copy()
+    for _ in range(int(rounds)):
+        L = C.copy()
+        for i in range(n):
+            if i in fixed:
+                continue
+            L[i] = (C[i - 1] + 4.0 * C[i] + C[(i + 1) % n]) / 6.0
+        C = C + (P - L)
+    return C
+
+
+def corner_points(pts, closed, limit_deg: float = CORNER_DEG) -> list:
+    """Indices of the points of a sketch outline that are corners: the turn there is
+    sharper than ``limit_deg``. The ends of an open outline are corners too."""
+    P = _clean(np.asarray(pts, dtype=float), closed)
+    n = len(P)
+    out = []
+    for i in range(n):
+        if not closed and i in (0, n - 1):
+            out.append(i)
+            continue
+        a, b = P[i] - P[i - 1], P[(i + 1) % n] - P[i]
+        na, nb = np.linalg.norm(a), np.linalg.norm(b)
+        if na < 1e-12 or nb < 1e-12:
+            continue
+        turn = np.degrees(np.arccos(np.clip(float(a @ b) / (na * nb), -1.0, 1.0)))
+        if turn > limit_deg:
+            out.append(i)
+    return out

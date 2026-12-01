@@ -92,10 +92,11 @@ def text_of(kind: str, value: float) -> str:
     return format_angle(value) if kind == "angle" else format_length(value)
 
 
-def make_editor(parent, kind: str, value: float, first: str | None, on_done):
+def make_editor(parent, kind: str, value: float, first: str | None, on_done, parser=None):
     """A small field over ``parent`` (the viewport). ``on_done(value or None)``
     is called once: with the typed value on Enter, None on Esc or when the
-    field loses the focus. ``first``: the key that opened it (replaces the text)."""
+    field loses the focus. ``first``: the key that opened it (replaces the text).
+    ``parser(text)``: reads the text instead of :func:`parse` (None = unreadable)."""
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import QLineEdit
 
@@ -118,7 +119,7 @@ def make_editor(parent, kind: str, value: float, first: str | None, on_done):
 
         def keyPressEvent(self, ev):                               # noqa: N802
             if ev.key() in (Qt.Key_Return, Qt.Key_Enter):
-                val = parse(kind, self.text())
+                val = parser(self.text()) if parser is not None else parse(kind, self.text())
                 if val is None:
                     self.setStyleSheet(self.styleSheet() + "QLineEdit { color: #b00000; }")
                     return
@@ -135,7 +136,8 @@ def make_editor(parent, kind: str, value: float, first: str | None, on_done):
     ed = TagEditor(parent)
     ed.setStyleSheet("QLineEdit { background: #1f6fd1; color: white; border: 1px solid #0d3f80;"
                      " padding: 1px 4px; selection-background-color: #0d3f80; }")
-    ed.setText(first if first is not None else edit_text(kind, value))
+    ed.setText(first if first is not None else
+               ("" if parser is not None else edit_text(kind, value)))
     if first is None:
         ed.selectAll()
     fm = ed.fontMetrics()
