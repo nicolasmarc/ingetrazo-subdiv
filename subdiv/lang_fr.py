@@ -935,4 +935,10 @@ FR = {
     'No SubD piece here: choose Pieces to select ordinary groups': 'Pas de pièce SubD ici : choisissez Pièces pour sélectionner des groupes ordinaires',
     '{n} pieces selected': '{n} pièce(s) sélectionnée(s)',
     'Nothing selected: the lasso must hold a whole piece': 'Rien de sélectionné : le lasso doit entourer une pièce entière',
+    'Hide the others': 'Cacher les autres',
+    'Hide this one': 'Cacher celui-ci',
+    'Show all': 'Afficher tout',
+    'Other groups hidden (Show all brings them back)': 'Autres groupes cachés (Afficher tout les fait revenir)',
+    'Piece hidden (Show all brings it back)': 'Pièce cachée (Afficher tout la fait revenir)',
+    'Everything shown': 'Tout est affiché',
 }

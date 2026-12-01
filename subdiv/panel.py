@@ -117,6 +117,29 @@ class _MoveInPlace(subdiv_group.MoveInPlace, Command):
     """Points of a SubD group moved, same faces: the surface's points move in place."""
 
 
+class _SetHidden(Command):
+    """Hide or show groups, undoably: ``changes`` is a list of ``(group, hidden)``."""
+
+    def __init__(self, changes) -> None:
+        self.changes = [(g, bool(h), bool(getattr(g, "hidden", False))) for g, h in changes]
+
+    def _apply(self, scene, k) -> None:
+        for row in self.changes:
+            row[0].hidden = row[k]
+        sel = getattr(scene, "selection", None)
+        if sel is not None:
+            for row in self.changes:
+                if row[0].hidden:
+                    sel.discard(row[0])
+        scene.version += 1
+
+    def do(self, scene) -> None:
+        self._apply(scene, 1)
+
+    def undo(self, scene) -> None:
+        self._apply(scene, 2)
+
+
 class _SetExt(subdiv_group.SetExt, Command):
     """Change a group's stored settings (e.g. the symmetry plane), undoably."""
 
@@ -993,6 +1016,7 @@ class SubdPanel(QWidget):
             menu.addAction(T("Isolate the selection"), self.isolate_selection)
         if g is not None and self._isolation(g) is not None:
             menu.addAction(T("Sew the isolated zone back"), self.sew_back)
+        self._add_visibility(menu)
         if any(x and x[0] == "f" for x in sels):
             menu.addAction(T("Copy faces"), self.copy_faces)
         if self._clip:
@@ -2143,6 +2167,7 @@ class SubdPanel(QWidget):
             a.setEnabled(g is not None and bool(self._sels()))
         else:
             m.addAction(T("Sew the isolated zone back"), self.sew_back)
+        self._add_visibility(m)
         m.addSeparator()
         sm = m.addMenu(T("Smoothing"))
         cur = _state(g)[1] if g is not None else None
@@ -2734,6 +2759,49 @@ class SubdPanel(QWidget):
                 return x, g
         return None
 
+    def _add_visibility(self, menu) -> None:
+        g = self.active_group()
+        groups = self.app.scene.groups
+        if g is not None and not getattr(g, "hidden", False):
+            menu.addAction(T("Hide the others"), self.hide_others)
+            menu.addAction(T("Hide this one"), self.hide_this)
+        if any(getattr(x, "hidden", False) for x in groups):
+            menu.addAction(T("Show all"), self.show_all)
+
+    def _set_hidden(self, changes, message) -> None:
+        changes = [(x, h) for x, h in changes if bool(getattr(x, "hidden", False)) != h]
+        if not changes:
+            return
+        vp = self.app.viewport
+        vp.history.execute(_SetHidden(changes))
+        notify = getattr(vp, "notify_scene_changed", None)
+        if callable(notify):
+            notify()
+        self._say(message)
+        self.refresh()
+        vp.update()
+
+    def hide_others(self) -> None:
+        """Hide every group but the piece being edited (Show all brings them back)."""
+        g = self.active_group()
+        if g is None:
+            return
+        self._set_hidden([(x, True) for x in self.app.scene.groups if x is not g],
+                         T("Other groups hidden (Show all brings them back)"))
+
+    def hide_this(self) -> None:
+        g = self.active_group()
+        if g is None:
+            return
+        self._clear_sel()
+        nxt = next((x for x in self._others()), None)
+        self._set_hidden([(g, True)], T("Piece hidden (Show all brings it back)"))
+        self.active_uid = nxt.uid if nxt is not None else None
+        self.refresh()
+
+    def show_all(self) -> None:
+        self._set_hidden([(x, False) for x in self.app.scene.groups], T("Everything shown"))
+
     def isolate_selection(self) -> None:
         """The selected faces (and one ring around them) become a piece of their own, to
         work on alone: only that piece is rebuilt at each edit. Sew it back when done."""
@@ -2795,6 +2863,7 @@ class SubdPanel(QWidget):
                                        name=g_rest.name, lines=lines)
         subdiv_group.carry_over(g_rest, new)
         new.ext[subdiv_group.KEY].pop(isolate.KEY, None)
+        new.hidden = False                       # the rest may have been hidden meanwhile
         vp = self.app.viewport
         vp.history.execute(_Join(g_rest, g_zone, new))
         err = getattr(vp.history, "last_error", None)
@@ -3041,7 +3110,8 @@ class SubdPanel(QWidget):
     def _others(self):
         """The SubD groups that are not the active one."""
         return [g for g in self.app.scene.groups
-                if g.uid != self.active_uid and _state(g) is not None]
+                if g.uid != self.active_uid and _state(g) is not None
+                and not getattr(g, "hidden", False)]
 
     _EDGE_CACHE: dict = {}
 

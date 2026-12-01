@@ -935,4 +935,10 @@ ES = {
     'No SubD piece here: choose Pieces to select ordinary groups': 'No hay pieza SubD aquí: elija Piezas para seleccionar grupos normales',
     '{n} pieces selected': '{n} pieza(s) seleccionada(s)',
     'Nothing selected: the lasso must hold a whole piece': 'Nada seleccionado: el lazo debe rodear una pieza entera',
+    'Hide the others': 'Ocultar los demás',
+    'Hide this one': 'Ocultar este',
+    'Show all': 'Mostrar todo',
+    'Other groups hidden (Show all brings them back)': 'Otros grupos ocultos (Mostrar todo los recupera)',
+    'Piece hidden (Show all brings it back)': 'Pieza oculta (Mostrar todo la recupera)',
+    'Everything shown': 'Todo visible',
 }
