@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- A whole body imported from a modeller (11 000 quads, Hexagon OBJ) is read as it is: the import limit for a cage file goes from 7 000 to 40 000 faces (converting a dense mesh keeps 7 000); on such a cage an edit shows the cage itself until the pause, then the smooth surface (a commit 3.4 s → 1.1 s on the test body). The join distance of the import follows the document's unit. / Un corps entier (11 000 quads) s'importe tel quel ; sur une si grosse cage, l'édition montre la cage puis la surface lisse à la pause ; la distance de soudure suit l'unité du document.
 - Selection box, lasso and brush in the SubD palette, with a filter (pieces, faces, edges, points, sketch curves): left-to-right box takes what is wholly inside, right-to-left takes what it touches; Shift adds, Ctrl removes; a plain click still selects as before. / Sélection par cadre, lasso et pinceau avec filtre (pièces, faces, arêtes, points, courbes) : gauche→droite = entièrement dedans, droite→gauche = touché ; Maj ajoute, Ctrl retire.
 - Several sketch curves can be chosen together (Ctrl/Shift + click in the view, or the curves filter) and extruded at once. / Plusieurs courbes d'esquisse se choisissent ensemble (Ctrl/Maj + clic ou filtre courbes) et s'extrudent d'un coup.
 - Loft between two open edges: select the free border of each surface (same SubD piece) and Loft makes the surface between them, with as many rows as asked; inner edges caught by the box or brush are ignored. / Loft entre deux bords libres : la surface entre deux bandes.

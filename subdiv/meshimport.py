@@ -56,11 +56,9 @@ class ImportDialog(QDialog):
         self.flip = QCheckBox(T("Flip the faces"))
         self.split = QCheckBox(T("One SubD group per object of the file"))
         self.split.setEnabled(len(mesh.parts) > 1)
-        self.weld = QDoubleSpinBox()
-        self.weld.setRange(0.0, 1000.0)
-        self.weld.setDecimals(3)
-        self.weld.setValue(0.01)
-        self.weld.setSuffix(" mm")
+        from PySide6.QtWidgets import QLineEdit
+        from . import valuetag
+        self.weld = QLineEdit(_small_length(1e-5, getattr(getattr(panel.app, 'viewport', None), 'scene', None)))   # in the document's unit
         self.weld.setToolTip(T("Points closer than this are joined into one."))
         self.crease = QCheckBox(T("Crease edges over"))
         self.crease.setToolTip(T("Off (the default): every edge rounds, as in the modeller the "
@@ -109,6 +107,12 @@ class ImportDialog(QDialog):
         i = c.findData(current)
         c.setCurrentIndex(max(0, i))
         return c
+
+    def weld_metres(self) -> float:
+        """The join distance typed (document unit, or a unit typed with it), in metres."""
+        from . import valuetag
+        v = valuetag.parse("length", self.weld.text())
+        return max(0.0, v) if v is not None else 1e-5
 
     def crease_value(self) -> float:
         """The crease angle to apply, 0 = none."""
@@ -187,14 +191,27 @@ def import_mesh(panel, path=None) -> int:
     if dlg.exec() != QDialog.Accepted:
         return 0
     return build(panel, mesh, dlg.options(), split=dlg.split.isChecked(),
-                 flip=dlg.flip.isChecked(), weld=dlg.weld.value() * 0.001,
+                 flip=dlg.flip.isChecked(), weld=dlg.weld_metres(),
                  crease=dlg.crease_value())
+
+
+def _small_length(metres: float, scene=None) -> str:
+    """A tiny distance in the document's unit, with the digits it needs (0.01 mm, 0.0004")."""
+    try:
+        from core import units
+        key = units.model_units_of(scene)["length"] if scene is not None else "mm"
+        key = {"ft": "in", "ft-in": "in", "in-frac": "in", "ft-in-frac": "in"}.get(key, key)
+        n = units.length_number(metres, key)
+        text = f"{n:.8f}".rstrip("0").rstrip(".") if n < 1 else f"{n:.4g}"
+        return text + units.length_suffix(key)
+    except Exception:                                    # noqa: BLE001
+        return f"{metres * 1000.0:.4g} mm"
 
 
 def build(panel, mesh, options, split=False, flip=False, weld=1e-5, crease=0.0) -> int:
     """Add the file's cage(s). ``crease``: an angle in degrees above which edges are made
     sharp, 0 (the default) for none — a file from a modeller is already a cage."""
-    from .group import MAX_CAGE_FACES
+    from .group import IMPORT_MAX_FACES as MAX_CAGE_FACES
     world = meshio.place(mesh.verts, **options)
     if options.get("mirror_x"):
         flip = not flip                         # a mirror turns the faces inside out

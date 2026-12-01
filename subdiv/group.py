@@ -292,6 +292,9 @@ def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
 
 
 MAX_CAGE_FACES = 7000
+# a cage file from a modeller (a whole body is 10-20 thousand quads): read as it is,
+# the smoothing level adapts to its size (auto_levels)
+IMPORT_MAX_FACES = 40000
 
 
 def cage_from_mesh(mesh, max_faces: int = MAX_CAGE_FACES):

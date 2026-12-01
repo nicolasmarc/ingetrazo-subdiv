@@ -2098,6 +2098,7 @@ class SubdPanel(QWidget):
 
     # ---- changing the model ----------------------------------------------------------
     FAST_TRIS = 2500           # triangles of the light surface shown while you work
+    HUGE_TRIS = 40000          # past this at level 1, edits show the cage until the pause
     REFINE_MS = 450            # the full surface is built after this long without an edit
 
     def _commit(self, old, cage: Cage, levels: int, lines: str, final: bool = False) -> None:
@@ -2107,9 +2108,11 @@ class SubdPanel(QWidget):
         if self.auto.isChecked():
             levels = subdiv_group.auto_levels(cage)
         light = levels
-        if not final and self.fast_edit.isChecked() and levels > 1:
-            light = 1
-            for lv in range(levels, 0, -1):
+        if not final and self.fast_edit.isChecked() and levels >= 1:
+            # a very large cage (a whole body): while you work, the cage itself is shown,
+            # the smooth surface follows at the pause
+            light = 0 if subdiv_group.triangle_count(cage, 1) > self.HUGE_TRIS else 1
+            for lv in range(levels, light, -1):
                 if subdiv_group.triangle_count(cage, lv) <= self.FAST_TRIS:
                     light = lv
                     break
