@@ -66,3 +66,31 @@ def test_brush_edges_need_their_middle_painted():
     to_px = lambda V: (np.asarray(V)[:, 0], np.asarray(V)[:, 1], np.ones(len(V), bool))
     got = marquee.pick("edges", "brush", ([(0, 0), (20, 0)], 2.0), verts, faces, to_px)
     assert sorted(got) == [("e", 0, 1), ("e", 1, 2)]     # not the uprights touching the stroke
+
+
+def test_brush_paints_only_what_is_seen():
+    """Two sheets one above the other, seen from above: the brush takes the top one only."""
+    import numpy as np
+    from subdiv import marquee, ops
+    from subdiv.edit import Cage
+    verts, faces = [], []
+    for z in (0.0, 1.0):                                  # 4 x 4 quads per sheet
+        base = len(verts)
+        for j in range(5):
+            for i in range(5):
+                verts.append((i * 1.0, j * 1.0, z))
+        for j in range(4):
+            for i in range(4):
+                a = base + j * 5 + i
+                faces.append((a, a + 1, a + 6, a + 5))
+    cage = Cage(verts, faces)
+    skin = ops.build_skin(cage, 1)
+    V = np.asarray(skin.verts)
+    sx, sy, front = V[:, 0] * 40.0, V[:, 1] * 40.0, np.ones(len(V), bool)
+    ray_at = lambda px, py: ((px / 40.0, py / 40.0, 10.0), (0.0, 0.0, -1.0))
+    p = marquee.BrushPainter(skin, sx, sy, front, ray_at, 10.0)
+    p.stroke_to((40.0, 60.0), (120.0, 60.0))
+    assert p.faces and all(f >= 16 for f in p.faces)      # the top sheet: faces 16..31
+    p.stroke_to((40.0, 40.0), (120.0, 40.0))
+    items = marquee.brush_items("points", cage, p, [(40.0, 40.0), (120.0, 40.0)], 10.0)
+    assert items and all(v >= 25 for _k, v in items)

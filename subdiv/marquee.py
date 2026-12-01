@@ -16,6 +16,8 @@ projection; points behind the camera are never picked.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 KINDS = ("points", "edges", "faces", "curves")
@@ -167,7 +169,176 @@ def pick_curves(shape: str, geom, curves, to_px) -> list:
 def combine(old: list, new: list, mode: str) -> list:
     """Replace, add to or take from a selection, keeping its order."""
     if mode == "add":
-        return list(old) + [x for x in new if x not in old]
+        have = set(old)
+        return list(old) + [x for x in new if x not in have]
     if mode == "remove":
-        return [x for x in old if x not in new]
+        gone = set(new)
+        return [x for x in old if x not in gone]
     return list(new)
+
+
+class BrushPainter:
+    """Paints a selection on the smooth surface: only what is visible under the brush.
+
+    ``skin``: the surface (see :func:`subdiv.ops.build_skin`); ``sx, sy, front``: its
+    points on screen; ``ray_at(px, py)``: the view ray through a pixel ``(origin,
+    direction)``. Each dab returns the cage faces seen under the disc: every skin triangle
+    whose middle lies in the disc is checked with a ray through that middle, and counts
+    only if it is the nearest one there (an arm behind the body is not taken)."""
+
+    def __init__(self, skin, sx, sy, front, ray_at, radius: float) -> None:
+        self.skin = skin
+        self.ray_at = ray_at
+        self.r = float(radius)
+        tri = np.asarray(skin.tris)
+        self.tri = tri
+        sx, sy, front = np.asarray(sx, float), np.asarray(sy, float), np.asarray(front, bool)
+        self.sx, self.sy = sx, sy
+        tx, ty = sx[tri], sy[tri]
+        self.cx, self.cy = tx.mean(axis=1), ty.mean(axis=1)
+        self.x0, self.x1 = tx.min(axis=1), tx.max(axis=1)
+        self.y0, self.y1 = ty.min(axis=1), ty.max(axis=1)
+        self.ok = front[tri].all(axis=1)
+        self.V = np.asarray(skin.verts, float)
+        self.faces: set = set()
+
+    def _nearest(self, cand, px, py):
+        """The skin triangle (index) nearest along the ray through (px, py), or None."""
+        o, d = self.ray_at(px, py)
+        if o is None or d is None or not len(cand):
+            return None
+        o, d = np.asarray(o, float), np.asarray(d, float)
+        a = self.V[self.tri[cand, 0]]
+        e1 = self.V[self.tri[cand, 1]] - a
+        e2 = self.V[self.tri[cand, 2]] - a
+        p = np.cross(d, e2)
+        det = np.einsum("ij,ij->i", e1, p)
+        good = np.abs(det) > 1e-14
+        inv = np.where(good, 1.0 / np.where(good, det, 1.0), 0.0)
+        tv = o - a
+        u = np.einsum("ij,ij->i", tv, p) * inv
+        q = np.cross(tv, e1)
+        w = (q @ d) * inv
+        t = np.einsum("ij,ij->i", e2, q) * inv
+        hit = good & (u >= -1e-7) & (w >= -1e-7) & (u + w <= 1 + 1e-7) & (t > 0)
+        if not hit.any():
+            return None
+        return int(cand[int(np.argmin(np.where(hit, t, np.inf)))])
+
+    def _nearest_many(self, cand, rays, pix):
+        """For each ray ``(o, d)`` through pixel ``pix[i]``: the nearest triangle of
+        ``cand`` it crosses, or -1. Only the triangles whose screen box holds the pixel
+        are tested."""
+        T = len(rays)
+        out = np.full(T, -1, dtype=np.int64)
+        if not len(cand) or not T:
+            return out
+        P = np.asarray(pix, float)
+        x0, x1, y0, y1 = self.x0[cand], self.x1[cand], self.y0[cand], self.y1[cand]
+        hold = ((x0[None] <= P[:, :1]) & (x1[None] >= P[:, :1])
+                & (y0[None] <= P[:, 1:]) & (y1[None] >= P[:, 1:]))
+        ti, ci = np.nonzero(hold)
+        if not len(ti):
+            return out
+        tris = cand[ci]
+        A = self.V[self.tri[tris, 0]]
+        E1 = self.V[self.tri[tris, 1]] - A
+        E2 = self.V[self.tri[tris, 2]] - A
+        O = np.asarray([r[0] for r in rays], float)[ti]
+        D = np.asarray([r[1] for r in rays], float)[ti]
+        p = np.cross(D, E2)
+        det = np.einsum("ij,ij->i", E1, p)
+        good = np.abs(det) > 1e-14
+        inv = np.where(good, 1.0 / np.where(good, det, 1.0), 0.0)
+        tv = O - A
+        u = np.einsum("ij,ij->i", tv, p) * inv
+        q = np.cross(tv, E1)
+        w = np.einsum("ij,ij->i", q, D) * inv
+        t = np.einsum("ij,ij->i", E2, q) * inv
+        hit = good & (u >= -1e-7) & (w >= -1e-7) & (u + w <= 1 + 1e-7) & (t > 0)
+        if not hit.any():
+            return out
+        ti, tris, t = ti[hit], tris[hit], t[hit]
+        order = np.lexsort((t, ti))                       # by ray, nearest first
+        ti, tris = ti[order], tris[order]
+        first = np.ones(len(ti), bool)
+        first[1:] = ti[1:] != ti[:-1]
+        out[ti[first]] = tris[first]
+        return out
+
+    def dab(self, px: float, py: float) -> set:
+        """The visible cage faces under the brush at (px, py); also kept in ``faces``."""
+        r = self.r
+        near = np.nonzero(self.ok & (self.x1 >= px - r) & (self.x0 <= px + r)
+                          & (self.y1 >= py - r) & (self.y0 <= py + r))[0]
+        if not len(near):
+            return set()
+        tri_face = np.asarray(self.skin.tri_face)
+        inside = near[np.hypot(self.cx[near] - px, self.cy[near] - py) <= r]
+        if len(inside) and self.faces:                    # faces already painted: skip them
+            inside = inside[~np.isin(tri_face[inside], list(self.faces))]
+        targets = [(float(self.cx[k]), float(self.cy[k]), int(k)) for k in inside.tolist()]
+        targets.append((px, py, -1))                       # the centre (brush < a triangle)
+        rays, keep, pix = [], [], []
+        for qx, qy, k in targets:
+            o, d = self.ray_at(qx, qy)
+            if o is not None and d is not None:
+                rays.append((o, d))
+                keep.append(k)
+                pix.append((qx, qy))
+        best = self._nearest_many(near, rays, pix)
+        out = set()
+        for k, b in zip(keep, best.tolist()):
+            if b >= 0 and (k < 0 or tri_face[b] == tri_face[k]):
+                out.add(int(tri_face[b]))
+        self.faces |= out
+        return out
+
+    def stroke_to(self, last, now) -> set:
+        """Dabs every half radius from ``last`` to ``now``."""
+        (x0, y0), (x1, y1) = last, now
+        n = max(1, int(math.hypot(x1 - x0, y1 - y0) / max(2.0, self.r * 0.5)))
+        got = set()
+        for i in range(1, n + 1):
+            t = i / n
+            got |= self.dab(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+        return got
+
+
+def brush_items(kind, cage, painter, centres, radius) -> list:
+    """What the painted faces give for the filter: the faces, or their points / edges that
+    lie under the stroke (as they sit on the surface)."""
+    faces = sorted(painter.faces)
+    if kind == "faces":
+        return [("f", f) for f in faces]
+    path = np.asarray(centres, float).reshape(-1, 2)
+    sx, sy = painter.sx, painter.sy
+
+    def under(x, y):
+        if not len(path):
+            return False
+        return bool(np.min(np.hypot(path[:, 0] - x, path[:, 1] - y)) <= radius)
+    if kind == "points":
+        vs = sorted({v for f in faces for v in cage.faces[f]})
+        return [("v", v) for v in vs if under(sx[v], sy[v])]
+    if kind == "edges":
+        out, seen = [], set()
+        curves = painter.skin.curves
+        for f in faces:
+            fv = cage.faces[f]
+            for i in range(len(fv)):
+                a, b = int(fv[i]), int(fv[(i + 1) % len(fv)])
+                key = (min(a, b), max(a, b))
+                if key in seen:
+                    continue
+                seen.add(key)
+                chain = curves.get(key) or [a, b]
+                if len(chain) >= 3:
+                    m = chain[len(chain) // 2]
+                    mx, my = sx[m], sy[m]
+                else:
+                    mx, my = (sx[a] + sx[b]) / 2, (sy[a] + sy[b]) / 2
+                if under(mx, my):
+                    out.append(("e", key[0], key[1]))
+        return out
+    raise ValueError(kind)

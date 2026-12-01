@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Brush refined: it paints live, under a circle that follows the cursor, and takes only what is seen (each spot is checked with a ray, so the far side of an arm or a part hidden behind the body is left out); faces, points and edges as they lie on the surface; [ and ] change its size (remembered). Checking many selected edges no longer rebuilds the edge list each time (a 700-edge selection took minutes to draw). / Pinceau affiné : peinture en direct, seulement le visible, taille avec [ et ].
 - The box works like the lasso with the Pieces filter when there are SubD pieces: left to right it takes the pieces wholly inside, else the faces wholly inside; right to left the faces it touches (or the pieces, when it touches no SubD face). / Le cadre fonctionne comme le lasso avec le filtre Pièces.
 - Esc leaves SubD editing: the picked faces, edges or points, the handles of a piece selected whole and a sketch tool go away, and IngeTrazo's plain Select arrow is back (a tool or a drag under way is still cancelled first). / Échap quitte l'édition SubD et rend la flèche de sélection.
 - Hide the others, Hide this one, Show all (More and right-click), undoable: work on an isolated zone alone on screen (the rest of a body costs nothing to draw while hidden); a hidden piece is neither drawn nor picked; sewing back shows the whole piece again. / Cacher les autres, Cacher celui-ci, Afficher tout.

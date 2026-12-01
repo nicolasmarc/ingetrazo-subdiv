@@ -942,4 +942,5 @@ FR = {
     'Piece hidden (Show all brings it back)': 'Pièce cachée (Afficher tout la fait revenir)',
     'Everything shown': 'Tout est affiché',
     '0 (the cage itself, fastest)': '0 (la cage elle-même, le plus rapide)',
+    'Brush size: {n} px ([ and ] to change it)': 'Taille du pinceau : {n} px ([ et ] pour la changer)',
 }

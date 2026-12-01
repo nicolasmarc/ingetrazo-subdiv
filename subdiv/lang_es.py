@@ -942,4 +942,5 @@ ES = {
     'Piece hidden (Show all brings it back)': 'Pieza oculta (Mostrar todo la recupera)',
     'Everything shown': 'Todo visible',
     '0 (the cage itself, fastest)': '0 (la propia jaula, lo más rápido)',
+    'Brush size: {n} px ([ and ] to change it)': 'Tamaño del pincel: {n} px ([ y ] para cambiarlo)',
 }

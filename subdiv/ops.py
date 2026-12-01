@@ -195,8 +195,23 @@ def valid(cage: Cage, sel: Selection | None) -> bool:
     if sel[0] == "v":
         return 0 <= sel[1] < n
     if sel[0] == "e":
-        return ekey(sel[1], sel[2]) in cage.edge_faces()
+        return ekey(sel[1], sel[2]) in _edges_of(cage)
     return sel[0] == "f" and 0 <= sel[1] < len(cage.faces)
+
+
+_EDGES: dict = {}
+
+
+def _edges_of(cage: Cage):
+    """The cage's edges, kept while its face list is the same (checking many selected
+    edges asked for them each time: a minute for 700 edges of a body)."""
+    key = (id(cage), id(cage.faces), len(cage.faces), len(cage.verts))
+    hit = _EDGES.get("last")
+    if hit is not None and hit[0] == key and hit[2] is cage:
+        return hit[1]
+    edges = cage.edge_faces()
+    _EDGES["last"] = (key, edges, cage)
+    return edges
 
 
 def vertex_set(cage: Cage, sel: Selection) -> list[int]:

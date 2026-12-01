@@ -1855,8 +1855,17 @@ class SubdPanel(QWidget):
                     "add" if mods & Qt.ShiftModifier else "replace")
             self._mq = {"start": (pos.x(), pos.y()), "pts": [(pos.x(), pos.y())], "mode": mode,
                         "moved": False, "ev": (pos, ev.button(), ev.buttons(), mods)}
+            if self.pick_shape == "brush" and self.pick_kind != "curves":
+                self._brush_start(self._mq)
             return True
         if self._mq is None:
+            if t == QEvent.MouseMove and self.pick_shape == "brush" and not ev.buttons():
+                self._brush_hover = (ev.position().x(), ev.position().y())   # the brush circle
+                vp.update()
+            if (t == QEvent.KeyPress and self.pick_shape == "brush"
+                    and ev.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight)):
+                self._brush_resize(-1 if ev.key() == Qt.Key_BracketLeft else 1)
+                return True
             return False
         if t == QEvent.MouseMove:
             pos = ev.position()
@@ -1867,12 +1876,17 @@ class SubdPanel(QWidget):
             if self.pick_shape == "rect":
                 m["pts"] = [m["start"], p]
             elif math.hypot(p[0] - m["pts"][-1][0], p[1] - m["pts"][-1][1]) > 2.0:
+                if m.get("painter") is not None:
+                    self._brush_paint(m, m["pts"][-1], p)
                 m["pts"].append(p)
+            self._brush_hover = p if self.pick_shape == "brush" else None
             vp.update()
             return True
         if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
             m, self._mq = self._mq, None
-            if m["moved"]:
+            if m["moved"] and m.get("painter") is not None:
+                self._brush_finish(m)
+            elif m["moved"]:
                 self._apply_marquee(m)
             else:
                 self._replay_click(m)
@@ -1897,13 +1911,85 @@ class SubdPanel(QWidget):
         finally:
             self._mq_replay = False
 
+    # ---- the brush: paints what is visible under it, live ---------------------------
+    _brush_hover = None
+
+    @property
+    def brush_px(self) -> float:
+        try:
+            return float(QSettings().value("subdiv/pick/brush_px", marquee.BRUSH_PX))
+        except (TypeError, ValueError):
+            return marquee.BRUSH_PX
+
+    def _brush_resize(self, step: int) -> None:
+        r = max(4.0, min(120.0, self.brush_px * (1.25 if step > 0 else 0.8)))
+        QSettings().setValue("subdiv/pick/brush_px", r)
+        self._say(T("Brush size: {n} px ([ and ] to change it)", n=int(round(r))))
+        self.app.viewport.update()
+
+    def _brush_start(self, m) -> None:
+        """The piece to paint on (the active one, else the one under the brush) and a
+        painter that sees the surface as it is on screen."""
+        x, y = m["start"]
+        g = self.active_group()
+        if g is None or getattr(g, "hidden", False):
+            g = None
+            for other in self.app.scene.groups:
+                if _state(other) is None or getattr(other, "hidden", False):
+                    continue
+                g = other
+                break
+        if g is None:
+            return
+        vp = self.app.viewport
+        skin = self._skin_of(g) if g is self.active_group() else subdiv_ops.build_skin(
+            _state(g)[0], min(_state(g)[1], 2))
+        sx, sy, front = self.app.world_to_pixels(skin.verts)
+
+        def ray_at(px, py):
+            try:
+                o, d = vp._pixel_to_ray(px, py)
+            except Exception:                                    # noqa: BLE001
+                return None, None
+            if o is None or d is None:
+                return None, None
+            return self._xyz(o), self._xyz(d)
+        painter = marquee.BrushPainter(skin, sx, sy, front, ray_at, self.brush_px)
+        m["painter"], m["group"] = painter, g
+        m["old"] = self._sels() if (m["mode"] != "replace" and g is self.active_group()) else []
+        painter.dab(x, y)
+
+    def _brush_paint(self, m, last, now) -> None:
+        if m["painter"].stroke_to(last, now):
+            self._brush_show(m, final=False)
+
+    def _brush_show(self, m, final: bool) -> None:
+        g = m["group"]
+        if g is not self.active_group():
+            self.active_uid = g.uid
+        kind = "faces" if self.pick_kind == "pieces" else self.pick_kind
+        items = marquee.brush_items(kind, _state(g)[0], m["painter"], m["pts"], self.brush_px)
+        res = marquee.combine(m["old"], items, m["mode"])
+        self.sel = res[0] if res else None
+        self.extra = res[1:]
+        if final:
+            clear = getattr(self.app.viewport.scene, "clear_selection", None)
+            if callable(clear):
+                clear()
+            self._sync()
+            kinds = {"points": T("points"), "edges": T("edges"), "faces": T("faces")}
+            self._say(T("{n} {what} selected", n=len(res), what=kinds.get(kind, "")))
+
+    def _brush_finish(self, m) -> None:
+        self._brush_show(m, final=True)
+
     def _mq_geom(self, m):
         if self.pick_shape == "rect":
             (x0, y0), (x1, y1) = m["start"], m["pts"][-1]
             return "rect", (x0, y0, x1, y1)
         if self.pick_shape == "lasso":
             return "lasso", list(m["pts"])
-        return "brush", (list(m["pts"]), marquee.BRUSH_PX)
+        return "brush", (list(m["pts"]), self.brush_px)
 
     def _apply_marquee(self, m) -> None:
         shape, geom = self._mq_geom(m)
@@ -2002,8 +2088,18 @@ class SubdPanel(QWidget):
         self._say(T("{n} pieces selected", n=len(hits)))
         return True
 
+    def _draw_brush_circle(self, painter, x, y) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setPen(QPen(QColor(40, 110, 220, 200), 1.4))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QPointF(x, y), self.brush_px, self.brush_px)
+        painter.restore()
+
     def _draw_marquee(self, painter) -> None:
         m = self._mq
+        if m is None and self.pick_shape == "brush" and self._brush_hover is not None:
+            self._draw_brush_circle(painter, *self._brush_hover)
         if m is None or not m["moved"]:
             return
         shape, geom = self._mq_geom(m)
@@ -2023,12 +2119,16 @@ class SubdPanel(QWidget):
             painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in geom]))
         else:
             path, r = geom
-            pen = QPen(QColor(40, 110, 220, 90), 2 * r)
+            pen = QPen(QColor(40, 110, 220, 35 if m.get("painter") is not None else 90), 2 * r)
             pen.setCapStyle(Qt.RoundCap)
             pen.setJoinStyle(Qt.RoundJoin)
             painter.setPen(pen)
             for (ax, ay), (bx, by) in zip(path, path[1:]):
                 painter.drawLine(QPointF(ax, ay), QPointF(bx, by))
+            if path:
+                painter.restore()
+                self._draw_brush_circle(painter, *path[-1])
+                return
         painter.restore()
 
     def _make_palette_extra(self) -> list:
