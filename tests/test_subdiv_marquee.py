@@ -94,3 +94,27 @@ def test_brush_paints_only_what_is_seen():
     p.stroke_to((40.0, 40.0), (120.0, 40.0))
     items = marquee.brush_items("points", cage, p, [(40.0, 40.0), (120.0, 40.0)], 10.0)
     assert items and all(v >= 25 for _k, v in items)
+
+
+def test_visible_faces_leave_the_hidden_sheet_out():
+    import numpy as np
+    from subdiv import marquee, ops
+    from subdiv.edit import Cage
+    verts, faces = [], []
+    for z in (0.0, 1.0):
+        base = len(verts)
+        for j in range(5):
+            for i in range(5):
+                verts.append((i * 1.0, j * 1.0, z))
+        for j in range(4):
+            for i in range(4):
+                a = base + j * 5 + i
+                faces.append((a, a + 1, a + 6, a + 5))
+    cage = Cage(verts, faces)
+    skin = ops.build_skin(cage, 1)
+    V = np.asarray(skin.verts)
+    depth = 10.0 - V[:, 2]                                  # seen from above
+    seen = marquee.visible_faces(skin, V[:, 0] * 40, V[:, 1] * 40, np.ones(len(V), bool), depth)
+    assert seen and all(f >= 16 for f in seen)
+    items = [("f", 3), ("f", 20), ("v", 2), ("v", 30)]
+    assert marquee.keep_visible(items, cage, seen) == [("f", 20), ("v", 30)]

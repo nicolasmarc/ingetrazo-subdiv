@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF)
 
@@ -524,6 +524,18 @@ def _shape_brush(p, ink):
     p.restore()
 
 
+def _pick_through(p, ink):
+    """Two sheets, the back one seen through the front one: select through the piece."""
+    p.save()
+    p.setPen(_pen(ink, 2.0, Qt.DashLine))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(QRectF(18, 6, 24, 24))
+    p.setPen(_pen(ink, 2.2))
+    p.setBrush(QColor(_acc().red(), _acc().green(), _acc().blue(), 90))
+    p.drawRect(QRectF(6, 18, 24, 24))
+    p.restore()
+
+
 #: ``tool_icon`` key -> draw function(painter, ink).
 SUBD_ICONS = {
     "subd_create": _create,
@@ -567,6 +579,7 @@ SUBD_ICONS = {
     "shape_rect": _shape_rect,
     "shape_lasso": _shape_lasso,
     "shape_brush": _shape_brush,
+    "pick_through": _pick_through,
 }
 
 

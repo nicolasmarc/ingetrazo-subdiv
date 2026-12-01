@@ -943,4 +943,8 @@ ES = {
     'Everything shown': 'Todo visible',
     '0 (the cage itself, fastest)': '0 (la propia jaula, lo más rápido)',
     'Brush size: {n} px ([ and ] to change it)': 'Tamaño del pincel: {n} px ([ y ] para cambiarlo)',
+    'Select through': 'Seleccionar a través',
+    'On: the box and the lasso also take what is hidden behind (the far side of an arm). Off: only what you see.': 'Activado: el marco y el lazo también toman lo que está oculto detrás (el otro lado de un brazo). Desactivado: solo lo que ve.',
+    'Select through: on': 'Selección a través: activada',
+    'Select through: off': 'Selección a través: desactivada',
 }

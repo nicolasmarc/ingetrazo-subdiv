@@ -1795,7 +1795,36 @@ class SubdPanel(QWidget):
                 grp.addButton(b)
                 out.append(b)
             setattr(self, f"_pick_group_{key}", grp)
+        thr = QToolButton()
+        thr.setIcon(_icon("pick_through"))
+        thr.setIconSize(QSize(22, 22))
+        thr.setFixedSize(30, 30)
+        thr.setAutoRaise(True)
+        thr.setCheckable(True)
+        thr.setChecked(st.value("subdiv/pick/through", False, type=bool))
+        thr.setToolTip("<b>" + T("Select through") + "</b><br>"
+                       + T("On: the box and the lasso also take what is hidden behind "
+                           "(the far side of an arm). Off: only what you see."))
+        thr.toggled.connect(lambda on: (QSettings().setValue("subdiv/pick/through", bool(on)),
+                                        self._say(T("Select through: on") if on
+                                                  else T("Select through: off"))))
+        self.pick_through_btn = thr
+        out.append(thr)
         return out
+
+    def _seen_faces(self, g):
+        """The faces of ``g`` seen on screen (none hidden behind another part)."""
+        vp = self.app.viewport
+        skin = self._skin_of(g) if g is self.active_group() else subdiv_ops.build_skin(
+            _state(g)[0], min(_state(g)[1], 1))
+        sx, sy, front = self.app.world_to_pixels(skin.verts)
+        try:
+            o, d = vp._pixel_to_ray(vp.width() / 2.0, vp.height() / 2.0)
+            o, d = np.asarray(self._xyz(o)), np.asarray(self._xyz(d))
+        except Exception:                                        # noqa: BLE001
+            return None
+        depth = (np.asarray(skin.verts, float) - o) @ d
+        return marquee.visible_faces(skin, sx, sy, front, depth)
 
     def _set_pick(self, attr, value, key) -> None:
         setattr(self, attr, value)
@@ -2012,13 +2041,20 @@ class SubdPanel(QWidget):
     def _marquee_items(self, kind, shape, geom, mode, to_px) -> None:
         groups = [self.active_group()] if self.active_group() is not None else []
         groups += [g for g in self.app.scene.groups if _state(g) is not None and g not in groups]
+        groups = [g for g in groups if not getattr(g, "hidden", False)]
         if not groups:
             self._say(T("No SubD piece here: choose Pieces to select ordinary groups"))
             return
+        through = getattr(self, "pick_through_btn", None)
+        through = through is not None and through.isChecked()
         g, items = None, []
         for g in groups:
             cage = _state(g)[0]
             items = marquee.pick(kind, shape, geom, cage.verts, cage.faces, to_px)
+            if items and not through:
+                seen = self._seen_faces(g)
+                if seen is not None:
+                    items = marquee.keep_visible(items, cage, seen)
             if items or g is groups[-1]:
                 break
         if g is not None and g is not self.active_group():

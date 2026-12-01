@@ -342,3 +342,72 @@ def brush_items(kind, cage, painter, centres, radius) -> list:
                     out.append(("e", key[0], key[1]))
         return out
     raise ValueError(kind)
+
+
+def visible_faces(skin, sx, sy, front, depth, cell: float = 3.0, tol: float | None = None):
+    """The cage faces of which some part is seen on screen (not hidden behind another part).
+
+    A coarse depth buffer: every skin triangle is laid on a grid of ``cell``-pixel squares
+    over its screen box with its nearest depth; a triangle is seen when, at the square of
+    its middle, nothing lies clearly in front of it (each triangle is laid with its far
+    depth, so neighbours on a slope do not hide each other). ``depth``: distance of each skin point
+    along the view."""
+    tri = np.asarray(skin.tris)
+    sx, sy = np.asarray(sx, float), np.asarray(sy, float)
+    depth = np.asarray(depth, float)
+    ok = np.asarray(front, bool)[tri].all(axis=1)
+    tri, tri_face = tri[ok], np.asarray(skin.tri_face)[ok]
+    if not len(tri):
+        return set()
+    tx, ty, tz = sx[tri], sy[tri], depth[tri]
+    zmin = tz.min(axis=1)
+    zmax = tz.max(axis=1)        # what a triangle hides is laid with its far depth: the same
+    if tol is None:              # surface never hides itself on a slope, a real front does
+        span = float(depth.max() - depth.min()) if len(depth) else 1.0
+        tol = 0.004 * max(span, 1e-9)
+    gx0 = np.floor(tx.min(axis=1) / cell).astype(np.int64)
+    gx1 = np.floor(tx.max(axis=1) / cell).astype(np.int64)
+    gy0 = np.floor(ty.min(axis=1) / cell).astype(np.int64)
+    gy1 = np.floor(ty.max(axis=1) / cell).astype(np.int64)
+    ox, oy = int(gx0.min()), int(gy0.min())
+    W = int(gx1.max()) - ox + 1
+    H = int(gy1.max()) - oy + 1
+    if W * H > 4_000_000:                              # far too zoomed: give up the test
+        return set(int(f) for f in tri_face)
+    zbuf = np.full(W * H, np.inf)
+    nx = np.minimum(gx1 - gx0 + 1, 40)
+    ny = np.minimum(gy1 - gy0 + 1, 40)
+    for dy in range(int(ny.max())):                    # splat each triangle on its squares
+        for dx in range(int(nx.max())):
+            m = (dx < nx) & (dy < ny)
+            if not m.any():
+                continue
+            ix = gx0[m] + dx - ox
+            iy = gy0[m] + dy - oy
+            np.minimum.at(zbuf, iy * W + ix, zmax[m])
+    cx = np.floor(tx.mean(axis=1) / cell).astype(np.int64) - ox
+    cy = np.floor(ty.mean(axis=1) / cell).astype(np.int64) - oy
+    seen = zmin <= zbuf[cy * W + cx] + tol
+    return set(int(f) for f in np.unique(tri_face[seen]))
+
+
+def keep_visible(items, cage, seen: set) -> list:
+    """Only the items that belong to a face seen on screen."""
+    if not items:
+        return items
+    vfaces = [cage.faces[f] for f in seen]
+    verts = {v for f in vfaces for v in f}
+    edges = set()
+    for f in vfaces:
+        for i in range(len(f)):
+            a, b = int(f[i]), int(f[(i + 1) % len(f)])
+            edges.add((min(a, b), max(a, b)))
+    out = []
+    for it in items:
+        if it[0] == "f" and it[1] in seen:
+            out.append(it)
+        elif it[0] == "v" and it[1] in verts:
+            out.append(it)
+        elif it[0] == "e" and (min(it[1], it[2]), max(it[1], it[2])) in edges:
+            out.append(it)
+    return out
