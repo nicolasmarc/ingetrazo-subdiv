@@ -354,7 +354,8 @@ class RefPanel(QWidget):
                 from .panel import _state
                 bodies = [g for g in self.app.scene.groups
                           if not getattr(g, "hidden", False) and _state(g) is not None]
-                hole = refimg.body_mask(self.app, bodies, viewport.width(), viewport.height())
+                hole = refimg.body_mask(self.app, bodies, viewport.width(), viewport.height(),
+                                         getattr(self.app.scene, "version", None))
             except Exception:                                   # noqa: BLE001
                 hole = None
         for r in self.refs:

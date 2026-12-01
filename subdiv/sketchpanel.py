@@ -711,10 +711,12 @@ class SketchPanel(QWidget):
         if c is None:
             self.info.setText("")
         else:
-            self.npts.setValue(len(c["pts"]))
+            k = self._count(c)
+            self.npts.setValue(k)
             L = sketch.length_of(c["pts"], c.get("closed", False)) / self._scale()
             from . import panel as _p
-            self.info.setText(f'{len(c["pts"])} {T("points")} — {L:.{self.panel._decimals()}f}'
+            what = T("control points") if c.get("ctrl") else T("points")
+            self.info.setText(f'{k} {what} — {L:.{self.panel._decimals()}f}'
                               f'{_p._SUFFIX.get(getattr(self.panel, "_unit", "m"), " m")}')
         self.npts.blockSignals(False)
 
@@ -817,9 +819,14 @@ class SketchPanel(QWidget):
             self.panel.status.setText(T("Select a curve first."))
         return c
 
+    @staticmethod
+    def _count(c) -> int:
+        """The points the user sees: the control points of a smooth curve."""
+        return len(c["ctrl"]) if c.get("ctrl") else len(c["pts"])
+
     def _points_changed(self, n) -> None:
         c = self._sel()
-        if c is None:
+        if c is None or int(n) == self._count(c):
             return
         closed = c.get("closed", False)
         n = max(3 if closed else 2, int(n))
@@ -1025,7 +1032,16 @@ class SketchPanel(QWidget):
         k = self.ext_dir.currentData()
         direction = None if k is None or k < 0 else np.eye(3)[int(k)]
         for c in cs:
-            v, f = sketch.cage_from_curve(c["pts"], c.get("closed", False), c["view"], distance,
+            smooth = bool(c.get("ctrl"))
+            src = c["pts"]
+            if smooth:
+                # a curve through control points: the cage has one point per control point
+                # (not one per drawn segment), placed so the smoothed surface passes through
+                # them: light to edit, and the surface follows the curve on screen
+                src = np.asarray(c["ctrl"], dtype=float)
+                if distance != 0:
+                    src = sketch.through_points(src, [], c.get("closed", False))
+            v, f = sketch.cage_from_curve(src, c.get("closed", False), c["view"], distance,
                                           int(self.ext_n.value()), self.caps.isChecked(),
                                           direction, self.both.isChecked(),
                                           self.taper.value() / 100.0)
@@ -1034,14 +1050,23 @@ class SketchPanel(QWidget):
                 # the surface (a hexagon stays a hexagon, not a disc inside it).
                 n = len(v) - 1
                 pts0 = np.array(v[:n])
-                src = sketch._clean(np.asarray(c["pts"], dtype=float), True)
+                outline = np.asarray(c["ctrl"] if smooth else c["pts"], dtype=float)
+                src = sketch._clean(outline, True)
                 same = len(src) == n and np.allclose(src, pts0)
                 order = list(range(n)) if same else list(range(n))[::-1]
-                cps = [order[i] if not same else i for i in sketch.corner_points(c["pts"], True)]
+                cps = [] if smooth else [order[i] if not same else i
+                                         for i in sketch.corner_points(outline, True)]
                 for i in cps:
                     corners[base + i] = 10.0
                 ring = sketch.through_points(pts0, cps, True)
                 v = [tuple(map(float, q)) for q in ring] + list(v[n:])
+            if distance != 0 and not c.get("closed", False) and f:
+                # an open strip: its four corners stay corners, so the smoothed edge
+                # reaches the ends of the curve instead of rounding them off
+                seg = max(1, int(self.ext_n.value()))
+                n = len(v) // (seg + 1)
+                for i in (0, n - 1, seg * n, seg * n + n - 1):
+                    corners[base + i] = 10.0
             verts += v
             faces += [tuple(i + base for i in fc) for fc in f]
             base += len(v)
@@ -1704,7 +1729,7 @@ class SketchPanel(QWidget):
         if c is None:
             return
         n, ok = QInputDialog.getInt(self.app.viewport, T("Points"), T("Points"),
-                                    len(c["pts"]), 2, 2000)
+                                    self._count(c), 2, 2000)
         if ok:
             self.npts.setValue(n)
 

@@ -916,4 +916,5 @@ FR = {
     'Selection on the skin, cage, symmetry, soft': 'Sélection sur la peau, cage, symétrie, doux',
     'Show everything': 'Tout afficher',
     'Simple column': 'Colonne simple',
+    'control points': 'points de contrôle',
 }

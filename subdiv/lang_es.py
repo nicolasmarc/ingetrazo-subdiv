@@ -916,4 +916,5 @@ ES = {
     'Selection on the skin, cage, symmetry, soft': 'Selección sobre la piel, jaula, simetría, suave',
     'Show everything': 'Mostrar todo',
     'Simple column': 'Columna simple',
+    'control points': 'puntos de control',
 }

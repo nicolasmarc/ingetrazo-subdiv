@@ -108,10 +108,56 @@ def _qimage(ref):
     return hit
 
 
-def body_mask(app, groups, width, height):
-    """An ARGB image the size of the viewport, opaque where a SubD body shows on screen."""
+_MESH_CACHE: dict = {}          # id(mesh) -> (face count, positions, loops)
+_MASK_CACHE: dict = {}
+
+
+def _mesh_arrays(mesh):
+    """The mesh's corner positions as one array and its faces as index lists (cached)."""
+    key = id(mesh)
+    hit = _MESH_CACHE.get(key)
+    n = len(mesh.faces)
+    if hit is not None and hit[0] == n and hit[3] is mesh:
+        return hit[1], hit[2]
+    index, pos, loops = {}, [], []
+    for face in mesh.faces:
+        ids = []
+        for v in face.loop:
+            k = id(v)
+            i = index.get(k)
+            if i is None:
+                i = index[k] = len(pos)
+                p = v.position
+                pos.append((p.x(), p.y(), p.z()))
+            ids.append(i)
+        if len(ids) >= 3:
+            loops.append(ids)
+    if len(_MESH_CACHE) > 32:
+        _MESH_CACHE.clear()
+    P = np.asarray(pos, dtype=float).reshape(-1, 3)
+    _MESH_CACHE[key] = (n, P, loops, mesh)
+    return P, loops
+
+
+def _view_key(app, width, height):
+    """A fingerprint of the camera: where a few fixed points land on screen."""
+    probe = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    px, py, front = app.world_to_pixels(probe)
+    return (int(width), int(height), tuple(np.round(np.asarray(px, float), 3)),
+            tuple(np.round(np.asarray(py, float), 3)), tuple(bool(f) for f in front))
+
+
+def body_mask(app, groups, width, height, version=None):
+    """An ARGB image the size of the viewport, opaque where a SubD body shows on screen.
+    Built once per camera and model state: every corner is projected in one call."""
     from PySide6.QtCore import QPointF
     from PySide6.QtGui import QColor, QImage, QPainter, QPolygonF
+    key = (_view_key(app, width, height), version,
+           tuple((id(getattr(g, "mesh", None)), len(getattr(getattr(g, "mesh", None), "faces", ())))
+                 for g in groups))
+    hit = _MASK_CACHE.get("last")
+    if hit is not None and hit[0] == key:
+        return hit[1]
     img = QImage(max(1, int(width)), max(1, int(height)), QImage.Format_ARGB32_Premultiplied)
     img.fill(0)
     qp = QPainter(img)
@@ -120,19 +166,22 @@ def body_mask(app, groups, width, height):
     drew = False
     for g in groups:
         mesh = getattr(g, "mesh", None)
-        if mesh is None:
+        if mesh is None or not getattr(mesh, "faces", None):
             continue
-        for face in mesh.faces:
-            pts = np.array([[v.position.x(), v.position.y(), v.position.z()] for v in face.loop])
-            if len(pts) < 3:
+        P, loops = _mesh_arrays(mesh)
+        if not len(P):
+            continue
+        px, py, front = app.world_to_pixels(P)
+        px, py, front = np.asarray(px, float), np.asarray(py, float), np.asarray(front, bool)
+        for ids in loops:
+            if not front[ids].all():
                 continue
-            px, py, front = app.world_to_pixels(pts)
-            if not bool(np.all(front)):
-                continue
-            qp.drawPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in zip(px, py)]))
+            qp.drawPolygon(QPolygonF([QPointF(px[i], py[i]) for i in ids]))
             drew = True
     qp.end()
-    return img if drew else None
+    out = img if drew else None
+    _MASK_CACHE["last"] = (key, out)
+    return out
 
 
 def draw_reference(app, painter, ref, selected=False, hole=None) -> None:
