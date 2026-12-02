@@ -1536,3 +1536,44 @@ def _symmetric(cage, tool, sel, value, axis, pending, sym):
         except ValueError:                           # already done by the first pass
             pass
     return res
+
+
+def vertex_normals(cage: Cage, vids) -> dict:
+    """The outward direction at each point: the sum of its faces' normals (unit), or
+    absent when they cancel out."""
+    want = set(vids)
+    acc: dict = {}
+    for fi, f in enumerate(cage.faces):
+        if not want.intersection(f):
+            continue
+        n = cage.face_normal(fi)
+        for v in f:
+            if v in want:
+                a = acc.setdefault(v, [0.0, 0.0, 0.0])
+                for k in range(3):
+                    a[k] += n[k]
+    out = {}
+    for v, a in acc.items():
+        L = math.sqrt(_dot(a, a))
+        if L > 1e-12:
+            out[v] = (a[0] / L, a[1] / L, a[2] / L)
+    return out
+
+
+def pull_points(cage: Cage, vids, value: float, sym: dict | None = None) -> Result:
+    """Pull points (or the points of inner edges, or of a mixed selection) outward, each
+    along its own normal: a bulge where the surface swells, a dent with a negative value.
+    With an active symmetry the mirrored points follow."""
+    vids = list(dict.fromkeys(int(v) for v in vids))
+    if not vids:
+        raise ValueError(_T("Select points, edges or faces to pull"))
+    partners = mirror_partners(cage, sym) if sym and sym.get("on") else {}
+    allv = list(dict.fromkeys(vids + [partners[v] for v in vids if v in partners]))
+    normals = vertex_normals(cage, allv)
+    for v in allv:
+        n = normals.get(v)
+        if n is None:
+            continue
+        p = cage.verts[v]
+        cage.verts[v] = (p[0] + n[0] * value, p[1] + n[1] * value, p[2] + n[2] * value)
+    return Result(("v", vids[0]), _T("{n} points pulled along the surface's normal", n=len(vids)))

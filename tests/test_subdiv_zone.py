@@ -58,3 +58,14 @@ def test_items_kept_in_the_zone():
     far = c.faces[-1]
     items = [("f", 0), ("f", len(c.faces) - 1), ("v", f[2]), ("v", far[2]), ("e", f[0], f[1])]
     assert zone.keep_in_zone(items, sets) == [("f", 0), ("v", f[2]), ("e", f[0], f[1])]
+
+
+def test_pull_points_along_their_normal():
+    from subdiv import ops
+    c = Cage.box((1.0, 1.0, 1.0))
+    top = max(range(len(c.verts)), key=lambda i: c.verts[i][2] + c.verts[i][0] + c.verts[i][1])
+    p0 = c.verts[top]
+    ops.pull_points(c, [top], 0.1)
+    d = [c.verts[top][k] - p0[k] for k in range(3)]
+    assert abs(sum(x * x for x in d) ** 0.5 - 0.1) < 1e-9
+    assert all(x > 0 for x in d)                       # a corner goes out diagonally

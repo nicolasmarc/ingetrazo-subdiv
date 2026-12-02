@@ -954,4 +954,12 @@ ES = {
     'Work zone ended: the whole piece again ({n} faces)': 'Zona de trabajo terminada: de nuevo la pieza entera ({n} caras)',
     'End the work zone': 'Terminar la zona de trabajo',
     'Work on the selection': 'Trabajar en la selección',
+    'Select points, edges or faces to pull': 'Seleccione puntos, aristas o caras que tirar',
+    "{n} points pulled along the surface's normal": '{n} puntos tirados según la normal de la superficie',
+    'Moving the curves': 'Moviendo las curvas',
+    'Turning the curves': 'Girando las curvas',
+    'Pulling the curves into a surface': 'Tirando de las curvas en superficie',
+    '{n} curves moved': '{n} curva(s) movida(s)',
+    '{n} curves turned': '{n} curva(s) girada(s)',
+    '{n} curves copied': '{n} curva(s) copiada(s)',
 }

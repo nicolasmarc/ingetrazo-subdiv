@@ -954,4 +954,12 @@ FR = {
     'Work zone ended: the whole piece again ({n} faces)': 'Zone de travail terminée : la pièce entière à nouveau ({n} faces)',
     'End the work zone': 'Fin de la zone de travail',
     'Work on the selection': 'Travailler sur la sélection',
+    'Select points, edges or faces to pull': 'Sélectionnez des points, arêtes ou faces à tirer',
+    "{n} points pulled along the surface's normal": '{n} points tirés selon la normale de la surface',
+    'Moving the curves': 'Déplacement des courbes',
+    'Turning the curves': 'Rotation des courbes',
+    'Pulling the curves into a surface': 'Les courbes tirées en surface',
+    '{n} curves moved': '{n} courbe(s) déplacée(s)',
+    '{n} curves turned': '{n} courbe(s) tournée(s)',
+    '{n} curves copied': '{n} courbe(s) copiée(s)',
 }

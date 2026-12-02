@@ -35,6 +35,7 @@ The geometry and the tool logic live in the other modules of this package
 from __future__ import annotations
 
 import logging
+import json
 import math
 
 import numpy as np
@@ -58,6 +59,7 @@ from .edit import Cage, ekey
 from . import modeling
 from . import valuetag
 from . import marquee
+from . import sketch
 from . import isolate
 from . import zone as subdiv_zone
 
@@ -3659,6 +3661,7 @@ class SubdPanel(QWidget):
         if sk is not None:
             sk.draw(viewport, painter)
         self._draw_marquee(painter)
+        self._draw_curve_handles(painter)
         multi = self._multi()
         if multi and self.active_group() not in multi:        # a selection box took pieces
             self.active_uid = multi[0].uid
@@ -4075,6 +4078,9 @@ class SubdPanel(QWidget):
         if mods & Qt.AltModifier:
             return False
         if (getattr(getattr(vp, "active_tool", None), "name", "") == "Select"
+                and not mods & Qt.ShiftModifier and self._curve_press(ev)):
+            return True
+        if (getattr(getattr(vp, "active_tool", None), "name", "") == "Select"
                 and not mods & Qt.ShiftModifier and self.handles.currentData() != "none"):
             g0 = self.active_group()
             if g0 is not None and self._grab_pull(g0, ev.position(),
@@ -4246,6 +4252,8 @@ class SubdPanel(QWidget):
         d = self._drag
         if d is None:
             return False
+        if d.get("curves"):
+            return self._curve_move(ev, d)
         if not (ev.buttons() & Qt.LeftButton):
             self._drag = None
             return False
@@ -4334,6 +4342,13 @@ class SubdPanel(QWidget):
             return swallowed
         self._drag = None
         vp = self.app.viewport
+        if d.get("curves"):
+            if d["started"] and abs(d.get("value", 0.0)) > 1e-12:
+                self._curve_apply(d, d["value"])
+            elif d["started"]:
+                self.sketch_panel.load()                    # nothing moved: as it was
+            vp.update()
+            return True
         if not d["started"] and d.get("cycle"):
             self._cycle_click()                      # same spot again: the next item
             return True
@@ -4348,6 +4363,293 @@ class SubdPanel(QWidget):
             self._apply_moved(d, d["value"])
         vp.update()
         return True
+
+    # ---- sketch curves: the same move / turn / pull handles as the cage ---------------
+    def _curve_set(self):
+        """``(curves, centre, (iu, iv, inn))`` for the chosen sketch curves, or None."""
+        sk = getattr(self, "sketch_panel", None)
+        if (sk is None or sk.active or not sk.curves or self.handles.currentData() == "none"
+                or self._sels() or self._mq is not None):
+            return None
+        d = self._drag
+        if d is not None and d.get("curves"):
+            ids = set(d["ids"])
+            cs = [c for c in sk.curves if c["id"] in ids]
+        else:
+            cs = sk._chosen()
+        if not cs:
+            return None
+        P = np.vstack([np.asarray(c["pts"], float).reshape(-1, 3) for c in cs])
+        if d is not None and d.get("curves") and d.get("started"):
+            c0 = np.asarray(d["pivot_t"], float) + np.asarray(d["delta"], float)
+        else:
+            c0 = P.mean(axis=0)
+        return cs, c0, sketch.plane_axes(cs[0]["view"])
+
+    def _curve_handles(self):
+        cs_info = self._curve_set()
+        if cs_info is None:
+            return None
+        cs, c, (iu, iv, inn) = cs_info
+        reach = self._world_len(c, self.REACH_PX)
+        unit = {}
+        for i in (iu, iv, inn):
+            e = np.zeros(3)
+            e[i] = 1.0
+            unit[i] = e
+        world = [c] + [c + unit[i] * reach for i in (iu, iv, inn)]
+        world += [c + unit[inn] * self._world_len(c, self.PULL_FROM_PX),
+                  c + unit[inn] * self._world_len(c, self.PULL_TO_PX)]
+        radius = self._world_len(c, self.RING_PX)
+        u, v = unit[iu], unit[iv]
+        ring = [c + (u * math.cos(t) + v * math.sin(t)) * radius
+                for t in np.linspace(0, 2 * math.pi, self.RING_STEPS + 1)]
+        xs, ys, _f = self.app.world_to_pixels(np.array(world + ring, dtype=float))
+        pts = [QPointF(float(x), float(y)) for x, y in zip(xs, ys)]
+        return {"c": c, "unit": unit, "axes": (iu, iv, inn), "centre": pts[0],
+                "tips": {iu: pts[1], iv: pts[2], inn: pts[3]},
+                "pull": (pts[4], pts[5]), "ring": pts[6:]}
+
+    def _draw_curve_handles(self, painter) -> None:
+        h = self._curve_handles()
+        if h is None:
+            return
+        names = "xyz"
+        d = self._drag if (self._drag or {}).get("curves") else None
+        busy = d["ckind"] if d is not None and d.get("started") else None
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        iu, iv, inn = h["axes"]
+        if busy in (None, "rot"):
+            painter.setPen(QPen(AXIS_COLOR[names[inn]], 3.2 if busy else 2.4))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPolyline(QPolygonF(h["ring"]))
+        if busy in (None, "move"):
+            for i, tip in h["tips"].items():
+                if busy and d.get("axis_i") != i:
+                    continue
+                col = AXIS_COLOR[names[i]]
+                dx, dy = tip.x() - h["centre"].x(), tip.y() - h["centre"].y()
+                n = math.hypot(dx, dy)
+                painter.setPen(QPen(col, 2.4))
+                if n < 6.0:
+                    painter.setBrush(QBrush(col))
+                    painter.drawEllipse(tip, 6.5, 6.5)
+                    continue
+                ux, uy = dx / n, dy / n
+                base = QPointF(tip.x() - ux * 16.0, tip.y() - uy * 16.0)
+                painter.drawLine(h["centre"], base)
+                painter.setPen(QPen(QColor(255, 255, 255), 1.2))
+                painter.setBrush(QBrush(col))
+                painter.drawPolygon(QPolygonF([QPointF(tip.x() + ux * 4.0, tip.y() + uy * 4.0),
+                                               QPointF(base.x() - uy * 7.0, base.y() + ux * 7.0),
+                                               QPointF(base.x() + uy * 7.0, base.y() - ux * 7.0)]))
+        if busy in (None, "pull"):
+            a, b = h["pull"]
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            L = math.hypot(dx, dy)
+            col = self.PULL_COLOR
+            if L >= 6.0:
+                ux, uy = dx / L, dy / L
+                base = QPointF(b.x() - ux * 18.0, b.y() - uy * 18.0)
+                painter.setPen(QPen(col, 4.0))
+                painter.drawLine(a, base)
+                painter.setPen(QPen(QColor(120, 90, 0), 1.2))
+                painter.setBrush(QBrush(col))
+                painter.drawPolygon(QPolygonF([QPointF(b.x() + ux * 4.0, b.y() + uy * 4.0),
+                                               QPointF(base.x() - uy * 9.0, base.y() + ux * 9.0),
+                                               QPointF(base.x() + uy * 9.0, base.y() - ux * 9.0)]))
+        if d is not None and d.get("ckind") == "pull" and d.get("started"):
+            self._draw_curve_ghost(painter, d)
+        painter.setPen(QPen(QColor(40, 40, 40), 1.2))
+        painter.setBrush(QBrush(QColor(255, 255, 255)))
+        painter.drawEllipse(h["centre"], 4.0, 4.0)
+        painter.restore()
+        self._draw_tags(painter, curves=True)
+
+    def _draw_curve_ghost(self, painter, d) -> None:
+        """The surface a pull will make: the curves offset, joined to where they are."""
+        sk = self.sketch_panel
+        off = np.asarray(d["dir"], float) * float(d.get("value", 0.0))
+        painter.setPen(QPen(QColor(235, 185, 25, 220), 1.6, Qt.DashLine))
+        for c in sk.curves:
+            if c["id"] not in d["ids"]:
+                continue
+            P = np.asarray(c["pts"], float).reshape(-1, 3)
+            Q = P + off
+            xs, ys, _f = self.app.world_to_pixels(np.vstack([P, Q]))
+            n = len(P)
+            top = [QPointF(float(xs[n + i]), float(ys[n + i])) for i in range(n)]
+            if c.get("closed"):
+                top.append(top[0])
+            painter.drawPolyline(QPolygonF(top))
+            step = max(1, n // 12)
+            for i in list(range(0, n, step)) + ([n - 1] if not c.get("closed") else []):
+                painter.drawLine(QPointF(float(xs[i]), float(ys[i])),
+                                 QPointF(float(xs[n + i]), float(ys[n + i])))
+
+    def _curve_press(self, ev) -> bool:
+        """Press on a handle of the chosen curves: move along an axis, turn in their
+        plane, or pull them into a surface (the yellow arrow). Ctrl + move or turn: a copy."""
+        h = self._curve_handles()
+        if h is None:
+            return False
+        pos = ev.position()
+        kind, axis_i = None, None
+        for i, tip in h["tips"].items():
+            if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 13.0:
+                kind, axis_i = "move", i
+                break
+        if kind is None:
+            a, b = h["pull"]
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 < 1e-6 else max(0.0, min(1.0, ((pos.x() - a.x()) * dx
+                                                         + (pos.y() - a.y()) * dy) / L2))
+            if (math.hypot(pos.x() - b.x(), pos.y() - b.y()) <= 15.0
+                    or math.hypot(pos.x() - (a.x() + t * dx), pos.y() - (a.y() + t * dy)) <= 7.0):
+                kind = "pull"
+        if kind is None:
+            ring = h["ring"]
+            for p, q in zip(ring, ring[1:]):
+                dx, dy = q.x() - p.x(), q.y() - p.y()
+                L2 = dx * dx + dy * dy
+                t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, ((pos.x() - p.x()) * dx
+                                                             + (pos.y() - p.y()) * dy) / L2))
+                if math.hypot(pos.x() - (p.x() + t * dx), pos.y() - (p.y() + t * dy)) <= 9.0:
+                    kind = "rot"
+                    break
+        if kind is None:
+            return False
+        sk = self.sketch_panel
+        cs = self._curve_set()[0]
+        iu, iv, inn = h["axes"]
+        self._drag = {
+            "curves": True, "ckind": kind, "axis_i": axis_i, "press": (pos.x(), pos.y()),
+            "started": False, "pivot_t": tuple(map(float, h["c"])),
+            "dir": tuple(map(float, h["unit"][axis_i if kind == "move" else inn])),
+            "normal": tuple(map(float, h["unit"][inn])), "delta": (0.0, 0.0, 0.0),
+            "ids": [c["id"] for c in cs], "copy": kind != "pull" and bool(
+                ev.modifiers() & Qt.ControlModifier),
+            "source": [json.loads(json.dumps(c)) for c in cs],
+            "rot": kind == "rot",
+        }
+        self._say({"move": T("Moving the curves"), "rot": T("Turning the curves"),
+                   "pull": T("Pulling the curves into a surface")}[kind])
+        return True
+
+    def _curve_transformed(self, src, d, value):
+        """A copy of curve ``src`` moved or turned by ``value``."""
+        c = json.loads(json.dumps(src))
+        if d["ckind"] == "move":
+            delta = np.asarray(d["dir"], float) * value
+
+            def f(P):
+                return (np.asarray(P, float) + delta).tolist()
+            _iu, _iv, inn = sketch.plane_axes(c["view"])
+            c["offset"] = float(c.get("offset", 0.0)) + float(delta[inn])
+        else:
+            n = np.asarray(d["normal"], float)
+            piv = np.asarray(d["pivot_t"], float)
+            co, si = math.cos(value), math.sin(value)
+
+            def f(P):
+                P = np.asarray(P, float) - piv
+                rot = P * co + np.cross(n, P) * si + np.outer(P @ n, n) * (1 - co)
+                return (rot + piv).tolist()
+        c["pts"] = f(c["pts"])
+        if c.get("ctrl"):
+            c["ctrl"] = f(c["ctrl"])
+        return c
+
+    def _curve_show(self, d, value) -> None:
+        """Put the moved / turned curves in place of the originals (or the copies)."""
+        sk = self.sketch_panel
+        new = [self._curve_transformed(src, d, value) for src in d["source"]]
+        if d["copy"]:
+            if "copy_ids" not in d:
+                start = sketch.next_id(sk.curves)
+                d["copy_ids"] = [start + k for k in range(len(new))]
+            for c, cid in zip(new, d["copy_ids"]):
+                c["id"] = cid
+            keep = [c for c in sk.curves if c["id"] not in d["copy_ids"]]
+            sk.curves = keep + new
+        else:
+            by = {c["id"]: c for c in new}
+            sk.curves = [by.get(c["id"], c) for c in sk.curves]
+
+    def _curve_move(self, ev, d) -> bool:
+        if not (ev.buttons() & Qt.LeftButton):
+            self._drag = None
+            return False
+        vp = self.app.viewport
+        pos = ev.position()
+        o, ray = vp._pixel_to_ray(pos.x(), pos.y())
+        if o is None:
+            return True
+        o, ray = self._xyz(o), self._xyz(ray)
+        if not d["started"]:
+            if math.hypot(pos.x() - d["press"][0], pos.y() - d["press"][1]) < 4.0:
+                return True
+            if d["ckind"] == "rot":
+                d["s0"] = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d["normal"])
+                d["total"] = 0.0
+                if d["s0"] is None:
+                    return True
+                d["last"] = d["s0"]
+            else:
+                d["s0"] = subdiv_ops.closest_on_axis(o, ray, d["pivot_t"], d["dir"])
+                if d["s0"] is None:
+                    return True
+            d["started"] = True
+        if d["ckind"] == "rot":
+            a = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d["normal"])
+            if a is None:
+                return True
+            d["total"] += (a - d["last"] + math.pi) % (2.0 * math.pi) - math.pi
+            d["last"] = a
+            ang = d["total"]
+            if ev.modifiers() & Qt.ControlModifier and not d["copy"]:
+                ang = math.radians(round(math.degrees(ang) / 15.0) * 15.0)
+            d["value"] = ang
+        else:
+            s1 = subdiv_ops.closest_on_axis(o, ray, d["pivot_t"], d["dir"])
+            if s1 is None:
+                return True
+            d["value"] = s1 - d["s0"]
+            d["delta"] = tuple(c * d["value"] for c in d["dir"])
+        d["at"] = (pos.x(), pos.y())
+        if d["ckind"] in ("move", "rot"):
+            self._curve_show(d, d["value"])
+        vp.update()
+        return True
+
+    def _curve_apply(self, d, value: float) -> None:
+        """Finish a curve move, turn or pull for ``value``: one undo step, and the value
+        tag stays to type the exact number."""
+        sk = self.sketch_panel
+        vp = self.app.viewport
+        sk.load()                                      # the curves as saved, then the change
+        d["value"] = value
+        if d["ckind"] == "pull":
+            d["delta"] = tuple(c * value for c in d["dir"])
+            sk.picked = list(d["ids"])
+            sk._make(value * (1.0 if d["dir"] == d["normal"] else -1.0))
+        else:
+            if d["ckind"] == "move":
+                d["delta"] = tuple(c * value for c in d["dir"])
+            self._curve_show(d, value)
+            sk._save()
+            sk._fill_list()
+            what = {"move": T("{n} curves moved"), "rot": T("{n} curves turned")}[d["ckind"]]
+            if d["copy"]:
+                what = T("{n} curves copied")
+            self._say(what.replace("{n}", str(len(d["ids"]))))
+        stack = getattr(vp.history, "undo_stack", [])
+        self._tag = ({"drag": d, "cmd": stack[-1], "kind": "angle" if d["ckind"] == "rot"
+                      else "length"} if stack and not getattr(vp.history, "last_error", None)
+                     else None)
+        vp.update()
 
     # ---- Pull: the yellow arrow on selected faces or open edges -----------------------
     PULL_FROM_PX = 96.0                # the yellow arrow starts beyond the move arrows
@@ -4368,12 +4670,11 @@ class SubdPanel(QWidget):
                 return None
             c = np.mean(np.array(cs, dtype=float), axis=0)
             return "faces", c, n / np.linalg.norm(n)
-        if all(x[0] == "e" for x in sels):
-            ef = cage.edge_faces()
+        ef = cage.edge_faces()
+        if all(x[0] == "e" for x in sels) and all(
+                len(ef.get(ekey(x[1], x[2]), ())) == 1 for x in sels):
             dirs, mids = [], []
             for x in sels:
-                if len(ef.get(ekey(x[1], x[2]), ())) != 1:
-                    return None                         # an inner edge: nothing to pull
                 o = subdiv_ops._outward(cage, x[1], x[2])
                 if o is None:
                     return None
@@ -4384,7 +4685,16 @@ class SubdPanel(QWidget):
             if np.linalg.norm(n) < 1e-12:
                 return None
             return "edges", np.mean(np.array(mids, dtype=float), axis=0), n / np.linalg.norm(n)
-        return None
+        # points, inner edges, or a mix: each point along the surface's normal there
+        vset = subdiv_ops.vertex_union(cage, sels)
+        normals = subdiv_ops.vertex_normals(cage, vset)
+        if not normals:
+            return None
+        n = np.sum(np.array(list(normals.values()), dtype=float), axis=0)
+        if np.linalg.norm(n) < 1e-9:                    # a ring all round: the first one's
+            n = np.array(next(iter(normals.values())), dtype=float)
+        c = np.mean(np.array([cage.verts[v] for v in vset], dtype=float), axis=0)
+        return "points", c, n / np.linalg.norm(n)
 
     def _pull_pixels(self, cage):
         t = self._pull_target(cage)
@@ -4448,7 +4758,7 @@ class SubdPanel(QWidget):
             "axis": tuple(map(float, n)), "items": sels, "sel0": self.sel,
             "extra0": list(self.extra),
         }
-        self._say(T("Ctrl: extruding a new block") if ctrl else T("Pulling"))
+        self._say(T("Ctrl: extruding a new block") if ctrl and kind != "points" else T("Pulling"))
         return True
 
     def _pull_apply(self, cage, d, value: float) -> str:
@@ -4464,6 +4774,10 @@ class SubdPanel(QWidget):
                         items.append(m)
             res = subdiv_ops.grow_faces(cage, items, value, separate=d.get("separate"))
             return res.message if hasattr(res, "message") else T("Pulled")
+        if d["pull"] == "points":
+            res = subdiv_ops.pull_points(cage, subdiv_ops.vertex_union(cage, items), value,
+                                         d.get("sym"))
+            return res.message
         if len(items) == 1:
             res = subdiv_ops.apply_tool(cage, "grow_edge", items[0], value, "auto", None,
                                         sym=d.get("sym"))
@@ -4471,9 +4785,18 @@ class SubdPanel(QWidget):
             res = subdiv_ops.grow_items(cage, items, value, "auto")
         return res.message if hasattr(res, "message") else T("Pulled")
 
+    def _curve_handle_under(self, pos) -> bool:
+        h = self._curve_handles()
+        if h is None:
+            return False
+        for tip in list(h["tips"].values()) + [h["pull"][1]]:
+            if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 15.0:
+                return True
+        return any(math.hypot(pos.x() - q.x(), pos.y() - q.y()) <= 7.0 for q in h["ring"])
+
     def handle_under(self, pos) -> bool:
         """A move arrow, a turning ring or the yellow Pull arrow under ``pos``."""
-        if self.arrow_under(pos) is not None:
+        if self.arrow_under(pos) is not None or self._curve_handle_under(pos):
             return True
         g = self.active_group()
         if g is None:
@@ -4550,6 +4873,9 @@ class SubdPanel(QWidget):
     def _apply_moved(self, d, value: float) -> None:
         """Commit drag ``d`` for ``value`` (an angle for a turn, a distance otherwise),
         then keep the tag so the value can be typed again."""
+        if d.get("curves"):
+            self._curve_apply(d, value)
+            return
         vp = self.app.viewport
         cage = d["base"].copy()
         soft = 0.0 if d.get("whole") else d.get("soft", self._soft())
@@ -4708,8 +5034,11 @@ class SubdPanel(QWidget):
         painter.setPen(QPen(QColor(255, 255, 255) if editable else QColor(20, 20, 20), 1.0))
         painter.drawText(r, int(Qt.AlignCenter), text)
 
-    def _draw_tags(self, painter) -> None:
+    def _draw_tags(self, painter, curves: bool = False) -> None:
         d = self._drag
+        t0 = self._tag
+        if bool((d or {}).get("curves") or ((t0 or {}).get("drag") or {}).get("curves")) != curves:
+            return                       # curve drags draw their tag with the curve handles
         if d is not None and d.get("started") and d.get("at") is not None and "value" in d:
             kind = "angle" if d.get("rot") else "length"
             self._draw_tag_box(painter, valuetag.text_of(kind, d["value"]),
@@ -4781,6 +5110,8 @@ class SubdPanel(QWidget):
             return False
         self._tag = None
         d = t["drag"]
+        if d.get("curves"):
+            self.sketch_panel.load()
         self._apply_moved(d, value)
         vp.update()
         return True
