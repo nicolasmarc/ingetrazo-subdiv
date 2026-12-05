@@ -763,7 +763,7 @@ class SubdPanel(QWidget):
     def editing_shown(self) -> bool:
         """Something of the SubD editing is on screen: picked items, handles, a sketch tool."""
         sk = getattr(self, "sketch_panel", None)
-        if self._sels() or (sk is not None and sk.active):
+        if self._sels() or (sk is not None and (sk.active or sk.sel is not None or sk.picked)):
             return True
         g = self.active_group()
         sel = getattr(self.app.viewport.scene, "selection", None) or ()
@@ -780,6 +780,8 @@ class SubdPanel(QWidget):
                 sk.finish()
             if sk.active:
                 sk.choose(sk.tool)
+        if sk is not None and (sk.sel is not None or sk.picked):   # the chosen curves too
+            sk._select(None)
         self.pending = None
         self._clear_sel()
         vp = self.app.viewport
@@ -1611,12 +1613,15 @@ class SubdPanel(QWidget):
                         f"{other.name} — " + T("cage kept ({n} faces)", n=len(kept[0].faces)),
                         other.uid)
                     continue
-                n = len(self._world_loops(other))
+                if (getattr(other, "ext", None) or {}).get(subdiv_group.ZONE_REST):
+                    continue                            # the rest of a work zone: not a model
+                n = self._face_count(other)
                 if n:
                     self.convertible.addItem(f"{other.name} ({n})", other.uid)
-        loose = self._loose_loops()
-        if loose:
-            self.convertible.addItem(T("Loose faces of the model ({n})", n=len(loose)), "__loose__")
+        smesh = getattr(self.app.scene, "mesh", None)
+        nloose = len(getattr(smesh, "faces", ()) or ()) if smesh is not None else 0
+        if nloose:
+            self.convertible.addItem(T("Loose faces of the model ({n})", n=nloose), "__loose__")
         j = self.convertible.findData(keep)
         if j >= 0:
             self.convertible.setCurrentIndex(j)
@@ -1673,24 +1678,36 @@ class SubdPanel(QWidget):
         self._sync()
 
     def delete_item(self, item) -> None:
-        """Supr on a selected SubD item removes just that: a face, the faces on an
-        edge, or the faces around a point. The rest of the piece stays (one undo step)."""
+        """Supr removes what is selected: the faces, the faces on the edges, the faces
+        around the points (all of them, not only the last one picked). Deleting every
+        face deletes the piece. One undo step."""
         g = self.active_group()
         if g is None or item is None:
             return
         cage, levels, lines = _state(g)
         cage = cage.copy()
-        kind, idx = item[0], item[1]
-        if kind == "f":
-            drop = {idx}
-        elif kind == "e":
-            a, b = item[1], item[2]
-            drop = {i for i, f in enumerate(cage.faces)
-                    if any({f[k], f[(k + 1) % len(f)]} == {a, b} for k in range(len(f)))}
-        else:                                          # a point
-            drop = {i for i, f in enumerate(cage.faces) if idx in f}
-        if not drop or len(drop) >= len(cage.faces):
-            self._say(T("A cage needs at least one face"))
+        items = [x for x in self._sels() if subdiv_ops.valid(cage, x)] or [item]
+        drop = set()
+        for it in items:
+            if it[0] == "f":
+                drop.add(it[1])
+            elif it[0] == "e":
+                a, b = it[1], it[2]
+                drop |= {i for i, f in enumerate(cage.faces)
+                         if any({f[k], f[(k + 1) % len(f)]} == {a, b} for k in range(len(f)))}
+            else:                                      # a point
+                drop |= {i for i, f in enumerate(cage.faces) if it[1] in f}
+        if not drop:
+            return
+        if len(drop) >= len(cage.faces):               # nothing left: the piece goes
+            vp = self.app.viewport
+            others = [z for z in [self._zone_info(g)] if z is not None and z["rest"] is not None]
+            vp.history.execute(_ReplaceGroups([g] + [z["rest"] for z in others], []))
+            self._clear_sel()
+            self.active_uid = None
+            self.refresh()
+            self._say(T("Piece deleted — Ctrl+Z brings it back"))
+            vp.update()
             return
         cage.remove_faces(drop)
         cage.prune()
@@ -3069,8 +3086,9 @@ class SubdPanel(QWidget):
         that group is joined into the active one (one undo step) and the face is added to
         the selection, so you can loft or bridge between two pieces."""
         a = self.active_group()
-        if a is None or self.tool not in ("loft", "bridge") or \
-                self.pick_item(None, pos.x(), pos.y()) is not None:
+        if a is None or self.pick_item(None, pos.x(), pos.y()) is not None:
+            return False
+        if self.tool not in ("loft", "bridge") and not self._sels():
             return False
         found = self._other_hit(pos.x(), pos.y())
         if found is None:
@@ -3092,8 +3110,12 @@ class SubdPanel(QWidget):
         self.extra = sels[:-1]
         self._swallow = True
         self.pending = None
-        self._say(T("Joined the other piece: now Apply to {tool} between them",
-                    tool=T(subdiv_ops.SPECS[self.tool].label)))
+        if self.tool in ("loft", "bridge"):
+            self._say(T("Joined the other piece: now Apply to {tool} between them",
+                        tool=T(subdiv_ops.SPECS[self.tool].label)))
+        else:
+            self._say(T("The other piece joined this one, so both can be worked on together "
+                        "(Ctrl+Z to undo)"))
         self.refresh()
         self._sync()
         self.app.viewport.update()
@@ -3297,6 +3319,14 @@ class SubdPanel(QWidget):
             col = face.attrs.get("color") if getattr(face, "attrs", None) else None
             out.append((pts, col))
         return out
+
+    def _face_count(self, g) -> int:
+        """How many faces a group and the groups nested in it hold (cheap: no copy)."""
+        mesh = getattr(g, "mesh", None)
+        n = len(getattr(mesh, "faces", ()) or ()) if mesh is not None else 0
+        for kid in getattr(g, "children", None) or ():
+            n += self._face_count(kid)
+        return n
 
     def _world_loops(self, g, M=None):
         """The faces of a group and of every group nested in it, in world coordinates."""
@@ -3795,12 +3825,13 @@ class SubdPanel(QWidget):
 
     def _world_len(self, c, pixels: float) -> float:
         """The world length that spans ``pixels`` on screen around point ``c``."""
-        pts = np.array([c, [c[0] + 1, c[1], c[2]], [c[0], c[1] + 1, c[2]],
-                        [c[0], c[1], c[2] + 1]], dtype=float)
+        h = 1e-3                     # a small step: a metre away can be behind the eye up close
+        pts = np.array([c, [c[0] + h, c[1], c[2]], [c[0], c[1] + h, c[2]],
+                        [c[0], c[1], c[2] + h]], dtype=float)
         xs, ys, _f = self.app.world_to_pixels(pts)
         d2 = sum((float(xs[i]) - float(xs[0])) ** 2 + (float(ys[i]) - float(ys[0])) ** 2
                  for i in (1, 2, 3))
-        per_unit = math.sqrt(d2 / 2.0)               # three axes project to 2 s^2 in all
+        per_unit = math.sqrt(d2 / 2.0) / h           # three axes project to 2 s^2 in all
         return pixels / per_unit if per_unit > 1e-9 else 1.0
 
     def _rings(self, cage):
@@ -4090,7 +4121,8 @@ class SubdPanel(QWidget):
                 return True
         sk = getattr(self, "sketch_panel", None)
         if (mods & (Qt.ControlModifier | Qt.ShiftModifier) and sk is not None and sk.curves
-                and not sk.active and not self.handle_under(ev.position())):
+                and not sk.active and not self.handle_under(ev.position())
+                and not self._sels()):              # SubD items picked: they come first
             hit = sk._hit_curve(ev.position().x(), ev.position().y())
             if hit is not None:                        # Ctrl / Shift + a curve: choose several
                 sk.toggle_pick(hit[0]["id"])
@@ -4641,6 +4673,9 @@ class SubdPanel(QWidget):
             if d["ckind"] == "move":
                 d["delta"] = tuple(c * value for c in d["dir"])
             self._curve_show(d, value)
+            if d["copy"] and d.get("copy_ids"):             # go on with the copies
+                sk.sel = d["copy_ids"][0]
+                sk.picked = list(d["copy_ids"])
             sk._save()
             sk._fill_list()
             what = {"move": T("{n} curves moved"), "rot": T("{n} curves turned")}[d["ckind"]]

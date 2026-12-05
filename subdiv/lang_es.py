@@ -962,4 +962,6 @@ ES = {
     '{n} curves moved': '{n} curva(s) movida(s)',
     '{n} curves turned': '{n} curva(s) girada(s)',
     '{n} curves copied': '{n} curva(s) copiada(s)',
+    'Piece deleted — Ctrl+Z brings it back': 'Pieza borrada — Ctrl+Z la recupera',
+    'The other piece joined this one, so both can be worked on together (Ctrl+Z to undo)': 'La otra pieza se unió a esta para trabajarlas juntas (Ctrl+Z para deshacer)',
 }

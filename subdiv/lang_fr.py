@@ -962,4 +962,6 @@ FR = {
     '{n} curves moved': '{n} courbe(s) déplacée(s)',
     '{n} curves turned': '{n} courbe(s) tournée(s)',
     '{n} curves copied': '{n} courbe(s) copiée(s)',
+    'Piece deleted — Ctrl+Z brings it back': 'Pièce supprimée — Ctrl+Z la fait revenir',
+    'The other piece joined this one, so both can be worked on together (Ctrl+Z to undo)': "L'autre pièce a rejoint celle-ci, pour les travailler ensemble (Ctrl+Z pour annuler)",
 }
