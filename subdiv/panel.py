@@ -1814,7 +1814,7 @@ class SubdPanel(QWidget):
         thr.setCheckable(True)
         thr.setChecked(st.value("subdiv/pick/through", False, type=bool))
         thr.setToolTip("<b>" + T("Select through") + "</b><br>"
-                       + T("On: the box and the lasso also take what is hidden behind "
+                       + T("On: the box, the lasso and the brush also take what is hidden behind "
                            "(the far side of an arm). Off: only what you see."))
         thr.toggled.connect(lambda on: (QSettings().setValue("subdiv/pick/through", bool(on)),
                                         self._say(T("Select through: on") if on
@@ -1994,7 +1994,9 @@ class SubdPanel(QWidget):
             if o is None or d is None:
                 return None, None
             return self._xyz(o), self._xyz(d)
-        painter = marquee.BrushPainter(skin, sx, sy, front, ray_at, self.brush_px)
+        thr = getattr(self, "pick_through_btn", None)
+        painter = marquee.BrushPainter(skin, sx, sy, front, ray_at, self.brush_px,
+                                       through=thr is not None and thr.isChecked())
         m["painter"], m["group"] = painter, g
         m["old"] = self._sels() if (m["mode"] != "replace" and g is self.active_group()) else []
         painter.dab(x, y)

@@ -186,8 +186,9 @@ class BrushPainter:
     whose middle lies in the disc is checked with a ray through that middle, and counts
     only if it is the nearest one there (an arm behind the body is not taken)."""
 
-    def __init__(self, skin, sx, sy, front, ray_at, radius: float) -> None:
+    def __init__(self, skin, sx, sy, front, ray_at, radius: float, through: bool = False) -> None:
         self.skin = skin
+        self.through = bool(through)       # Select through: hidden parts are taken too
         self.ray_at = ray_at
         self.r = float(radius)
         tri = np.asarray(skin.tris)
@@ -275,6 +276,14 @@ class BrushPainter:
             return set()
         tri_face = np.asarray(self.skin.tri_face)
         inside = near[np.hypot(self.cx[near] - px, self.cy[near] - py) <= r]
+        if self.through:                                   # everything under the brush
+            out = {int(f) for f in tri_face[inside].tolist()}
+            if not out:                                    # a brush smaller than a triangle
+                hold = near[(self.x0[near] <= px) & (self.x1[near] >= px)
+                            & (self.y0[near] <= py) & (self.y1[near] >= py)]
+                out = {int(f) for f in tri_face[hold].tolist()}
+            self.faces |= out
+            return out
         if len(inside) and self.faces:                    # faces already painted: skip them
             inside = inside[~np.isin(tri_face[inside], list(self.faces))]
         targets = [(float(self.cx[k]), float(self.cy[k]), int(k)) for k in inside.tolist()]

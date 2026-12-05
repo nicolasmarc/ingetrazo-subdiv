@@ -944,7 +944,7 @@ FR = {
     '0 (the cage itself, fastest)': '0 (la cage elle-même, le plus rapide)',
     'Brush size: {n} px ([ and ] to change it)': 'Taille du pinceau : {n} px ([ et ] pour la changer)',
     'Select through': 'Sélectionner à travers',
-    'On: the box and the lasso also take what is hidden behind (the far side of an arm). Off: only what you see.': "Activé : le cadre et le lasso prennent aussi ce qui est caché derrière (l'autre côté d'un bras). Désactivé : seulement ce que vous voyez.",
+    'On: the box, the lasso and the brush also take what is hidden behind (the far side of an arm). Off: only what you see.': "Activé : le cadre, le lasso et le pinceau prennent aussi ce qui est caché derrière (l'autre côté d'un bras). Désactivé : seulement ce que vous voyez.",
     'Select through: on': 'Sélection à travers : activée',
     'Select through: off': 'Sélection à travers : désactivée',
     'rest': 'reste',

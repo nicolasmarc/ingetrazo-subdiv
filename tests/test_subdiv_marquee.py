@@ -118,3 +118,26 @@ def test_visible_faces_leave_the_hidden_sheet_out():
     assert seen and all(f >= 16 for f in seen)
     items = [("f", 3), ("f", 20), ("v", 2), ("v", 30)]
     assert marquee.keep_visible(items, cage, seen) == [("f", 20), ("v", 30)]
+
+
+def test_brush_through_takes_the_hidden_sheet_too():
+    import numpy as np
+    from subdiv import marquee, ops
+    from subdiv.edit import Cage
+    verts, faces = [], []
+    for z in (0.0, 1.0):
+        base = len(verts)
+        for j in range(5):
+            for i in range(5):
+                verts.append((i * 1.0, j * 1.0, z))
+        for j in range(4):
+            for i in range(4):
+                a = base + j * 5 + i
+                faces.append((a, a + 1, a + 6, a + 5))
+    skin = ops.build_skin(Cage(verts, faces), 1)
+    V = np.asarray(skin.verts)
+    ray_at = lambda px, py: ((px / 40.0, py / 40.0, 10.0), (0.0, 0.0, -1.0))
+    p = marquee.BrushPainter(skin, V[:, 0] * 40.0, V[:, 1] * 40.0, np.ones(len(V), bool),
+                             ray_at, 10.0, through=True)
+    p.stroke_to((40.0, 60.0), (120.0, 60.0))
+    assert any(f < 16 for f in p.faces) and any(f >= 16 for f in p.faces)
