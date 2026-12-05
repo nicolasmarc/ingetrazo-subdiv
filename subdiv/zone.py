@@ -24,6 +24,29 @@ def _around(cage: Cage) -> dict:
     return out
 
 
+def faces_of(cage: Cage, sels) -> set:
+    """The cage faces a selection names: faces, faces along edges, faces around points."""
+    out = set()
+    ef = None
+    around = None
+    for it in sels or ():
+        if not it:
+            continue
+        if it[0] == "f":
+            out.add(int(it[1]))
+        elif it[0] == "e":
+            ef = ef or cage.edge_faces()
+            out.update(ef.get(ekey(it[1], it[2]), ()))
+        elif it[0] == "v":
+            if around is None:
+                around = {}
+                for fi, f in enumerate(cage.faces):
+                    for v in f:
+                        around.setdefault(v, []).append(fi)
+            out.update(around.get(int(it[1]), ()))
+    return out
+
+
 def grow(cage: Cage, faces, rings: int = RINGS) -> set:
     """``faces`` and the faces sharing a point with them, ``rings`` times."""
     faces = set(faces)

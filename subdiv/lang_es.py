@@ -964,4 +964,9 @@ ES = {
     '{n} curves copied': '{n} curva(s) copiada(s)',
     'Piece deleted — Ctrl+Z brings it back': 'Pieza borrada — Ctrl+Z la recupera',
     'The other piece joined this one, so both can be worked on together (Ctrl+Z to undo)': 'La otra pieza se unió a esta para trabajarlas juntas (Ctrl+Z para deshacer)',
+    'Close the volume': 'Cerrar el volumen',
+    'No flat opening to close: select the edges of an opening and use Close or Bridge': 'Ninguna abertura plana que cerrar: seleccione las aristas de una abertura y use Cerrar o Puente',
+    '{n} lids put on the openings': '{n} tapa(s) puesta(s) en las aberturas',
+    '{n} not flat left open (Close or Bridge on their edges)': '{n} no plana(s) quedan abiertas (Cerrar o Puente en sus aristas)',
+    'the piece is a closed volume': 'la pieza es un volumen cerrado',
 }

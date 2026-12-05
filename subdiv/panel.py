@@ -60,7 +60,6 @@ from . import modeling
 from . import valuetag
 from . import marquee
 from . import sketch
-from . import isolate
 from . import zone as subdiv_zone
 
 ACCENT = QColor(243, 115, 41)
@@ -1058,14 +1057,12 @@ class SubdPanel(QWidget):
         if g is not None:
             menu.addSeparator()
             menu.addAction(T("Select all faces"), self.select_all_faces)
+        if g is not None and _state(g)[0].boundary_loops():
+            menu.addAction(T("Close the volume"), self.close_volume)
         if g is not None and self._zone_info(g) is not None:
             menu.addAction(T("End the work zone"), self.end_zone)
         elif g is not None and sels:
             menu.addAction(T("Work on the selection"), self.start_zone)
-        if g is not None and sels and self._isolation(g) is None and self._zone_info(g) is None:
-            menu.addAction(T("Isolate the selection"), self.isolate_selection)
-        if g is not None and self._isolation(g) is not None:
-            menu.addAction(T("Sew the isolated zone back"), self.sew_back)
         self._add_visibility(menu)
         if any(x and x[0] == "f" for x in sels):
             menu.addAction(T("Copy faces"), self.copy_faces)
@@ -2372,17 +2369,13 @@ class SubdPanel(QWidget):
                          lambda k=i: (self.join_with.setCurrentIndex(k), self.join()))
         a = m.addAction(T("Split"), self.split)
         a.setEnabled(g is not None)
+        a = m.addAction(T("Close the volume"), self.close_volume)
+        a.setEnabled(g is not None and bool(_state(g)[0].boundary_loops()))
         if g is not None and self._zone_info(g) is not None:
             m.addAction(T("End the work zone"), self.end_zone)
         else:
             a = m.addAction(T("Work on the selection"), self.start_zone)
             a.setEnabled(g is not None and bool(self._sels()))
-        iso = self._isolation(g) if g is not None else None
-        if iso is None:
-            a = m.addAction(T("Isolate the selection"), self.isolate_selection)
-            a.setEnabled(g is not None and bool(self._sels()))
-        else:
-            m.addAction(T("Sew the isolated zone back"), self.sew_back)
         self._add_visibility(m)
         m.addSeparator()
         sm = m.addMenu(T("Smoothing"))
@@ -2637,7 +2630,7 @@ class SubdPanel(QWidget):
         if g is None or self._zone_info(g) is not None:
             return
         cage, levels, lines = _state(g)
-        picked = isolate.faces_of(cage, self._sels())
+        picked = subdiv_zone.faces_of(cage, self._sels())
         if not picked:
             self._say(T("Select the faces to work on first (click, box, lasso or brush)"))
             return
@@ -3121,21 +3114,28 @@ class SubdPanel(QWidget):
         self.app.viewport.update()
         return True
 
-    # ---- isolate a zone of a large cage ----------------------------------------------
-    def _isolation(self, g):
-        """``(zone, rest)`` when ``g`` is an isolated zone or the rest it came from."""
+    def close_volume(self) -> None:
+        """Put a lid on every flat opening of the piece: an open box becomes a closed
+        volume (one undo step)."""
+        g = self.active_group()
         if g is None:
-            return None
-        groups = self.app.scene.groups
-        data = ((getattr(g, "ext", None) or {}).get(subdiv_group.KEY) or {}).get(isolate.KEY)
-        if data:
-            rest = next((x for x in groups if x.uid == data.get("rest")), None)
-            return (g, rest) if rest is not None else None
-        for x in groups:
-            d = ((getattr(x, "ext", None) or {}).get(subdiv_group.KEY) or {}).get(isolate.KEY)
-            if d and d.get("rest") == g.uid:
-                return x, g
-        return None
+            return
+        cage, levels, lines = _state(g)
+        cage = cage.copy()
+        closed, left = modeling.close_volume(cage)
+        if not closed:
+            self._say(T("No flat opening to close: select the edges of an opening and use "
+                        "Close or Bridge"))
+            return
+        self._commit(g, cage, levels, lines)
+        self._clear_sel()
+        msg = T("{n} lids put on the openings", n=closed)
+        if left:
+            msg += " — " + T("{n} not flat left open (Close or Bridge on their edges)", n=left)
+        elif cage.is_closed():
+            msg += " — " + T("the piece is a closed volume")
+        self._say(msg)
+        self._sync()
 
     def _add_visibility(self, menu) -> None:
         g = self.active_group()
@@ -3179,88 +3179,6 @@ class SubdPanel(QWidget):
 
     def show_all(self) -> None:
         self._set_hidden([(x, False) for x in self.app.scene.groups], T("Everything shown"))
-
-    def isolate_selection(self) -> None:
-        """The selected faces (and one ring around them) become a piece of their own, to
-        work on alone: only that piece is rebuilt at each edit. Sew it back when done."""
-        g = self.active_group()
-        if g is None:
-            return
-        cage, levels, lines = _state(g)
-        picked = isolate.faces_of(cage, self._sels())
-        if not picked:
-            self._say(T("Select the faces to isolate first (click, box, lasso or brush)"))
-            return
-        faces = isolate.grow(cage, picked, 1)
-        try:
-            zone, rest, seam = isolate.split(cage, faces)
-        except ValueError:
-            self._say(T("That is the whole piece: select only a part of it"))
-            return
-        lv_z = subdiv_group.auto_levels(zone) if self.auto.isChecked() else levels
-        lv_r = subdiv_group.auto_levels(rest) if self.auto.isChecked() else levels
-        g_rest = subdiv_group.build_group(rest, lv_r, Group, Mesh, QVector3D, name=g.name,
-                                          lines=lines)
-        subdiv_group.carry_over(g, g_rest)
-        g_zone = subdiv_group.build_group(zone, lv_z, Group, Mesh, QVector3D,
-                                          name=f"{g.name} — {T('isolated')}", lines=lines)
-        g_zone.layer, g_zone.ifc, g_zone.material = g.layer, g.ifc, g.material
-        g_zone.ext[subdiv_group.KEY][isolate.KEY] = {"rest": g_rest.uid, "seam": int(seam)}
-        vp = self.app.viewport
-        vp.history.execute(_Split(g, [g_rest, g_zone]))
-        err = getattr(vp.history, "last_error", None)
-        if err:
-            self._say(T("Could not apply: {err}", err=err))
-            return
-        self.active_uid = g_zone.uid
-        self._clear_sel()
-        self.pending = None
-        notify = getattr(vp, "notify_scene_changed", None)
-        if callable(notify):
-            notify()
-        self._say(T("Zone isolated: {n} faces (the rest, {m} faces, waits beside it). "
-                    "Work on it, then More ▸ Sew the isolated zone back",
-                    n=len(zone.faces), m=len(rest.faces)))
-        self.refresh()
-        self._sync()
-        vp.update()
-
-    def sew_back(self) -> None:
-        """Merge the isolated zone into the rest again: one piece, the seam joined."""
-        pair = self._isolation(self.active_group())
-        if pair is None:
-            self._say(T("No isolated zone here"))
-            return
-        g_zone, g_rest = pair
-        zone, lv_z, lines = _state(g_zone)
-        rest, lv_r, _l = _state(g_rest)
-        cage, joined = isolate.sew(rest, zone)
-        seam = int(((g_zone.ext.get(subdiv_group.KEY) or {}).get(isolate.KEY) or {}).get("seam", 0))
-        levels = subdiv_group.auto_levels(cage) if self.auto.isChecked() else max(lv_z, lv_r)
-        new = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D,
-                                       name=g_rest.name, lines=lines)
-        subdiv_group.carry_over(g_rest, new)
-        new.ext[subdiv_group.KEY].pop(isolate.KEY, None)
-        new.hidden = False                       # the rest may have been hidden meanwhile
-        vp = self.app.viewport
-        vp.history.execute(_Join(g_rest, g_zone, new))
-        err = getattr(vp.history, "last_error", None)
-        if err:
-            self._say(T("Could not join: {err}", err=err))
-            return
-        self.active_uid = new.uid
-        self._clear_sel()
-        notify = getattr(vp, "notify_scene_changed", None)
-        if callable(notify):
-            notify()
-        if seam and joined < seam:
-            self._say(T("Sewn back, but {k} of the {n} seam points had moved and stay apart "
-                        "(Ctrl+Z to go back to the isolated zone)", k=seam - joined, n=seam))
-        else:
-            self._say(T("Sewn back: one piece again ({n} faces)", n=len(cage.faces)))
-        self.refresh()
-        self._sync()
-        vp.update()
 
     def split(self) -> None:
         """Undo a Join: every piece of the cage that shares no point with the

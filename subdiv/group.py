@@ -651,8 +651,6 @@ def carry_over(old, new) -> None:
     new.hidden, new.material, new.uid = old.hidden, old.material, old.uid
     o = ((getattr(old, "ext", None) or {}).get(KEY) or {})
     n = ((getattr(new, "ext", None) or {}).get(KEY))
-    if n is not None and "isolated" in o:            # an isolated zone stays one
-        n["isolated"] = dict(o["isolated"])
     if n is not None and "zone" in o and "zone" not in n:   # a work zone too
         n["zone"] = dict(o["zone"])
 

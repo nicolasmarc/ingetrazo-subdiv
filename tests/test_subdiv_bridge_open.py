@@ -84,3 +84,40 @@ def test_stray_inner_edge_from_a_box_is_ignored():
     before = len(cage.faces)
     ops.loft_items(cage, sels, 1)
     assert len(cage.faces) == before + 5
+
+
+def test_close_volume_puts_lids_on_flat_openings():
+    from subdiv import modeling
+    from subdiv.edit import Cage
+    box = Cage.box((1.0, 1.0, 1.0))
+    box.remove_faces({0, 1})                          # an open tube: two flat openings
+    box.prune()
+    closed, left = modeling.close_volume(box)
+    assert (closed, left) == (2, 0)
+    assert box.is_closed() and box.is_consistent()
+
+
+def test_close_volume_leaves_a_border_that_is_not_flat():
+    from subdiv import modeling
+    from subdiv.edit import Cage
+    # an L-shaped wall: one border running round it, not flat
+    v = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1)]
+    f = [(0, 1, 4, 3), (1, 2, 5, 4)]
+    c = Cage(v, f)
+    closed, left = modeling.close_volume(c)
+    assert closed == 0 and left == 1
+
+
+def test_close_volume_turns_a_corner():
+    from subdiv import modeling
+    from subdiv.edit import Cage
+    box = Cage.box((1.0, 0.6, 0.4))
+    ef = box.edge_faces()
+    f0 = 0
+    nb = next(fl for e, fl in ef.items() if f0 in fl and len(fl) == 2)
+    other = nb[0] if nb[1] == f0 else nb[1]
+    box.remove_faces({f0, other})                    # two neighbouring faces gone: an L hole
+    box.prune()
+    lids, left = modeling.close_volume(box)
+    assert (lids, left) == (2, 0)
+    assert box.is_closed() and box.is_consistent() and len(box.faces) == 6

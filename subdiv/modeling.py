@@ -1148,3 +1148,67 @@ def open_chains(cage: Cage, edges) -> list:
                     grew = True
         out.append(chain_from_edges(comp))
     return out
+
+
+def loop_flatness(cage: Cage, loop) -> float:
+    """How far a border loop is from a plane, relative to its size (0 = flat)."""
+    import numpy as np
+    P = np.asarray([cage.verts[v] for v in loop], dtype=float)
+    c = P.mean(axis=0)
+    size = float(np.max(np.linalg.norm(P - c, axis=1))) or 1.0
+    _u, s, _vt = np.linalg.svd(P - c, full_matrices=False)
+    return float(s[-1] / np.sqrt(len(P))) / size
+
+
+def _flat_pieces(cage: Cage, loop, tol: float, taken: set, depth: int = 0):
+    """Cut a border loop into flat pieces along straight chords between its points, each
+    piece a lid; None when it cannot be done (a lid would lie on an existing face)."""
+    if frozenset(loop) in taken:
+        return None
+    if loop_flatness(cage, loop) <= tol:
+        return [list(loop)]
+    n = len(loop)
+    if n < 4 or depth > 12:
+        return None
+    best = None
+    for i in range(n):
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            a = loop[i:j + 1]
+            b = loop[j:] + loop[:i + 1]
+            if len(a) < 3 or len(b) < 3:
+                continue
+            fa, fb = loop_flatness(cage, a), loop_flatness(cage, b)
+            score = max(fa, fb)
+            if best is None or score < best[0]:
+                best = (score, a, b)
+    if best is None:
+        return None
+    _s, a, b = best
+    pa = _flat_pieces(cage, a, tol, taken, depth + 1)
+    pb = _flat_pieces(cage, b, tol, taken, depth + 1) if pa is not None else None
+    if pa is None or pb is None:
+        return None
+    return pa + pb
+
+
+def close_volume(cage: Cage, tol: float = 0.04) -> tuple[int, int]:
+    """Close the openings of the piece so an open box becomes a closed volume: a flat
+    opening gets one lid; an opening that turns a corner (two faces of a box missing) is
+    cut into flat lids along straight chords. Openings that cannot be closed that way (a
+    single wall with no inside) are left. Returns ``(lids, left)``."""
+    taken = {frozenset(f) for f in cage.faces}
+    lids = left = 0
+    for loop in cage.boundary_loops():
+        pieces = _flat_pieces(cage, list(loop), tol, taken) if len(loop) >= 3 else None
+        if not pieces:
+            left += 1
+            continue
+        for piece in pieces:
+            cage.close_hole(piece)
+            taken.add(frozenset(piece))
+            lids += 1
+    if lids and not cage.is_consistent():
+        cage.orient()
+    return lids, left

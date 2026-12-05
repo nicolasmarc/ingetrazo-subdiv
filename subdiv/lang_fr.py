@@ -964,4 +964,9 @@ FR = {
     '{n} curves copied': '{n} courbe(s) copiée(s)',
     'Piece deleted — Ctrl+Z brings it back': 'Pièce supprimée — Ctrl+Z la fait revenir',
     'The other piece joined this one, so both can be worked on together (Ctrl+Z to undo)': "L'autre pièce a rejoint celle-ci, pour les travailler ensemble (Ctrl+Z pour annuler)",
+    'Close the volume': 'Fermer le volume',
+    'No flat opening to close: select the edges of an opening and use Close or Bridge': "Aucune ouverture plane à fermer : sélectionnez les arêtes d'une ouverture et utilisez Fermer ou Relier",
+    '{n} lids put on the openings': '{n} couvercle(s) posé(s) sur les ouvertures',
+    '{n} not flat left open (Close or Bridge on their edges)': '{n} non plane(s) laissée(s) ouverte(s) (Fermer ou Relier sur leurs arêtes)',
+    'the piece is a closed volume': 'la pièce est un volume fermé',
 }
