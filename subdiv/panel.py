@@ -2512,12 +2512,26 @@ class SubdPanel(QWidget):
         """The smooth surface of the active group, rebuilt only when the cage or
         the smoothing level has changed."""
         cage, levels = _state(g)[0], _state(g)[1]
+        if len(cage.faces) > 3000:
+            levels = min(levels, 1)          # a body: one level is plenty to pick on
         key = (g.uid, levels, hash((tuple(cage.verts), tuple(map(tuple, cage.faces)),
                                     tuple(sorted(cage.creases.items())),
                                     tuple(sorted(cage.vcreases.items())))))
         if self._skin is None or self._skin[0] != key:
             self._skin = (key, subdiv_ops.build_skin(cage, levels))
         return self._skin[1]
+
+    def _warm_skin(self) -> None:
+        """Rebuild the surface clicks are picked on while the mouse rests after an edit,
+        so the next click on a large piece does not wait for it."""
+        def warm():
+            g = self.active_group()
+            if g is not None and _state(g) is not None and self._drag is None:
+                try:
+                    self._skin_of(g)
+                except Exception:                                # noqa: BLE001
+                    pass
+        QTimer.singleShot(250, warm)
 
     def _pick_on_skin(self, g, px: float, py: float, skip=()):
         cage = _state(g)[0]
@@ -2578,7 +2592,10 @@ class SubdPanel(QWidget):
 
     def _commit(self, old, cage: Cage, levels: int, lines: str, final: bool = False) -> None:
         vp = self.app.viewport
-        if not cage.is_consistent():
+        prior = _state(old)[0] if old is not None and _state(old) is not None else None
+        same_faces = prior is not None and len(prior.faces) == len(cage.faces) \
+            and prior.faces == cage.faces              # points moved only: winding unchanged
+        if not same_faces and not cage.is_consistent():
             cage.orient()                   # mixed winding shows as blue back faces
         if self.auto.isChecked():
             levels = subdiv_group.auto_levels(cage)
@@ -2832,6 +2849,7 @@ class SubdPanel(QWidget):
         if callable(notify):
             notify()
         vp.update()
+        self._warm_skin()
         return True
 
     def _commit_in_place(self, old, cage: Cage, levels: int, lines: str, only=None) -> bool:
@@ -2859,6 +2877,7 @@ class SubdPanel(QWidget):
         if callable(notify):
             notify()
         vp.update()
+        self._warm_skin()
         return True
 
     def _refine(self, gen, cmd, light, cage: Cage, levels: int, lines: str) -> None:
