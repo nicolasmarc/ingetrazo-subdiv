@@ -1193,15 +1193,71 @@ def _flat_pieces(cage: Cage, loop, tol: float, taken: set, depth: int = 0):
     return pa + pb
 
 
-def close_volume(cage: Cage, tol: float = 0.04) -> tuple[int, int]:
+def simple_loops(loop) -> list:
+    """A border walk that passes a point twice (two openings touching at a corner) cut
+    into its separate openings: each opening gets its own lids, never one across both."""
+    out, path, at = [], [], {}
+    for v in list(loop) + [loop[0]] if loop else []:
+        if v in at:
+            k = at[v]
+            sub = path[k:]
+            if len(sub) >= 3:
+                out.append(sub)
+            for u in path[k + 1:]:
+                at.pop(u, None)
+            path = path[:k + 1]
+        else:
+            at[v] = len(path)
+            path.append(v)
+    if len(path) >= 3 and path[0] != loop[0]:
+        out.append(path)
+    return out
+
+
+def _is_simple(cage: Cage, loop) -> bool:
+    """The lid's outline does not cross itself (seen in its own plane)."""
+    import numpy as np
+    P = np.asarray([cage.verts[v] for v in loop], dtype=float)
+    c = P.mean(axis=0)
+    _u, _s, vt = np.linalg.svd(P - c, full_matrices=False)
+    Q = (P - c) @ vt[:2].T
+    n = len(Q)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    eps = 1e-12 * max(1.0, float(np.abs(Q).max()) ** 2)
+    for i in range(n):
+        a, b = Q[i], Q[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            c1, d1 = Q[j], Q[(j + 1) % n]
+            if (cross(a, b, c1) * cross(a, b, d1) < -eps
+                    and cross(c1, d1, a) * cross(c1, d1, b) < -eps):
+                return False
+    return True
+
+
+def close_volume(cage: Cage, tol: float = 0.04, edges=None) -> tuple[int, int]:
     """Close the openings of the piece so an open box becomes a closed volume: a flat
     opening gets one lid; an opening that turns a corner (two faces of a box missing) is
-    cut into flat lids along straight chords. Openings that cannot be closed that way (a
-    single wall with no inside) are left. Returns ``(lids, left)``."""
+    cut into flat lids along straight chords. Each opening is closed on its own, never
+    joined to another one. ``edges`` (point pairs): only the openings they belong to.
+    Openings that cannot be closed cleanly (a lone wall, a lid that would cross itself)
+    are left. Returns ``(lids, left)``."""
     taken = {frozenset(f) for f in cage.faces}
+    want = None if not edges else {frozenset(e) for e in edges}
     lids = left = 0
-    for loop in cage.boundary_loops():
+    loops = [sub for loop in cage.boundary_loops() for sub in simple_loops(list(loop))]
+    for loop in loops:
+        if want is not None and not any(
+                frozenset((loop[i], loop[(i + 1) % len(loop)])) in want
+                for i in range(len(loop))):
+            continue
         pieces = _flat_pieces(cage, list(loop), tol, taken) if len(loop) >= 3 else None
+        if pieces and not all(_is_simple(cage, p) for p in pieces):
+            pieces = None
         if not pieces:
             left += 1
             continue

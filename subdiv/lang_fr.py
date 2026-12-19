@@ -969,4 +969,10 @@ FR = {
     '{n} lids put on the openings': '{n} couvercle(s) posé(s) sur les ouvertures',
     '{n} not flat left open (Close or Bridge on their edges)': '{n} non plane(s) laissée(s) ouverte(s) (Fermer ou Relier sur leurs arêtes)',
     'the piece is a closed volume': 'la pièce est un volume fermé',
+    'part': 'partie',
+    'No opening could be closed cleanly here: try Bridge on its edges': 'Aucune ouverture ne peut être fermée proprement ici : essayez Relier sur ses arêtes',
+    '{n} left open (Bridge on their edges)': '{n} laissée(s) ouverte(s) (Relier sur leurs arêtes)',
+    'Scaled {f} - type a factor or a size to change it': "Mis à l'échelle {f} - tapez un facteur ou une taille pour le changer",
+    '{n} pieces scaled {f}': "{n} pièces mises à l'échelle {f}",
+    'Move: drag a coloured tip to slide the selection along that axis.\nScale: drag a small square on an arrow to stretch along that axis, or the white square in the middle to scale every way (Ctrl: steps of 5 %); type a factor (1.5, 150%) or a size with its unit.\nRotate: drag a coloured ring to turn the selection around that axis (hold Ctrl to snap to 15 degrees).\nBoth are shown by default; pick one to keep the view clear.': 'Déplacer : tirer une pointe colorée pour faire glisser la sélection le long de cet axe.\nÉchelle : tirer un petit carré sur une flèche pour étirer le long de cet axe, ou le carré blanc au centre pour agrandir ou réduire dans tous les sens (Ctrl : pas de 5 %) ; taper un facteur (1,5, 150%) ou une taille avec son unité.\nTourner : tirer un anneau coloré pour tourner la sélection autour de cet axe (Ctrl : pas de 15 degrés).\nLes deux sont affichés par défaut ; en choisir un pour dégager la vue.',
 }

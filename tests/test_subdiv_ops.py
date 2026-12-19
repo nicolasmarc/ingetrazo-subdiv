@@ -867,3 +867,45 @@ def test_create_tip_follows_the_document_unit():
     # tools without a unit in their text come back unchanged
     other = ops.SPECS["edit"]
     assert ops.tip_for(other, "mm") == other.tip
+
+
+def test_scale_along_an_axis_and_every_way():
+    from subdiv.edit import Cage
+    from subdiv.ops import extent, symmetric_scale
+    c = Cage.box((2.0, 1.0, 1.0), center=(0.0, 0.0, 0.0))
+    allv = list(range(len(c.verts)))
+    assert abs(extent(c, allv, (1.0, 0.0, 0.0)) - 2.0) < 1e-12
+    symmetric_scale(c, allv, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 1.5, None)
+    assert abs(extent(c, allv, (1.0, 0.0, 0.0)) - 3.0) < 1e-12
+    assert abs(extent(c, allv, (0.0, 1.0, 0.0)) - 1.0) < 1e-12
+    symmetric_scale(c, allv, (0.0, 0.0, 0.0), None, 0.5, None)
+    assert abs(extent(c, allv) - 1.5) < 1e-12
+
+
+def test_scale_follows_the_symmetry():
+    from subdiv.edit import Cage
+    from subdiv.ops import symmetric_scale
+    c = Cage.box((2.0, 1.0, 1.0), center=(0.0, 0.0, 0.0))
+    sym = {"on": True, "point": (0.0, 0.0, 0.0), "normal": (1.0, 0.0, 0.0)}
+    right = [i for i, v in enumerate(c.verts) if v[0] > 0]
+    symmetric_scale(c, right, (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), 2.0, sym)
+    ys = sorted({round(v[1], 9) for v in c.verts})
+    assert ys == [-1.0, 1.0]                     # both sides grew the same way
+
+
+def test_scale_values_typed():
+    from subdiv.valuetag import format_scale, parse_scale
+    assert parse_scale("1.5", 2.0) == 1.5
+    assert parse_scale("x2", 2.0) == 2.0
+    assert parse_scale("150%", 2.0) == 1.5
+    assert parse_scale("1,25", 2.0) == 1.25
+    assert parse_scale("0", 2.0) is None and parse_scale("", 2.0) is None
+    assert format_scale(1.25).startswith("×")
+
+
+def test_scale_typed_as_a_size():
+    import pytest
+    pytest.importorskip("core.units")
+    from subdiv.valuetag import parse_scale
+    assert abs(parse_scale("500mm", 0.25) - 2.0) < 1e-9
+    assert abs(parse_scale("1'", 0.3048) - 1.0) < 1e-9

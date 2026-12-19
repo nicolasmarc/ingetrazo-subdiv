@@ -62,6 +62,7 @@ from . import valuetag
 from . import marquee
 from . import sketch
 from . import zone as subdiv_zone
+from . import tiles as subdiv_tiles
 
 ACCENT = QColor(243, 115, 41)
 CAGE_LINE = QColor(243, 115, 41, 200)
@@ -88,11 +89,25 @@ class _StayOpenMenu(QMenu):
         super().mouseReleaseEvent(ev)
 
 
-class _Swap(subdiv_group.SwapGroup, Command):
+class _Sweep:
+    """After a piece is replaced, rebuilt whole, joined, split or deleted, the tiles of
+    its surface that no piece claims any more go too (and come back on undo)."""
+
+    def do(self, scene) -> None:
+        super().do(scene)
+        self._swept = subdiv_group.sweep_tiles(scene.groups)
+
+    def undo(self, scene) -> None:
+        subdiv_group.unsweep(scene.groups, getattr(self, "_swept", None))
+        self._swept = None
+        super().undo(scene)
+
+
+class _Swap(_Sweep, subdiv_group.SwapGroup, Command):
     """SwapGroup (do/undo) registered as an app Command."""
 
 
-class _SwapMany(Command):
+class _SwapManyBase:
     """Replace several groups at once (moving or copying several pieces): one undo step.
     ``pairs``: ``(old, new)``; ``old`` None adds ``new``."""
 
@@ -114,6 +129,10 @@ class _SwapMany(Command):
             else:
                 scene.groups[scene.groups.index(new)] = old
         scene.version += 1
+
+
+class _SwapMany(_Sweep, _SwapManyBase, Command):
+    """_SwapManyBase as an app Command."""
 
 
 class _MoveInPlace(subdiv_group.MoveInPlace, Command):
@@ -143,7 +162,7 @@ class _SetHidden(Command):
         self._apply(scene, 2)
 
 
-class _ReplaceGroups(subdiv_group.ReplaceGroups, Command):
+class _ReplaceGroups(_Sweep, subdiv_group.ReplaceGroups, Command):
     """Several groups swapped for others (work zone start, end, rest rebuilt)."""
 
 
@@ -151,11 +170,11 @@ class _SetExt(subdiv_group.SetExt, Command):
     """Change a group's stored settings (e.g. the symmetry plane), undoably."""
 
 
-class _Split(subdiv_group.SplitGroup, Command):
+class _Split(_Sweep, subdiv_group.SplitGroup, Command):
     """Split one SubD group into its separate pieces, undoably."""
 
 
-class _Join(subdiv_group.JoinGroups, Command):
+class _Join(_Sweep, subdiv_group.JoinGroups, Command):
     """Merge two SubD groups into one, undoably."""
 
 
@@ -585,6 +604,9 @@ class SubdPanel(QWidget):
         self.handles.addItem(T("Hidden"), "none")
         self.handles.setToolTip(
             T("Move: drag a coloured tip to slide the selection along that axis.\n"
+            "Scale: drag a small square on an arrow to stretch along that axis, or the white "
+            "square in the middle to scale every way (Ctrl: steps of 5 %); type a factor "
+            "(1.5, 150%) or a size with its unit.\n"
             "Rotate: drag a coloured ring to turn the selection around that axis "
             "(hold Ctrl to snap to 15 degrees).\n"
             "Both are shown by default; pick one to keep the view clear."))
@@ -983,12 +1005,15 @@ class SubdPanel(QWidget):
         return None
 
     # ---- right-click menu ---------------------------------------------------------------
+    # what the Move tool's handles already do (arrows and typed value, yellow Pull arrow,
+    # Ctrl to extrude, scale squares) and Delete / Close the volume: no icon of their own
+    HIDDEN_TOOLS = frozenset({"edit", "grow_face", "grow_edge", "delete_face", "close",
+                              "stretch"})
     MENU_TOOLS = {
-        "v": ("edit", "crease", "merge", "dissolve"),
-        "e": ("edit", "crease", "grow_edge", "offset_edge", "squeeze", "divide", "loops", "delete_loop",
+        "v": ("crease", "merge", "dissolve"),
+        "e": ("crease", "offset_edge", "squeeze", "divide", "loops", "delete_loop",
               "bevel", "slide", "loft", "sweep", "bridge", "merge", "dissolve"),
-        "f": ("edit", "grow_face", "inset_face", "stretch", "divide", "shell", "revolve",
-              "bridge", "merge", "delete_face"),
+        "f": ("inset_face", "divide", "shell", "revolve", "bridge", "merge"),
     }
 
     def context_event(self, ev) -> bool:
@@ -1611,8 +1636,8 @@ class SubdPanel(QWidget):
                         f"{other.name} — " + T("cage kept ({n} faces)", n=len(kept[0].faces)),
                         other.uid)
                     continue
-                if (getattr(other, "ext", None) or {}).get(subdiv_group.ZONE_REST):
-                    continue                            # the rest of a work zone: not a model
+                if subdiv_group.part_owner(other) is not None:
+                    continue                    # the rest of a work zone, a tile: not a model
                 n = self._face_count(other)
                 if n:
                     self.convertible.addItem(f"{other.name} ({n})", other.uid)
@@ -1738,7 +1763,12 @@ class SubdPanel(QWidget):
         from .ribbon import Ribbon
         win = self.app.viewport.window()
         sp = self.sketch_panel
-        tools = [getattr(self, f"_btn_{s.key}") for s in subdiv_ops.TOOL_SPECS]
+        tools = [getattr(self, f"_btn_{s.key}") for s in subdiv_ops.TOOL_SPECS
+                 if s.key not in self.HIDDEN_TOOLS]
+        for k in self.HIDDEN_TOOLS:
+            b = getattr(self, f"_btn_{k}", None)
+            if b is not None:
+                b.setVisible(False)
         extra = self._make_palette_extra()
         picks = self._make_pick_buttons()
         self.ribbons = [
@@ -2555,6 +2585,9 @@ class SubdPanel(QWidget):
         if old is not None and self._zone_info(old) is not None:
             self._commit_zone(old, cage, levels, lines)
             return
+        if old is not None and self._tiled_size(old, cage, levels):
+            if self._commit_tiles(old, cage, levels, lines, whole=final):
+                return
         if old is not None and self._commit_in_place(old, cage, levels, lines):
             return
         light = levels
@@ -2732,6 +2765,74 @@ class SubdPanel(QWidget):
         if callable(notify):
             notify()
         vp.update()
+
+    # ---- tiles: a large piece rebuilds only the part of its surface an edit reaches ----
+    TILE_TRIS = 24000          # past this many triangles a piece is cut into tiles
+    TILE_PART_TRIS = 5000      # about this many triangles per tile
+
+    def _tiled_size(self, g, cage: Cage, levels: int):
+        """The tile size (in cage faces) when ``g`` is (or should be) cut into tiles."""
+        try:
+            tris = subdiv_group.triangle_count(cage, levels)
+        except Exception:                                    # noqa: BLE001
+            return 0
+        if tris <= self.TILE_TRIS and subdiv_group.own_faces(g) is None:
+            return 0
+        per_face = max(1.0, tris / max(1, len(cage.faces)))
+        return max(16, int(self.TILE_PART_TRIS / per_face))
+
+    def _commit_tiles(self, old, cage: Cage, levels: int, lines: str, whole=False) -> bool:
+        """An edit on a large piece: rebuild the piece's own part of the surface and only
+        the tiles the change reaches. False when it does not apply (then a whole rebuild)."""
+        vp = self.app.viewport
+        try:
+            size = self._tiled_size(old, cage, levels)
+            before = _state(old)[0]
+            own = subdiv_group.own_faces(old)
+            parts = subdiv_group.tiles_of(old)
+            present = {str(t.uid): t for t in subdiv_group.tile_groups(vp.scene.groups, old)}
+            look = ((old.ext or {}).get(subdiv_group.KEY) or {}).get("tiles") or {}
+            if (whole or set(parts) - set(present)
+                    or look.get("levels", levels) != levels or look.get("lines", lines) != lines):
+                own = None                                   # cut the whole surface again
+            own_new, kept, dropped, fresh = subdiv_tiles.plan(before, cage, own, parts, size)
+            if not subdiv_tiles.check(cage, own_new, kept, fresh):
+                return False
+            if (own is not None and not dropped and not fresh
+                    and sorted(own_new) == sorted(subdiv_tiles.follow(before, cage, own)[0])
+                    and len(before.faces) == len(cage.faces)
+                    and self._commit_in_place(old, cage, levels, lines, only=set(own))):
+                return True                                  # points moved inside our part
+            new = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D,
+                                           name=old.name, lines=lines, only=set(own_new))
+            subdiv_group.carry_over(old, new)
+            news, ids = [new], {k: sorted(v) for k, v in kept.items()}
+            for faces in fresh:
+                t = subdiv_group.build_tile(cage, levels, faces, Group, Mesh, QVector3D,
+                                            old.uid, name=f"{old.name} — {T('part')}",
+                                            lines=lines)
+                t.layer, t.material, t.hidden = old.layer, old.material, old.hidden
+                news.append(t)
+                ids[str(t.uid)] = sorted(int(i) for i in faces)
+            new.ext[subdiv_group.KEY]["tiles"] = {"own": sorted(int(i) for i in own_new),
+                                                  "parts": ids, "levels": int(levels),
+                                                  "lines": lines}
+        except Exception:                                    # noqa: BLE001
+            log.exception("SubD tiles")
+            return False
+        olds = [old] + [present[k] for k in dropped if k in present]
+        self._refine_gen += 1
+        vp.history.execute(_ReplaceGroups(olds, news))
+        err = getattr(vp.history, "last_error", None)
+        if err:
+            self._say(T("Could not apply: {err}", err=err))
+            return True
+        self.active_uid = new.uid
+        notify = getattr(vp, "notify_scene_changed", None)
+        if callable(notify):
+            notify()
+        vp.update()
+        return True
 
     def _commit_in_place(self, old, cage: Cage, levels: int, lines: str, only=None) -> bool:
         """Same faces as the group's surface (points moved, pulled, turned): move the
@@ -2942,6 +3043,9 @@ class SubdPanel(QWidget):
         """Store changed cage settings without rebuilding the surface."""
         vp = self.app.viewport
         ext = subdiv_group.make_ext(cage, levels, lines, g.mesh)
+        for k, v in ((g.ext or {}).get(subdiv_group.KEY) or {}).items():
+            if k in ("zone", "tiles"):                # the zone and the tiles stay as they are
+                ext[subdiv_group.KEY][k] = v
         vp.history.execute(_SetExt(g, ext))
         notify = getattr(vp, "notify_scene_changed", None)
         if callable(notify):
@@ -3121,23 +3225,25 @@ class SubdPanel(QWidget):
         return True
 
     def close_volume(self) -> None:
-        """Put a lid on every flat opening of the piece: an open box becomes a closed
-        volume (one undo step)."""
+        """Put lids on the openings of the piece (only the ones whose border edge is
+        selected, if any): an open box becomes a closed volume (one undo step)."""
         g = self.active_group()
         if g is None:
             return
         cage, levels, lines = _state(g)
         cage = cage.copy()
-        closed, left = modeling.close_volume(cage)
+        ef = cage.edge_faces()
+        picked = [(x[1], x[2]) for x in self._sels()
+                  if x and x[0] == "e" and len(ef.get(ekey(x[1], x[2]), ())) == 1]
+        closed, left = modeling.close_volume(cage, edges=picked or None)
         if not closed:
-            self._say(T("No flat opening to close: select the edges of an opening and use "
-                        "Close or Bridge"))
+            self._say(T("No opening could be closed cleanly here: try Bridge on its edges"))
             return
         self._commit(g, cage, levels, lines)
         self._clear_sel()
         msg = T("{n} lids put on the openings", n=closed)
         if left:
-            msg += " — " + T("{n} not flat left open (Close or Bridge on their edges)", n=left)
+            msg += " — " + T("{n} left open (Bridge on their edges)", n=left)
         elif cage.is_closed():
             msg += " — " + T("the piece is a closed volume")
         self._say(msg)
@@ -3153,6 +3259,11 @@ class SubdPanel(QWidget):
             menu.addAction(T("Show all"), self.show_all)
 
     def _set_hidden(self, changes, message) -> None:
+        # the rest of a work zone and the tiles of a large piece follow their piece
+        changes = [(x, h) for x, h in changes if subdiv_group.part_owner(x) is None]
+        owners = {x.uid: h for x, h in changes}
+        changes += [(x, owners[subdiv_group.part_owner(x)]) for x in self.app.scene.groups
+                    if subdiv_group.part_owner(x) in owners]
         changes = [(x, h) for x, h in changes if bool(getattr(x, "hidden", False)) != h]
         if not changes:
             return
@@ -3606,7 +3717,35 @@ class SubdPanel(QWidget):
         painter.setBrush(QBrush(QColor(col.red(), col.green(), col.blue(), 45)))
         painter.drawPolygon(poly)
 
+    def _whole_pieces_selected(self) -> None:
+        """A piece cut into tiles (or with a work zone) is selected whole with all its
+        parts, so IngeTrazo's Move, Rotate, Copy or Delete take the whole surface; a click
+        on a part selects its piece."""
+        sel = getattr(self.app.scene, "selection", None)
+        if not sel:
+            return
+        try:
+            items = list(sel)
+        except Exception:                                        # noqa: BLE001
+            return
+        groups = self.app.scene.groups
+        want = set()
+        for it in items:
+            owner = subdiv_group.part_owner(it)
+            if owner is not None:
+                want.add(owner)
+            elif _state(it) is not None and (subdiv_group.tiles_of(it)
+                                             or self._zone_info(it) is not None):
+                want.add(it.uid)
+        if not want:
+            return
+        for g in groups:
+            if g.uid in want or subdiv_group.part_owner(g) in want:
+                if g not in sel:
+                    sel.add(g)
+
     def draw(self, viewport, painter) -> None:
+        self._whole_pieces_selected()
         rp = getattr(self, "ref_panel", None)
         if rp is not None:
             rp.draw(viewport, painter)            # the pictures lie behind everything else
@@ -3874,6 +4013,34 @@ class SubdPanel(QWidget):
         tips = {a: QPointF(float(xs[i + 1]), float(ys[i + 1])) for i, a in enumerate(keys)}
         return centre, tips
 
+    SCALE_AT = 0.42                  # the scale squares sit this far along each arrow
+
+    def _scale_squares(self, cage):
+        """Pixel positions of the scale squares: ``{axis or "all": point}`` or None. One
+        square on each arrow (scale along that axis) and one in the middle (every way)."""
+        gz = self._gizmo(cage)
+        if gz is None:
+            return None
+        centre, tips = gz
+        out = {"all": centre}
+        for a, tip in tips.items():
+            if math.hypot(tip.x() - centre.x(), tip.y() - centre.y()) < 20.0:
+                continue                             # the axis points at the eye
+            out[a] = QPointF(centre.x() + (tip.x() - centre.x()) * self.SCALE_AT,
+                             centre.y() + (tip.y() - centre.y()) * self.SCALE_AT)
+        return out
+
+    def _scale_under(self, cage, pos):
+        sq = self._scale_squares(cage)
+        if sq is None:
+            return None
+        best = None
+        for k, q in sq.items():
+            dd = max(abs(pos.x() - q.x()), abs(pos.y() - q.y()))
+            if dd <= 7.0 and (best is None or dd < best[0]):
+                best = (dd, k)
+        return None if best is None else best[1]
+
     def _draw_gizmo(self, painter, cage) -> None:
         """Move handles on the selection: a line and a round tip per axis, in
         the axis colour (X red, Y green, Z blue). Drag a tip to move the
@@ -3904,9 +4071,17 @@ class SubdPanel(QWidget):
             painter.setPen(QPen(QColor(255, 255, 255), 1.2))
             painter.setBrush(QBrush(col))
             painter.drawPolygon(head)
-        painter.setPen(QPen(QColor(40, 40, 40), 1.2))
-        painter.setBrush(QBrush(QColor(255, 255, 255)))
-        painter.drawEllipse(centre, 4.0, 4.0)
+        sq = self._scale_squares(cage) or {}
+        scaling = d.get("scale") if d is not None and d.get("started") else None
+        for key, q in sq.items():
+            col = QColor(255, 255, 255) if key == "all" else AXIS_COLOR[key]
+            if (busy or scaling) and scaling != key:
+                col = QColor(col.red(), col.green(), col.blue(), 70)
+            size = 6.0 if scaling == key else 4.5
+            painter.setPen(QPen(QColor(40, 40, 40) if key == "all" else QColor(255, 255, 255),
+                                1.2))
+            painter.setBrush(QBrush(col))
+            painter.drawRect(QRectF(q.x() - size, q.y() - size, 2 * size, 2 * size))
 
     def _grab_handle(self, g, pos) -> bool:
         """Press on a move handle: start a drag locked to that axis."""
@@ -3915,6 +4090,20 @@ class SubdPanel(QWidget):
         if gz is None:
             return False
         _centre, tips = gz
+        key = self._scale_under(cage, pos)
+        if key is not None:
+            self._drag = {
+                "press": (pos.x(), pos.y()), "hit": None, "group": g,
+                "vset": self._move_idx(cage)[0], "base": cage.copy(),
+                "levels": _state(g)[1], "lines": _state(g)[2],
+                "sym": None if self._move_idx(cage)[1] else cage.sym,
+                "whole": self._move_idx(cage)[1],
+                "started": False, "delta": (0.0, 0.0, 0.0), "preview": None,
+                "scale": key, "factor": 1.0,
+            }
+            self._drag["others"] = [(o, _state(o)[0].copy()) for o in self._multi()
+                                   if o is not g]
+            return True
         for axis, tip in tips.items():
             if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 13.0:
                 self._drag = {
@@ -4182,6 +4371,31 @@ class SubdPanel(QWidget):
             d["s0"] = 0.0 if s0 is None else s0
             d["started"] = True
             return True
+        if d.get("scale"):
+            d["pivot_t"] = pivot
+            key = d["scale"]
+            d["scale_axis"] = None if key == "all" else tuple(self.frame()[key])
+            xs, ys, _f = self.app.world_to_pixels(np.array([pivot], dtype=float))
+            cpx = (float(xs[0]), float(ys[0]))
+            d["cpx"] = cpx
+            px, py = d["press"]
+            if d["scale_axis"] is None:              # every way: drag up / right to grow
+                r0 = self.REACH_PX
+                d["sdir"] = None
+            else:
+                tip = [pivot[k] + d["scale_axis"][k] * self._world_len(pivot, self.REACH_PX)
+                       for k in range(3)]
+                xs, ys, _f = self.app.world_to_pixels(np.array([tip], dtype=float))
+                ux, uy = float(xs[0]) - cpx[0], float(ys[0]) - cpx[1]
+                n = math.hypot(ux, uy) or 1.0
+                d["sdir"] = (ux / n, uy / n)
+                r0 = (px - cpx[0]) * ux / n + (py - cpx[1]) * uy / n
+            if abs(r0) < 3.0:
+                return False
+            d["r0"] = r0
+            d["size0"] = subdiv_ops.extent(d["base"], d["vset"], d["scale_axis"])
+            d["started"] = True
+            return True
         if d.get("rot"):
             d["pivot_t"] = pivot
             d["rot_axis"] = tuple(self.frame()[d["rot"]])
@@ -4243,6 +4457,28 @@ class SubdPanel(QWidget):
             verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
             d["ghost"] = (verts, {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
                                   for f in faces for i in range(len(f))})
+            vp.update()
+            return True
+        if d.get("scale"):
+            cx, cy = d["cpx"]
+            if d["sdir"] is None:
+                r = d["r0"] + ((pos.x() - d["press"][0]) - (pos.y() - d["press"][1])) / math.sqrt(2.0)
+            else:
+                r = (pos.x() - cx) * d["sdir"][0] + (pos.y() - cy) * d["sdir"][1]
+            f = max(0.01, r / d["r0"])
+            if ev.modifiers() & Qt.ControlModifier:
+                f = max(0.05, round(f / 0.05) * 0.05)       # Ctrl: steps of 5 %
+            d["factor"] = f
+            d["value"] = f
+            d["at"] = (pos.x(), pos.y())
+            prev = d["base"].copy()
+            subdiv_ops.symmetric_scale(prev, d["vset"], d["pivot_t"], d["scale_axis"], f,
+                                       d["sym"])
+            d["preview"] = prev
+            verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
+            d["ghost"] = (verts, {(min(f_[i], f_[(i + 1) % len(f_)]),
+                                   max(f_[i], f_[(i + 1) % len(f_)]))
+                                  for f_ in faces for i in range(len(f_))})
             vp.update()
             return True
         if d.get("rot"):
@@ -4315,7 +4551,10 @@ class SubdPanel(QWidget):
                 self._apply_moved(d, d["value"])
             vp.update()
             return True
-        if d["started"] and d.get("rot") and abs(d["angle"]) > 1e-9:
+        if d["started"] and d.get("scale"):
+            if abs(d.get("factor", 1.0) - 1.0) > 1e-6:
+                self._apply_moved(d, d["factor"])
+        elif d["started"] and d.get("rot") and abs(d["angle"]) > 1e-9:
             self._apply_moved(d, d["angle"])
         elif d["started"] and any(abs(c) > 1e-9 for c in d["delta"]):
             self._apply_moved(d, d["value"])
@@ -4763,6 +5002,8 @@ class SubdPanel(QWidget):
         if g is None:
             return False
         cage = _state(g)[0]
+        if self.handles.currentData() in ("both", "move") and self._scale_under(cage, pos):
+            return True
         pp = self._pull_pixels(cage)
         if pp is not None and math.hypot(pos.x() - pp[4].x(), pos.y() - pp[4].y()) <= 15.0:
             return True
@@ -4857,7 +5098,11 @@ class SubdPanel(QWidget):
             self._tag = ({"drag": d, "cmd": stack[-1], "kind": "length"}
                          if stack and not getattr(vp.history, "last_error", None) else None)
             return
-        if d.get("rot"):
+        if d.get("scale"):
+            d["factor"] = value
+            subdiv_ops.symmetric_scale(cage, d["vset"], d["pivot_t"], d["scale_axis"],
+                                       value, d["sym"])
+        elif d.get("rot"):
             d["angle"] = value
             subdiv_ops.symmetric_rotate(cage, d["vset"], d["pivot_t"], d["rot_axis"],
                                         value, d["sym"])
@@ -4895,7 +5140,10 @@ class SubdPanel(QWidget):
             self._commit(d["group"], cage, d["levels"], d["lines"])
             if d.get("hit") is not None:
                 vp.set_extension_pick(d["hit"])       # keep it selected
-            if d.get("rot"):
+            if d.get("scale"):
+                self._say(T("Scaled {f} - type a factor or a size to change it",
+                            f=valuetag.format_scale(value)))
+            elif d.get("rot"):
                 self._say(T("Rotated {a}° around {axis}", a=f"{math.degrees(value):+.1f}",
                             axis=d['rot'].upper()))
             else:
@@ -4908,10 +5156,13 @@ class SubdPanel(QWidget):
                 vp.scene.select([g2])
         stack = getattr(vp.history, "undo_stack", [])
         if not getattr(vp.history, "last_error", None) and stack:
-            self._tag = {"drag": d, "cmd": stack[-1],
-                         "kind": "angle" if d.get("rot") else "length"}
+            self._tag = {"drag": d, "cmd": stack[-1], "kind": self._kind_of(d)}
         else:
             self._tag = None
+
+    @staticmethod
+    def _kind_of(d) -> str:
+        return "scale" if d.get("scale") else "angle" if d.get("rot") else "length"
 
     def _commit_many(self, d, cage, value: float) -> None:
         """Several pieces moved, turned or copied together: every piece gets the same
@@ -4921,7 +5172,9 @@ class SubdPanel(QWidget):
         for other, base in d["others"]:
             c2 = base.copy()
             allv = list(range(len(c2.verts)))
-            if d.get("rot"):
+            if d.get("scale"):
+                subdiv_ops.symmetric_scale(c2, allv, d["pivot_t"], d["scale_axis"], value, None)
+            elif d.get("rot"):
                 subdiv_ops.symmetric_rotate(c2, allv, d["pivot_t"], d["rot_axis"], value, None)
             else:
                 subdiv_ops.symmetric_move(c2, allv, d["delta"], None, 0.0)
@@ -4948,6 +5201,8 @@ class SubdPanel(QWidget):
             notify()
         if copy:
             self._say(T("{n} pieces copied", n=len(news)))
+        elif d.get("scale"):
+            self._say(T("{n} pieces scaled {f}", n=len(news), f=valuetag.format_scale(value)))
         elif d.get("rot"):
             self._say(T("{n} pieces turned {a}°", n=len(news), a=f"{math.degrees(value):+.1f}"))
         else:
@@ -5001,7 +5256,7 @@ class SubdPanel(QWidget):
         if bool((d or {}).get("curves") or ((t0 or {}).get("drag") or {}).get("curves")) != curves:
             return                       # curve drags draw their tag with the curve handles
         if d is not None and d.get("started") and d.get("at") is not None and "value" in d:
-            kind = "angle" if d.get("rot") else "length"
+            kind = self._kind_of(d)
             self._draw_tag_box(painter, valuetag.text_of(kind, d["value"]),
                                d["at"][0] + 18.0, d["at"][1] + 14.0, False)
             return
@@ -5052,7 +5307,18 @@ class SubdPanel(QWidget):
             vp.setFocus()
             vp.update()
 
-        ed = valuetag.make_editor(vp, t["kind"], t["drag"]["value"], first, done)
+        parser = None
+        if t["kind"] == "scale":
+            dd = t["drag"]
+            size = dd.get("size0") or subdiv_ops.extent(dd["base"], dd["vset"],
+                                                         dd.get("scale_axis"))
+            parser = (lambda text, _s=size: valuetag.parse_scale(text, _s))
+        ed = valuetag.make_editor(vp, t["kind"], t["drag"]["value"], first, done,
+                                  parser=parser)
+        if parser is not None:
+            ed.setText(first if first is not None else valuetag.edit_text("scale", t["drag"]["value"]))
+            if first is None:
+                ed.selectAll()
         ed.move(int(x), int(y))
         ed.show()
         ed.setFocus()

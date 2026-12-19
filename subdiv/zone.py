@@ -47,10 +47,12 @@ def faces_of(cage: Cage, sels) -> set:
     return out
 
 
-def grow(cage: Cage, faces, rings: int = RINGS) -> set:
+def grow(cage: Cage, faces, rings: int = RINGS, around=None) -> set:
     """``faces`` and the faces sharing a point with them, ``rings`` times."""
     faces = set(faces)
-    around = _around(cage)
+    if rings <= 0:
+        return faces
+    around = around if around is not None else _around(cage)
     for _ in range(rings):
         verts = {v for fi in faces for v in cage.faces[fi]}
         faces |= {fi for v in verts for fi in around.get(v, ())}
@@ -87,13 +89,22 @@ def changed_points(old: Cage, new: Cage) -> set:
     """Points whose place, faces around, or sharpness changed (new points included)."""
     out = set(range(len(old.verts), len(new.verts)))
     n = min(len(old.verts), len(new.verts))
-    for v in range(n):
-        if tuple(old.verts[v]) != tuple(new.verts[v]):
-            out.add(v)
-    a, b = _incident(old), _incident(new)
-    for v in set(a) | set(b):
-        if a.get(v) != b.get(v):
-            out.add(v)
+    try:
+        import numpy as np
+        A = np.asarray(old.verts[:n], dtype=float).reshape(-1, 3)
+        B = np.asarray(new.verts[:n], dtype=float).reshape(-1, 3)
+        out.update(np.nonzero((A != B).any(axis=1))[0].tolist())
+    except Exception:                                        # noqa: BLE001
+        for v in range(n):
+            if tuple(old.verts[v]) != tuple(new.verts[v]):
+                out.add(v)
+    same = len(old.faces) == len(new.faces) and all(
+        tuple(f) == tuple(g) for f, g in zip(old.faces, new.faces))
+    if not same:
+        a, b = _incident(old), _incident(new)
+        for v in set(a) | set(b):
+            if a.get(v) != b.get(v):
+                out.add(v)
     for e in set(old.creases) | set(new.creases):
         if old.creases.get(e, 0.0) != new.creases.get(e, 0.0):
             out.update(e)

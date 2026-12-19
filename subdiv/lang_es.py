@@ -969,4 +969,10 @@ ES = {
     '{n} lids put on the openings': '{n} tapa(s) puesta(s) en las aberturas',
     '{n} not flat left open (Close or Bridge on their edges)': '{n} no plana(s) quedan abiertas (Cerrar o Puente en sus aristas)',
     'the piece is a closed volume': 'la pieza es un volumen cerrado',
+    'part': 'parte',
+    'No opening could be closed cleanly here: try Bridge on its edges': 'Ninguna abertura se puede cerrar limpiamente aquí: pruebe Puente en sus aristas',
+    '{n} left open (Bridge on their edges)': '{n} dejada(s) abierta(s) (Puente en sus aristas)',
+    'Scaled {f} - type a factor or a size to change it': 'Escalado {f} - escriba un factor o un tamaño para cambiarlo',
+    '{n} pieces scaled {f}': '{n} piezas escaladas {f}',
+    'Move: drag a coloured tip to slide the selection along that axis.\nScale: drag a small square on an arrow to stretch along that axis, or the white square in the middle to scale every way (Ctrl: steps of 5 %); type a factor (1.5, 150%) or a size with its unit.\nRotate: drag a coloured ring to turn the selection around that axis (hold Ctrl to snap to 15 degrees).\nBoth are shown by default; pick one to keep the view clear.': 'Mover: arrastra una punta de color para deslizar la selección a lo largo de ese eje.\nEscalar: arrastra un cuadrito sobre una flecha para estirar a lo largo de ese eje, o el cuadrado blanco del centro para escalar en todas las direcciones (Ctrl: pasos de 5 %); escribe un factor (1,5, 150%) o un tamaño con su unidad.\nGirar: arrastra un anillo de color para girar la selección alrededor de ese eje (Ctrl: pasos de 15 grados).\nAmbos se muestran por defecto; elige uno para despejar la vista.',
 }

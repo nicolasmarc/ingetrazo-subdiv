@@ -49,6 +49,8 @@ def edit_text(kind: str, value: float) -> str:
     """The text the field opens with: the value as the user would type it back."""
     if kind == "angle":
         return f"{math.degrees(value):.4g}".replace("e+", "e")
+    if kind == "scale":
+        return f"{float(value):.4g}"
     u = _units()
     try:
         number = u.length_number(float(value), u.model_unit())
@@ -88,7 +90,46 @@ def parse(kind: str, text: str):
     return math.radians(number) if kind == "angle" else number / 1000.0
 
 
+def format_scale(factor: float) -> str:
+    """A scale factor as shown in the tag: ×1.25."""
+    u = _units()
+    text = f"{float(factor):.4g}"
+    try:
+        text = u.localized(text)
+    except Exception:                                    # noqa: BLE001
+        pass
+    return "×" + text
+
+
+def parse_scale(text: str, size: float):
+    """A typed scale → a factor, or None. A bare number is the factor (``1.5``, ``x2``,
+    ``150%``); a length with its unit (``500mm``, ``2'``) is the size wanted, read
+    against the current ``size`` (metres)."""
+    text = (text or "").strip().lstrip("×xX*").strip()
+    if not text:
+        return None
+    if text.endswith("%"):
+        try:
+            f = float(text[:-1].strip().replace(",", ".")) / 100.0
+        except ValueError:
+            return None
+        return f if f > 1e-6 else None
+    try:
+        f = float(text.replace(",", "."))
+        return f if f > 1e-6 else None
+    except ValueError:
+        pass
+    if size <= 1e-12:
+        return None
+    m = parse("length", text)
+    if m is None or m <= 1e-12:
+        return None
+    return float(m) / float(size)
+
+
 def text_of(kind: str, value: float) -> str:
+    if kind == "scale":
+        return format_scale(value)
     return format_angle(value) if kind == "angle" else format_length(value)
 
 

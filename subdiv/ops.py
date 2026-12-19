@@ -1480,6 +1480,37 @@ def symmetric_rotate(cage: Cage, vset, pivot, axis, angle: float, sym: dict | No
         sync_moves(cage, sym, vset, partners)
 
 
+def symmetric_scale(cage: Cage, vset, pivot, axis, factor: float, sym: dict | None) -> None:
+    """Scale points about ``pivot`` by ``factor``: along ``axis`` only (a unit vector), or
+    in every direction when ``axis`` is None. With an active symmetry the mirrored points
+    follow."""
+    vset = list(dict.fromkeys(vset))
+    partners = mirror_partners(cage, sym) if sym and sym.get("on") else {}
+    f = float(factor)
+    for v in vset:
+        p = cage.verts[v]
+        r = (p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2])
+        if axis is None:
+            q = (pivot[0] + r[0] * f, pivot[1] + r[1] * f, pivot[2] + r[2] * f)
+        else:
+            k = (f - 1.0) * _dot(r, axis)
+            q = (p[0] + axis[0] * k, p[1] + axis[1] * k, p[2] + axis[2] * k)
+        cage.verts[v] = q
+    if partners:
+        sync_moves(cage, sym, vset, partners)
+
+
+def extent(cage: Cage, vset, axis=None) -> float:
+    """The size of points ``vset`` along ``axis`` (a unit vector), or their largest side."""
+    pts = [cage.verts[v] for v in vset]
+    if not pts:
+        return 0.0
+    if axis is not None:
+        t = [_dot(p, axis) for p in pts]
+        return max(t) - min(t)
+    return max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3))
+
+
 def plane_basis(axis):
     """Two unit vectors ``u, v`` spanning the plane perpendicular to ``axis``
     (``u x v`` points along ``axis``): the fixed frame the protractor uses."""

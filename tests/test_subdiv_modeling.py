@@ -598,3 +598,29 @@ def test_twisted_loft_with_rings_in_between_keeps_its_radius():
     modeling.loft(c, [a, b], 4, closed_ends=True, twist_deg=45)
     radii = [_m.hypot(x, y) for (x, y, z) in c.verts if 0.0 < z < 2.0]
     assert radii and min(radii) > 0.97 and max(radii) < 1.03       # no pinched waist
+
+
+def test_close_volume_never_joins_two_openings():
+    """Two openings touching at one corner point are closed each on its own (the border
+    walk passes that point twice), and with an open edge selected only its opening."""
+    from subdiv.modeling import close_volume, simple_loops
+    assert simple_loops([1, 2, 3, 4, 5, 6, 7, 4]) == [[4, 5, 6, 7], [1, 2, 3, 4]]
+    # two open boxes (no top) side by side, sharing one corner point at the top
+    v = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+    off = [(x + 1, y + 1, z) for x, y, z in v]
+    verts = v + off
+    def box(o):
+        b = [o + 0, o + 1, o + 2, o + 3, o + 4, o + 5, o + 6, o + 7]
+        return [(b[3], b[2], b[1], b[0]), (b[0], b[1], b[5], b[4]), (b[1], b[2], b[6], b[5]),
+                (b[2], b[3], b[7], b[6]), (b[3], b[0], b[4], b[7])]
+    faces = box(0) + box(8)
+    # weld the corner (1,1,1) of the first box with the corner (0,0,1)+(1,1,0) of the second
+    faces = [tuple(6 if p == 12 else p for p in f) for f in faces]
+    cage = Cage(verts, faces)
+    lids, left = close_volume(cage)
+    assert (lids, left) == (2, 0)
+    assert all(len(f) == 4 for f in cage.faces[-2:])
+    # only the opening whose edge is picked
+    cage2 = Cage(verts, faces)
+    lids, left = close_volume(cage2, edges=[(4, 5)])
+    assert (lids, left) == (1, 0)
