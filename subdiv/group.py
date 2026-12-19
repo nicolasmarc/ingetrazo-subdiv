@@ -225,6 +225,7 @@ def _fill_bulk(mesh, bulk, det, cage, regions, flat, quad_of, tri_of, poly_of) -
 
 
 LOCAL_SHARE = 0.6     # a part smaller than this share of the cage is smoothed on its own
+_AROUND = None        # (cage, face count, faces around each point): the tiles of one edit
 
 
 def local_region(cage: Cage, only):
@@ -233,8 +234,12 @@ def local_region(cage: Cage, only):
     the outer ring's open border cannot reach it), or None for the whole cage."""
     if only is None or len(only) >= LOCAL_SHARE * len(cage.faces):
         return None
-    from .zone import grow
-    region = sorted(grow(cage, only, 2))
+    from .zone import grow, _around
+    global _AROUND
+    hit = _AROUND
+    if hit is None or hit[0] is not cage or hit[1] != len(cage.faces):
+        hit = _AROUND = (cage, len(cage.faces), _around(cage))
+    region = sorted(grow(cage, only, 2, hit[2]))
     return region if len(region) < len(cage.faces) else None
 
 

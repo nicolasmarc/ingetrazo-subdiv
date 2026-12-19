@@ -624,3 +624,22 @@ def test_close_volume_never_joins_two_openings():
     cage2 = Cage(verts, faces)
     lids, left = close_volume(cage2, edges=[(4, 5)])
     assert (lids, left) == (1, 0)
+
+
+def test_close_volume_two_boxes_pulled_out_of_one_wall():
+    """A zigzag wall whose two outer panels were pulled out into boxes: each box gets its
+    own lid (along the wall's edges), the middle panel stays a sheet; with an edge of one
+    box picked, only that box."""
+    from subdiv import ops
+    from subdiv.modeling import close_volume
+    xs = [(0, 0), (1, 0.6), (2, 0), (3, 0.6)]
+    verts = [(x, y, 0.0) for x, y in xs] + [(x, y, 1.0) for x, y in xs]
+    faces = [(i, i + 1, i + 5, i + 4) for i in range(3)]
+    base = Cage(verts, faces)
+    ops.apply_tool(base, "grow_face", ("f", 0), 0.5, "auto", None)
+    ops.apply_tool(base, "grow_face", ("f", 2), 0.5, "auto", None)
+    c = base.copy()
+    assert close_volume(c) == (2, 0)
+    c.smooth_detailed(2)
+    c = base.copy()
+    assert close_volume(c, edges=[(4, 5)]) == (1, 0)

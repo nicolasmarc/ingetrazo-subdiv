@@ -975,4 +975,6 @@ FR = {
     'Scaled {f} - type a factor or a size to change it': "Mis à l'échelle {f} - tapez un facteur ou une taille pour le changer",
     '{n} pieces scaled {f}': "{n} pièces mises à l'échelle {f}",
     'Move: drag a coloured tip to slide the selection along that axis.\nScale: drag a small square on an arrow to stretch along that axis, or the white square in the middle to scale every way (Ctrl: steps of 5 %); type a factor (1.5, 150%) or a size with its unit.\nRotate: drag a coloured ring to turn the selection around that axis (hold Ctrl to snap to 15 degrees).\nBoth are shown by default; pick one to keep the view clear.': 'Déplacer : tirer une pointe colorée pour faire glisser la sélection le long de cet axe.\nÉchelle : tirer un petit carré sur une flèche pour étirer le long de cet axe, ou le carré blanc au centre pour agrandir ou réduire dans tous les sens (Ctrl : pas de 5 %) ; taper un facteur (1,5, 150%) ou une taille avec son unité.\nTourner : tirer un anneau coloré pour tourner la sélection autour de cet axe (Ctrl : pas de 15 degrés).\nLes deux sont affichés par défaut ; en choisir un pour dégager la vue.',
+    'Ctrl+Alt: extruding each face along its own normal': 'Ctrl+Alt : extrusion de chaque face selon sa propre normale',
+    '{n} faces extruded each along its own normal': '{n} faces extrudées chacune selon sa normale',
 }

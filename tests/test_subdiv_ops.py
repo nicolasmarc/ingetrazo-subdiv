@@ -909,3 +909,13 @@ def test_scale_typed_as_a_size():
     from subdiv.valuetag import parse_scale
     assert abs(parse_scale("500mm", 0.25) - 2.0) < 1e-9
     assert abs(parse_scale("1'", 0.3048) - 1.0) < 1e-9
+
+
+def test_extrude_each_face_along_its_own_normal():
+    from subdiv.edit import Cage
+    from subdiv.ops import grow_faces
+    c = Cage.box((1.0, 1.0, 1.0), center=(0.0, 0.0, 0.0))
+    n0 = len(c.faces)
+    grow_faces(c, [("f", 0), ("f", 1)], 0.5, separate=True, each=True)
+    assert len(c.faces) == n0 + 8                    # four walls for each face
+    assert c.is_consistent()

@@ -317,13 +317,18 @@ def _grow_face(cage, sel, value, axis, pending):
     return Result(sel, _T("Face grown"))
 
 
-def grow_faces(cage, sels, value, separate=False) -> Result:
+def grow_faces(cage, sels, value, separate=False, each=False) -> Result:
     """Grow F on several faces along their normals. Without ``separate`` they are pulled (the
     points move, no new edge); with it (Ctrl) they are extruded as one block, leaving a
     separating loop of edges along their contour."""
     faces = [x[1] for x in sels if x and x[0] == "f"]
     if not faces or len(faces) != len(sels):
         raise ValueError(_T("Grow F: select faces"))
+    if each:                                   # every face on its own, its own normal
+        for fi in faces:
+            cage.extrude_faces([fi], value)
+        return Result(("f", faces[0]), _T("{n} faces extruded each along its own normal",
+                                          n=len(faces)))
     if separate:
         cage.extrude_faces(faces, value)
         sel = ("f", faces[0])

@@ -1193,6 +1193,43 @@ def _flat_pieces(cage: Cage, loop, tol: float, taken: set, depth: int = 0):
     return pa + pb
 
 
+def _wall_pieces(cage: Cage, loop, tol: float, taken: set):
+    """An opening that runs along a lone wall (two boxes pulled out of one zigzag wall,
+    the wall between them left as a sheet): cut it along the wall's own edges, so each box
+    gets its own flat lid and the wall stays as it is. Returns ``(lids, rest_open)``:
+    the lids found, and whether some of the opening is still left open."""
+    edges = {frozenset((f[i], f[(i + 1) % len(f)])) for f in cage.faces for i in range(len(f))}
+    lids, todo = [], [list(loop)]
+    rest_open = False
+    while todo:
+        cur = todo.pop()
+        if frozenset(cur) in taken:
+            continue                                   # the wall itself: stays a sheet
+        if loop_flatness(cage, cur) <= tol and _is_simple(cage, cur) and lids:
+            lids.append(cur)
+            continue
+        n, best = len(cur), None
+        for i in range(n):
+            for j in range(i + 2, n):
+                if i == 0 and j == n - 1:
+                    continue
+                if frozenset((cur[i], cur[j])) not in edges:
+                    continue
+                a = cur[i:j + 1]
+                b = cur[j:] + cur[:i + 1]
+                for lid, rest in ((a, b), (b, a)):
+                    if (len(lid) >= 3 and frozenset(lid) not in taken
+                            and loop_flatness(cage, lid) <= tol and _is_simple(cage, lid)):
+                        if best is None or len(lid) < len(best[0]):
+                            best = (lid, rest)
+        if best is None:
+            rest_open = True
+            continue
+        lids.append(best[0])
+        todo.append(best[1])
+    return lids, rest_open
+
+
 def simple_loops(loop) -> list:
     """A border walk that passes a point twice (two openings touching at a corner) cut
     into its separate openings: each opening gets its own lids, never one across both."""
@@ -1258,8 +1295,15 @@ def close_volume(cage: Cage, tol: float = 0.04, edges=None) -> tuple[int, int]:
         pieces = _flat_pieces(cage, list(loop), tol, taken) if len(loop) >= 3 else None
         if pieces and not all(_is_simple(cage, p) for p in pieces):
             pieces = None
+        if not pieces and len(loop) >= 4:
+            pieces, rest_open = _wall_pieces(cage, list(loop), tol, taken)
+            if want is not None:                      # only the box whose edge is picked
+                pieces = [p for p in pieces if any(
+                    frozenset((p[i], p[(i + 1) % len(p)])) in want for i in range(len(p)))]
+            if rest_open:
+                left += 1
         if not pieces:
-            left += 1
+            left += 1 if not (len(loop) >= 4) else 0
             continue
         for piece in pieces:
             cage.close_hole(piece)

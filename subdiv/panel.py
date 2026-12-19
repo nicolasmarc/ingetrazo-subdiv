@@ -3542,6 +3542,9 @@ class SubdPanel(QWidget):
     @classmethod
     def _edge_array(cls, cage) -> np.ndarray:
         """The cage's edges as an (n, 2) array, kept while the cage object lives."""
+        src = getattr(cage, "_topo_of", None)          # a drag preview: its base's edges
+        if src is not None and len(src.faces) == len(cage.faces):
+            return cls._edge_array(src)
         hit = cls._EDGE_CACHE.get(id(cage))
         if hit is not None and hit[0] is cage:
             return hit[1]
@@ -4120,6 +4123,41 @@ class SubdPanel(QWidget):
                 return True
         return False
 
+    def _ghost_of(self, prev: Cage, base: Cage | None = None):
+        """The light wireframe shown while dragging: on a large piece only the part of
+        the surface the change reaches (the rest of the surface does not move)."""
+        level = 1 if len(prev.faces) > 150 else 2
+
+        def whole():
+            verts, faces = prev.smooth(level)
+            return (verts, {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
+                            for f in faces for i in range(len(f))})
+        if base is None or len(prev.faces) < 600:
+            return whole()
+        same = len(prev.faces) == len(base.faces) and prev.faces == base.faces
+        if same:
+            prev._topo_of = base                       # the same edges as the base: kept
+            cache = getattr(self, "_ghost_cache", None)
+            if cache is None or cache[0] is not base:
+                cache = self._ghost_cache = (base, subdiv_zone._around(base))
+            around = cache[1]
+        else:
+            around = subdiv_zone._around(prev)
+        show = subdiv_tiles.reach(base, prev, around)
+        if not show:
+            return ([], set())
+        region = sorted(subdiv_zone.grow(prev, show, 2, around))
+        if len(region) > 0.6 * len(prev.faces):
+            return whole()
+        det = prev.extract(region).smooth_detailed(level, line_level=0)
+        edges = set()
+        for f, src in zip(det.faces, det.source):
+            if region[src] in show:
+                for i in range(len(f)):
+                    a, b = f[i], f[(i + 1) % len(f)]
+                    edges.add((min(a, b), max(a, b)))
+        return (det.verts, edges)
+
     def _draw_ghost(self, painter, ghost) -> None:
         """A light wireframe of the smoothed surface while a point is dragged
         (the real surface is rebuilt when the mouse is released)."""
@@ -4230,7 +4268,8 @@ class SubdPanel(QWidget):
                 and not mods & Qt.ShiftModifier and self.handles.currentData() != "none"):
             g0 = self.active_group()
             if g0 is not None and self._grab_pull(g0, ev.position(),
-                                                  bool(mods & Qt.ControlModifier)):
+                                                  bool(mods & Qt.ControlModifier),
+                                                  bool(mods & Qt.AltModifier)):
                 return True
         sk = getattr(self, "sketch_panel", None)
         if (mods & (Qt.ControlModifier | Qt.ShiftModifier) and sk is not None and sk.curves
@@ -4454,9 +4493,7 @@ class SubdPanel(QWidget):
             except ValueError:
                 return True
             d["preview"] = prev
-            verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
-            d["ghost"] = (verts, {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
-                                  for f in faces for i in range(len(f))})
+            d["ghost"] = self._ghost_of(prev, d["base"])
             vp.update()
             return True
         if d.get("scale"):
@@ -4475,10 +4512,7 @@ class SubdPanel(QWidget):
             subdiv_ops.symmetric_scale(prev, d["vset"], d["pivot_t"], d["scale_axis"], f,
                                        d["sym"])
             d["preview"] = prev
-            verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
-            d["ghost"] = (verts, {(min(f_[i], f_[(i + 1) % len(f_)]),
-                                   max(f_[i], f_[(i + 1) % len(f_)]))
-                                  for f_ in faces for i in range(len(f_))})
+            d["ghost"] = self._ghost_of(prev, d["base"])
             vp.update()
             return True
         if d.get("rot"):
@@ -4498,9 +4532,7 @@ class SubdPanel(QWidget):
             subdiv_ops.symmetric_rotate(prev, d["vset"], d["pivot_t"], d["rot_axis"],
                                         ang, d["sym"])
             d["preview"] = prev
-            verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
-            d["ghost"] = (verts, {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
-                                  for f in faces for i in range(len(f))})
+            d["ghost"] = self._ghost_of(prev, d["base"])
             vp.update()
             return True
         if d["axis"] is not None:
@@ -4522,10 +4554,7 @@ class SubdPanel(QWidget):
         prev = d["base"].copy()
         subdiv_ops.symmetric_move(prev, d["vset"], delta, d["sym"], 0.0 if d.get("whole") else self._soft())
         d["preview"] = prev
-        verts, faces = prev.smooth(1 if len(prev.faces) > 150 else 2)
-        edges = {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
-                 for f in faces for i in range(len(f))}
-        d["ghost"] = (verts, edges)
+        d["ghost"] = self._ghost_of(prev, d["base"])
         vp.update()
         return True
 
@@ -4932,8 +4961,9 @@ class SubdPanel(QWidget):
                                        QPointF(base.x() - uy * 9.0, base.y() + ux * 9.0),
                                        QPointF(base.x() + uy * 9.0, base.y() - ux * 9.0)]))
 
-    def _grab_pull(self, g, pos, ctrl: bool) -> bool:
-        """Press on the yellow arrow: get ready to pull (Ctrl: extrude a new block)."""
+    def _grab_pull(self, g, pos, ctrl: bool, alt: bool = False) -> bool:
+        """Press on the yellow arrow: get ready to pull (Ctrl: extrude a new block;
+        Ctrl+Alt: extrude each selected face on its own, along its own normal)."""
         cage = _state(g)[0]
         pp = self._pull_pixels(cage)
         if pp is None:
@@ -4951,14 +4981,19 @@ class SubdPanel(QWidget):
         sels = [x for x in self._sels() if subdiv_ops.valid(cage, x)]
         self._drag = {
             "press": (pos.x(), pos.y()), "hit": None, "group": g, "pull": kind,
-            "separate": bool(ctrl), "vset": subdiv_ops.vertex_union(cage, sels),
+            "separate": bool(ctrl), "each": bool(ctrl and alt),
+            "vset": subdiv_ops.vertex_union(cage, sels),
             "base": cage.copy(), "levels": _state(g)[1], "lines": _state(g)[2],
             "sym": cage.sym, "whole": False, "started": False, "delta": (0.0, 0.0, 0.0),
             "preview": None, "pivot_t": tuple(map(float, c)), "dir": tuple(map(float, n)),
             "axis": tuple(map(float, n)), "items": sels, "sel0": self.sel,
             "extra0": list(self.extra),
         }
-        self._say(T("Ctrl: extruding a new block") if ctrl and kind != "points" else T("Pulling"))
+        if ctrl and alt and kind == "faces":
+            self._say(T("Ctrl+Alt: extruding each face along its own normal"))
+        else:
+            self._say(T("Ctrl: extruding a new block") if ctrl and kind != "points"
+                      else T("Pulling"))
         return True
 
     def _pull_apply(self, cage, d, value: float) -> str:
@@ -4972,7 +5007,8 @@ class SubdPanel(QWidget):
                     m = subdiv_ops.mirror_selection(cage, x, partners)
                     if m is not None and m not in items:
                         items.append(m)
-            res = subdiv_ops.grow_faces(cage, items, value, separate=d.get("separate"))
+            res = subdiv_ops.grow_faces(cage, items, value, separate=d.get("separate"),
+                                        each=d.get("each"))
             return res.message if hasattr(res, "message") else T("Pulled")
         if d["pull"] == "points":
             res = subdiv_ops.pull_points(cage, subdiv_ops.vertex_union(cage, items), value,

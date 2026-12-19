@@ -45,10 +45,10 @@ def added(old: Cage, new: Cage) -> set:
     return {i for i, f in enumerate(new.faces) if tuple(f) not in known}
 
 
-def reach(old: Cage, new: Cage) -> set:
+def reach(old: Cage, new: Cage, around=None) -> set:
     """Faces of ``new`` whose smooth surface the edit may have changed: the new faces and
     the faces within two rings of every changed point."""
-    around = _around(new)
+    around = around if around is not None else _around(new)
     core = added(old, new)
     for v in changed_points(old, new):
         core.update(around.get(v, ()))
