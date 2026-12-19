@@ -4280,6 +4280,14 @@ class SubdPanel(QWidget):
         vp = self.app.viewport
         mods = ev.modifiers()
         if mods & Qt.AltModifier:
+            # Alt is IngeTrazo's (navigation), except Ctrl+Alt on the yellow arrow: each
+            # selected face extruded on its own
+            g0 = self.active_group()
+            if (mods & Qt.ControlModifier and g0 is not None
+                    and getattr(getattr(vp, "active_tool", None), "name", "") == "Select"
+                    and self.handles.currentData() != "none"
+                    and self._grab_pull(g0, ev.position(), True, True)):
+                return True
             return False
         if (getattr(getattr(vp, "active_tool", None), "name", "") == "Select"
                 and not mods & Qt.ShiftModifier and self._curve_press(ev)):
