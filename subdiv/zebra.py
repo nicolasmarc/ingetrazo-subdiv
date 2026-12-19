@@ -20,6 +20,8 @@ from PySide6.QtCore import QRectF, QTimer, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPolygonF
 from PySide6.QtCore import QPointF
 
+from . import host as _host
+
 log = logging.getLogger(__name__)
 
 AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
@@ -294,7 +296,7 @@ class Zebra:
         px = np.asarray(px, dtype=float).reshape(-1, 3) * sc
         py = np.asarray(py, dtype=float).reshape(-1, 3) * sc
         front = np.asarray(front, dtype=bool).reshape(-1, 3).all(axis=1)
-        o, r0 = vp._pixel_to_ray(W / 2.0, H / 2.0)
+        o, r0 = _host.pixel_ray(vp, W / 2.0, H / 2.0)
         o = np.array([o.x(), o.y(), o.z()])
         D = np.array([r0.x(), r0.y(), r0.z()])
         D /= max(np.linalg.norm(D), 1e-12)
@@ -338,7 +340,7 @@ class Zebra:
         nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
         pos = np.einsum("pk,pkc->pc", L, P[t])
         # the view direction: parallel in an orthographic view, from the eye otherwise
-        _o2, r2 = vp._pixel_to_ray(0.0, 0.0)
+        _o2, r2 = _host.pixel_ray(vp, 0.0, 0.0)
         d2 = np.array([r2.x(), r2.y(), r2.z()])
         d2 /= max(np.linalg.norm(d2), 1e-12)
         if float(d2 @ D) > 0.999999:

@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import units
+from . import host as _host
 from . import group as subdiv_group
 from . import ops as subdiv_ops
 from .lang import T
@@ -1844,7 +1845,7 @@ class SubdPanel(QWidget):
             _state(g)[0], min(_state(g)[1], 1))
         sx, sy, front = self.app.world_to_pixels(skin.verts)
         try:
-            o, d = vp._pixel_to_ray(vp.width() / 2.0, vp.height() / 2.0)
+            o, d = _host.pixel_ray(vp, vp.width() / 2.0, vp.height() / 2.0)
             o, d = np.asarray(self._xyz(o)), np.asarray(self._xyz(d))
         except Exception:                                        # noqa: BLE001
             return None
@@ -2002,7 +2003,7 @@ class SubdPanel(QWidget):
 
         def ray_at(px, py):
             try:
-                o, d = vp._pixel_to_ray(px, py)
+                o, d = _host.pixel_ray(vp, px, py)
             except Exception:                                    # noqa: BLE001
                 return None, None
             if o is None or d is None:
@@ -2492,7 +2493,7 @@ class SubdPanel(QWidget):
         cage = _state(g)[0]
         skin = self._skin_of(g)
         try:
-            o, d = self.app.viewport._pixel_to_ray(px, py)
+            o, d = _host.pixel_ray(self.app.viewport, px, py)
         except Exception:                                        # noqa: BLE001
             return None
         if o is None or d is None:
@@ -2532,7 +2533,7 @@ class SubdPanel(QWidget):
             front = np.asarray(front, bool) & mask
         ray = None
         try:                                    # lets the face nearest the viewer win
-            o, d = self.app.viewport._pixel_to_ray(px, py)
+            o, d = _host.pixel_ray(self.app.viewport, px, py)
             if o is not None and d is not None:
                 ray = (self._xyz(o), self._xyz(d))
         except Exception:                                        # noqa: BLE001
@@ -2778,8 +2779,13 @@ class SubdPanel(QWidget):
             full = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D,
                                             name=light.name, lines=lines)
             subdiv_group.carry_over(light, full)
-            groups[groups.index(light)] = full
-            cmd.new = full
+            if _host.can_amend():                         # 0.6.6+: the official way
+                if not _host.amend_last(cmd, _Swap(light, full)):
+                    self._say(T("Light surface kept: press Update look for the full smoothing"))
+                    return
+            else:                                         # older hosts: refine the step
+                groups[groups.index(light)] = full
+                cmd.new = full
             sel = getattr(vp.scene, "selection", None)
             if sel is not None and light in sel:          # still selected whole: the full
                 sel.discard(light)                        # surface takes its place there
@@ -4165,8 +4171,8 @@ class SubdPanel(QWidget):
     def _begin_drag(self, d) -> bool:
         vp = self.app.viewport
         pivot = self.handle_centre(d["base"], d["vset"])
-        o, ray = vp._pixel_to_ray(*d["press"])
-        _o2, view = vp._pixel_to_ray(vp.width() / 2, vp.height() / 2)
+        o, ray = _host.pixel_ray(vp, *d["press"])
+        _o2, view = _host.pixel_ray(vp, vp.width() / 2, vp.height() / 2)
         if o is None or view is None:
             return False
         d["pivot"] = QVector3D(*pivot)
@@ -4195,7 +4201,7 @@ class SubdPanel(QWidget):
             s0 = subdiv_ops.closest_on_axis(self._xyz(o), self._xyz(ray), pivot, d["axis"])
             d["s0"] = 0.0 if s0 is None else s0
         else:
-            p0 = vp._ray_plane(o, ray, d["pivot"], view)
+            p0 = _host.ray_plane(vp, o, ray, d["pivot"], view)
             d["p0"] = p0 if p0 is not None else d["pivot"]
         d["started"] = True
         return True
@@ -4217,7 +4223,7 @@ class SubdPanel(QWidget):
             if not self._begin_drag(d):
                 self._drag = None
                 return False
-        o, ray = vp._pixel_to_ray(pos.x(), pos.y())
+        o, ray = _host.pixel_ray(vp, pos.x(), pos.y())
         if o is None:
             return True
         if d.get("pull"):
@@ -4270,7 +4276,7 @@ class SubdPanel(QWidget):
             delta = tuple(c * k for c in d["axis"])
             d["value"] = k
         else:
-            p = vp._ray_plane(o, ray, d["pivot"], d["view"])
+            p = _host.ray_plane(vp, o, ray, d["pivot"], d["view"])
             if p is None:
                 return True
             delta = self._xyz(p - d["p0"])
@@ -4536,7 +4542,7 @@ class SubdPanel(QWidget):
             return False
         vp = self.app.viewport
         pos = ev.position()
-        o, ray = vp._pixel_to_ray(pos.x(), pos.y())
+        o, ray = _host.pixel_ray(vp, pos.x(), pos.y())
         if o is None:
             return True
         o, ray = self._xyz(o), self._xyz(ray)
@@ -5257,6 +5263,7 @@ def _icon(key: str):
 def setup(app) -> None:
     global _SCENE
     _SCENE = app.scene
+    _host.bind(app)
     panel = SubdPanel(app)
     scroll = QScrollArea()                    # the panel is taller than many screens
     scroll.setWidgetResizable(True)

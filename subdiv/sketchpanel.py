@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
+from . import host as _host
 from . import docstore, refimg, sketch, sketchvalues, valuetag
 from .lang import T
 
@@ -1155,14 +1156,14 @@ class SketchPanel(QWidget):
     # ---- geometry under the mouse ----------------------------------------------------
     def _plane_hit(self, x, y, view, off):
         vp = self.app.viewport
-        o, ray = vp._pixel_to_ray(x, y)
+        o, ray = _host.pixel_ray(vp, x, y)
         if o is None:
             return None
         inn = sketch.plane_axes(view)[2]
         comp = (ray.x(), ray.y(), ray.z())[inn]
         if abs(comp) < 0.05 * max(ray.length(), 1e-12):          # looking along the plane
             return None
-        p = vp._ray_plane(o, ray, QVector3D(*[float(c) for c in sketch.plane_origin(view, off)]),
+        p = _host.ray_plane(vp, o, ray, QVector3D(*[float(c) for c in sketch.plane_origin(view, off)]),
                           QVector3D(*[float(c) for c in sketch.plane_normal(view)]))
         if p is None:
             return None

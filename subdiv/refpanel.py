@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QListWidget, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
+from . import host as _host
 from . import docstore, refimg
 from .lang import T
 
@@ -396,11 +397,11 @@ class RefPanel(QWidget):
 
     def _plane_hit(self, ref, x, y):
         vp = self.app.viewport
-        o, ray = vp._pixel_to_ray(x, y)
+        o, ray = _host.pixel_ray(vp, x, y)
         if o is None:
             return None
         c = refimg.corners(ref)[0]
-        hit = vp._ray_plane(o, ray, QVector3D(*[float(v) for v in c]),
+        hit = _host.ray_plane(vp, o, ray, QVector3D(*[float(v) for v in c]),
                             QVector3D(*self._normal(ref)))
         return None if hit is None else (hit.x(), hit.y(), hit.z())
 

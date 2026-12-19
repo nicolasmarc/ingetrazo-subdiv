@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel,
                                QPushButton, QVBoxLayout, QWidget)
 
+from . import host as _host
 from . import ops as subdiv_ops
 from .lang import T
 
@@ -341,7 +342,7 @@ class MovePanel(QWidget):
                 return A[i] + tt * (B[i] - A[i]), kind, B[i] - A[i]
         if len(Tr):
             try:
-                o, d = app.viewport._pixel_to_ray(px, py)
+                o, d = _host.pixel_ray(app.viewport, px, py)
             except Exception:                                        # noqa: BLE001
                 return None
             if o is None or d is None:
