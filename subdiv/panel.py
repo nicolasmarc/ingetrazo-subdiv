@@ -4926,8 +4926,13 @@ class SubdPanel(QWidget):
             cs = [cage.face_centroid(x[1]) for x in sels]
             ns = [cage.face_normal(x[1]) for x in sels]
             n = np.sum(np.array(ns, dtype=float), axis=0)
-            if np.linalg.norm(n) < 1e-12:
-                return None
+            if np.linalg.norm(n) < 0.35 * len(ns):
+                # faces looking different ways (both ends of a piece, all around it): the
+                # arrow sits on the first one; each face still goes along its own normal
+                n0 = np.array(ns[0], dtype=float)
+                if np.linalg.norm(n0) < 1e-12:
+                    return None
+                return "faces", np.array(cs[0], dtype=float), n0 / np.linalg.norm(n0)
             c = np.mean(np.array(cs, dtype=float), axis=0)
             return "faces", c, n / np.linalg.norm(n)
         ef = cage.edge_faces()
@@ -4942,8 +4947,8 @@ class SubdPanel(QWidget):
                 pa, pb = cage.verts[x[1]], cage.verts[x[2]]
                 mids.append([(pa[k] + pb[k]) / 2 for k in range(3)])
             n = np.sum(np.array(dirs, dtype=float), axis=0)
-            if np.linalg.norm(n) < 1e-12:
-                return None
+            if np.linalg.norm(n) < 0.35 * len(dirs):    # borders facing different ways
+                return "edges", np.array(mids[0], dtype=float), np.array(dirs[0], dtype=float)
             return "edges", np.mean(np.array(mids, dtype=float), axis=0), n / np.linalg.norm(n)
         # points, inner edges, or a mix: each point along the surface's normal there
         vset = subdiv_ops.vertex_union(cage, sels)
