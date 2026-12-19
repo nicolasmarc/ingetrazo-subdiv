@@ -605,7 +605,8 @@ class SubdPanel(QWidget):
         self.handles.setToolTip(
             T("Move: drag a coloured tip to slide the selection along that axis.\n"
             "Scale: drag a small square on an arrow to stretch along that axis, or the white "
-            "square in the middle to scale every way (Ctrl: steps of 5 %); type a factor "
+            "square in the middle to scale every way, about the middle of the selection "
+            "(Alt: about the anchor point; Ctrl: steps of 5 %); type a factor "
             "(1.5, 150%) or a size with its unit.\n"
             "Rotate: drag a coloured ring to turn the selection around that axis "
             "(hold Ctrl to snap to 15 degrees).\n"
@@ -4430,7 +4431,18 @@ class SubdPanel(QWidget):
             d["started"] = True
             return True
         if d.get("scale"):
-            d["pivot_t"] = pivot
+            # the selection scales about its own middle (an edge grows from its centre,
+            # never from the handle's anchor at one end of it)
+            pts = [d["base"].verts[v] for v in d["vset"]]
+            from PySide6.QtWidgets import QApplication
+            if QApplication.keyboardModifiers() & Qt.AltModifier:
+                pts = []                                 # Alt: about the handles' anchor
+            if pts:
+                lo = [min(p_[k] for p_ in pts) for k in range(3)]
+                hi = [max(p_[k] for p_ in pts) for k in range(3)]
+                d["pivot_t"] = tuple((lo[k] + hi[k]) / 2.0 for k in range(3))
+            else:
+                d["pivot_t"] = pivot
             key = d["scale"]
             d["scale_axis"] = None if key == "all" else tuple(self.frame()[key])
             xs, ys, _f = self.app.world_to_pixels(np.array([pivot], dtype=float))
