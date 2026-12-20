@@ -167,6 +167,11 @@ def _op_icon(key) -> QIcon:
         dots = [QPointF(12, 13), QPointF(14, 13)]
         p.setPen(QPen(ORANGE, 1.6))
         p.drawEllipse(QPointF(13, 13), 5.5, 5.5)
+    elif key == "reduce":
+        path = QPainterPath(QPointF(3, 19))
+        path.cubicTo(QPointF(9, 2), QPointF(17, 24), QPointF(23, 7))
+        p.drawPath(path)
+        dots = [QPointF(3, 19), QPointF(13, 13), QPointF(23, 7)]
     elif key == "project":
         p.drawPolygon([QPointF(5, 3), QPointF(21, 3), QPointF(21, 9), QPointF(5, 9)])
         p.setPen(QPen(ORANGE, 1.6))
@@ -327,6 +332,10 @@ class SketchPanel(QWidget):
         self.off_d = self._len_spin(0.05, signed=True)
         self.fil_r = self._len_spin(0.05)
         self.weld_tol = self._len_spin(0.002)
+        self.reduce_n = QDoubleSpinBox()
+        self.reduce_n.setRange(3, 500)
+        self.reduce_n.setDecimals(0)
+        self.reduce_n.setValue(8)
         self.cut_val = self._len_spin(0.0, signed=True)
         self.ext_d = self._len_spin(0.5, signed=True)
         self.mir_axis = QComboBox()
@@ -402,7 +411,7 @@ class SketchPanel(QWidget):
             self.ops[key] = (label, tip, fn, ask)
         # the icons of the operations go to the floating sketch palette (see panel._make_ribbons)
         self.edit_buttons = self._icon_buttons(("offset", "mirror", "fillet", "chamfer", "cut_point",
-                                                "cut_plane", "cut_cross", "weld", "project",
+                                                "cut_plane", "cut_cross", "weld", "reduce", "project",
                                                 "import"))     # Delete: the Del key
         self.make_buttons = self._icon_buttons(("fill", "loft", "sweep", "revolve", "block"))
         self.units_changed()
@@ -431,6 +440,10 @@ class SketchPanel(QWidget):
             ("weld", "Weld", "Join the selected curve to the curves whose ends are within "
              "this distance of its own. With several curves chosen: those are joined end to "
              "end (small gaps closed).", self.op_weld, ("Distance", "weld_tol")),
+            ("reduce", "Fewer control points", "The chosen curves become smooth curves through "
+             "that many control points, evenly spread (a curve taken from a piece is light to "
+             "edit then). Live preview while you type.", self.op_reduce, ("Control points",
+                                                                           "reduce_n")),
             ("project", "Project onto the plane", "Copy of the selected curve flattened onto "
              "the working plane chosen above.", self.op_project, None),
             ("import", "Import sketches", "Add the sketch curves saved in another IngeTrazo "
@@ -518,6 +531,13 @@ class SketchPanel(QWidget):
 
     def _preview_for(self, key):
         """A list of (world points, closed) polylines showing what the operation would add."""
+        if key == "reduce":
+            out = []
+            for c in self._reduce_targets():
+                r = self._reduced(c, int(self.reduce_n.value()))
+                if r is not None:
+                    out.append((np.asarray(r[1], float), bool(c.get("closed"))))
+            return out
         if key in ("extrude", "fill"):
             cs = self._chosen()
             k = self.ext_dir.currentData()
@@ -1397,6 +1417,51 @@ class SketchPanel(QWidget):
         self._save()
         self.panel._say(T("{n} curves welded into one", n=len(used)) +
                         (" — " + T("closed") if closed else ""))
+        self.app.viewport.update()
+
+    def _reduce_targets(self) -> list:
+        cs = self._chosen()
+        if not cs and self._sel() is not None:
+            cs = [self._sel()]
+        return [c for c in cs if len(c.get("pts") or ()) >= 3]
+
+    @staticmethod
+    def _reduced(c, n):
+        """(control points, curve points) of ``c`` through ``n`` evenly spread points."""
+        closed = bool(c.get("closed"))
+        n = max(3 if closed else 2, int(n))
+        src = c["pts"]
+        if len(src) < 3:
+            return None
+        ctrl = sketch.resample(src, n, closed)
+        pts = sketch.spline_pts(ctrl, PER_SPAN, closed) if len(ctrl) >= 3 else ctrl
+        return ctrl, pts
+
+    def op_reduce(self) -> None:
+        """Fewer control points on the chosen curves: smooth curves through that many
+        evenly spread points of each."""
+        cs = self._reduce_targets()
+        if not cs:
+            self.panel.status.setText(T("Select a curve first."))
+            return
+        n = int(self.reduce_n.value())
+        ids = {c["id"] for c in cs}
+        out = []
+        for c in self.curves:
+            if c["id"] in ids:
+                r = self._reduced(c, n)
+                if r is not None:
+                    c = dict(c)
+                    c["ctrl"] = [[float(x) for x in q] for q in r[0]]
+                    c["pts"] = [[float(x) for x in q] for q in r[1]]
+                    c["kind"] = "spline"
+                    c.pop("skin", None)              # a free curve now: its points move freely
+            out.append(c)
+        self.curves = out
+        self.sel_pt = None
+        self._fill_list()
+        self._save()
+        self.panel._say(T("{n} curves now have {k} control points", n=len(ids), k=n))
         self.app.viewport.update()
 
     def op_project(self) -> None:
@@ -2931,6 +2996,7 @@ class SketchPanel(QWidget):
         self._act(menu, "project")
         a = menu.addAction(T("Number of points…"))
         a.triggered.connect(lambda _c=False: QTimer.singleShot(0, self._ask_points))
+        self._act(menu, "reduce")
         menu.addSeparator()
         self._act(menu, "fill")
         self._act(menu, "loft")

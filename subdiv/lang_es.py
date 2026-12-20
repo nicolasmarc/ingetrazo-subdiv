@@ -1030,4 +1030,8 @@ ES = {
     'Hide the other curves': 'Ocultar las demás curvas',
     'Hide these curves': 'Ocultar estas curvas',
     'Show all curves': 'Mostrar todas las curvas',
+    'Fewer control points': 'Menos puntos de control',
+    'The chosen curves become smooth curves through that many control points, evenly spread (a curve taken from a piece is light to edit then). Live preview while you type.': 'Las curvas elegidas pasan a ser curvas suaves que pasan por ese número de puntos de control, repartidos con regularidad (una curva sacada de una pieza es entonces ligera de editar). Vista previa en directo al escribir.',
+    'Control points': 'Puntos de control',
+    '{n} curves now have {k} control points': '{n} curvas tienen ahora {k} puntos de control',
 }

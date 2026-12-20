@@ -1030,4 +1030,8 @@ FR = {
     'Hide the other curves': 'Masquer les autres courbes',
     'Hide these curves': 'Masquer ces courbes',
     'Show all curves': 'Afficher toutes les courbes',
+    'Fewer control points': 'Moins de points de contrôle',
+    'The chosen curves become smooth curves through that many control points, evenly spread (a curve taken from a piece is light to edit then). Live preview while you type.': "Les courbes choisies deviennent des courbes lisses passant par ce nombre de points de contrôle, répartis régulièrement (une courbe extraite d'une pièce devient légère à modifier). Aperçu en direct pendant la saisie.",
+    'Control points': 'Points de contrôle',
+    '{n} curves now have {k} control points': '{n} courbes ont maintenant {k} points de contrôle',
 }
