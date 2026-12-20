@@ -325,6 +325,35 @@ def mirror_pts(pts, axis) -> np.ndarray:
     return P
 
 
+def mirror_about(pts, point, normal) -> np.ndarray:
+    """Reflect world points through the plane through ``point`` with ``normal``."""
+    P = np.array(pts, dtype=float)
+    n = np.asarray(normal, dtype=float)
+    n = n / (np.linalg.norm(n) or 1.0)
+    d = (P - np.asarray(point, dtype=float)) @ n
+    return P - 2.0 * np.outer(d, n)
+
+
+def rotate_about_line(pts, point, direction, angle_deg) -> np.ndarray:
+    """Rotate world points about the line through ``point`` along ``direction``."""
+    a = math.radians(angle_deg)
+    k = np.asarray(direction, dtype=float)
+    k = k / (np.linalg.norm(k) or 1.0)
+    P = np.array(pts, dtype=float) - np.asarray(point, dtype=float)
+    c, s = math.cos(a), math.sin(a)
+    R = P * c + np.cross(k, P) * s + np.outer(P @ k, k) * (1.0 - c)
+    return R + np.asarray(point, dtype=float)
+
+
+def revolve_rings_about(pts, point, direction, angle=360.0, segments=12):
+    """Copies of the curve turned about any line: (rings, path_closed)."""
+    full = abs(angle) >= 359.999
+    n = int(segments) if full else int(segments) + 1
+    rings = [rotate_about_line(pts, point, direction, angle * k / int(segments))
+             for k in range(n)]
+    return rings, full
+
+
 def project_pts(pts, view, offset) -> np.ndarray:
     P = np.array(pts, dtype=float)
     P[:, plane_axes(view)[2]] = float(offset)

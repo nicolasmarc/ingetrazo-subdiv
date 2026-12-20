@@ -248,7 +248,7 @@ class MovePanel(QWidget):
         self.panel._say(T("Cancelled"))
         self.panel.app.viewport.update()
 
-    def _candidates(self, only_active: bool, keep_selection: bool = False):
+    def _candidates(self, only_active: bool, keep_selection: bool = False, cages: bool = True):
         """Points, segments and triangles (world arrays) that can be picked. The faces
         of the selection itself are left out (they move), unless ``keep_selection``."""
         from .panel import _state
@@ -273,6 +273,8 @@ class MovePanel(QWidget):
         for g in scene.groups:
             st = _state(g)
             if st is not None:
+                if not cages:                       # SubD pieces: their smooth surface instead
+                    continue
                 c = st[0]
                 act = g is g0
                 if only_active and not act:
@@ -299,6 +301,8 @@ class MovePanel(QWidget):
             sk = getattr(panel, "sketch_panel", None)
             for c in (getattr(sk, "curves", None) or []):
                 cp = np.asarray(c["pts"], dtype=float)
+                if len(cp) == 1:                         # a sketch point (Point tool)
+                    pts.append(cp.reshape(1, 3))
                 if len(cp) >= 2:
                     pts.append(cp)
                     last = len(cp) if c.get("closed") else len(cp) - 1

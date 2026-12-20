@@ -17,7 +17,7 @@ import re
 
 from . import valuetag
 
-_COUNT = re.compile(r"^\s*(\d+)\s*(s|c|sides?|lados?|c[oô]t[eé]s?|seg(ments?)?)\s*$", re.I)
+_COUNT = re.compile(r"^\s*(\d+)\s*(s|c|p|pts?|points?|puntos?|sides?|lados?|c[oô]t[eé]s?|seg(ments?)?)\s*$", re.I)
 _SPLIT = re.compile(r"\s*[;x×*]\s*", re.I)
 
 #: The tools that take two sizes, one, or a count.
@@ -54,17 +54,20 @@ def measure_text(tool: str, pts, cursor, count=None, T=lambda s, **k: s.format(*
         if n and cursor is not None:
             return valuetag.format_length(math.dist(pts[-1], cursor))
         return ""
+    pts_n = T("{n} pts", n=count) if count else ""
     if tool in TWO_SIZES:
         if n and cursor is not None:
             w = abs(cursor[0] - pts[0][0])
             h = abs(cursor[1] - pts[0][1])
-            return f"{valuetag.format_length(w)} × {valuetag.format_length(h)}"
-        return ""
+            text = f"{valuetag.format_length(w)} × {valuetag.format_length(h)}"
+            return text + (f" · {pts_n}" if tool == "ellipse" and pts_n else "")
+        return pts_n if tool == "ellipse" else ""
     if tool in ("polygon", "circle"):
         if n and cursor is not None:
             r = valuetag.format_length(math.dist(pts[0], cursor))
-            return f"R {r}" + (f" · {side}" if tool == "polygon" and side else "")
-        return side if tool == "polygon" else ""
+            extra = side if tool == "polygon" else pts_n
+            return f"R {r}" + (f" · {extra}" if extra else "")
+        return side if tool == "polygon" else pts_n
     return ""
 
 

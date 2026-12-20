@@ -1114,6 +1114,31 @@ def build_skin(cage: Cage, levels: int) -> Skin:
                 np.array(owner, dtype=np.int64), curves)
 
 
+def skin_ray_t(skin: Skin, ray):
+    """How far along the ray (origin, direction) it first meets the smooth surface, or
+    None."""
+    if len(skin.tris) == 0:
+        return None
+    o = np.asarray(ray[0], dtype=float)
+    d = np.asarray(ray[1], dtype=float)
+    a = skin.verts[skin.tris[:, 0]]
+    e1 = skin.verts[skin.tris[:, 1]] - a
+    e2 = skin.verts[skin.tris[:, 2]] - a
+    p = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, p)
+    ok = np.abs(det) > 1e-14
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    tv = o - a
+    u = np.einsum("ij,ij->i", tv, p) * inv
+    q = np.cross(tv, e1)
+    w = (q @ d) * inv
+    t = np.einsum("ij,ij->i", e2, q) * inv
+    hit = ok & (u >= -1e-9) & (w >= -1e-9) & (u + w <= 1 + 1e-9) & (t > 0)
+    if not hit.any():
+        return None
+    return float(np.min(np.where(hit, t, np.inf)))
+
+
 def skin_hit(skin: Skin, ray, skip=()) -> int | None:
     """The cage face behind the skin point under the mouse ray (origin,
     direction): the nearest skin triangle the ray crosses, any side. Cage faces

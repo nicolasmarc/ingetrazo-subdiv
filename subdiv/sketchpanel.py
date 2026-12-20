@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from PySide6.QtCore import QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QVector3D
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QListWidget,
@@ -37,12 +37,16 @@ TOOLS = (
     ("circle", "Circle", "Click the centre, then a point on the circle."),
     ("circle3", "Circle, 3 points", "Click three points on the circle."),
     ("arc3", "Arc, 3 points", "Click the start, a point on the arc, then the end."),
+    ("point", "Point", "Click to drop a point: on a face, an edge or a point of a piece or of "
+                       "the model, on a sketch line, or on the working plane. Move until "
+                       "snaps to it."),
     ("edit", "Move points", "Drag a point to move it, drag a selected curve to move it whole; "
                             "click a curve to select it; Delete removes the selected curve."),
 )
-STEPS = {"poly": None, "spline": None, "rect": 2, "ellipse": 2, "polygon": 2, "circle": 2,
+STEPS = {"poly": None, "spline": None, "point": 1, "rect": 2, "ellipse": 2, "polygon": 2, "circle": 2,
          "circle3": 3, "arc3": 3}
-NAMES = {"poly": "Polyline", "spline": "Control-point curve", "rect": "Rectangle",
+NAMES = {"poly": "Polyline", "spline": "Control-point curve", "point": "Point",
+         "rect": "Rectangle",
          "ellipse": "Ellipse", "polygon": "Regular polygon", "circle": "Circle",
          "circle3": "Circle", "arc3": "Arc"}
 PER_SPAN = 8
@@ -70,6 +74,12 @@ def _icon(key) -> QIcon:
         path.cubicTo(QPointF(13, 9), QPointF(14, 20), pts[2])
         path.cubicTo(QPointF(20, 17), QPointF(21, 10), pts[3])
         p.drawPath(path)
+    elif key == "point":
+        p.drawLine(QPointF(13, 6), QPointF(13, 20))
+        p.drawLine(QPointF(6, 13), QPointF(20, 13))
+        p.setBrush(QColor(60, 60, 60))
+        p.drawEllipse(QPointF(13, 13), 2.6, 2.6)
+        p.setBrush(Qt.NoBrush)
     elif key == "rect":
         p.drawRect(5, 7, 16, 12)
         pts = [QPointF(5, 7), QPointF(21, 19)]
@@ -393,8 +403,7 @@ class SketchPanel(QWidget):
         self.edit_buttons = self._icon_buttons(("offset", "mirror", "fillet", "chamfer", "cut_point",
                                                 "cut_plane", "cut_cross", "weld", "project",
                                                 "import", "delete"))
-        self.make_buttons = self._icon_buttons(("fill", "extrude", "loft", "sweep", "revolve",
-                                                "block"))
+        self.make_buttons = self._icon_buttons(("fill", "loft", "sweep", "revolve", "block"))
         self.units_changed()
         self._sync_ui()
 
@@ -404,8 +413,9 @@ class SketchPanel(QWidget):
             ("offset", "Offset", "Parallel copy of the selected curve at this distance "
              "(outward for a closed shape; negative: inward).", self.op_offset,
              ("Distance", "off_d")),
-            ("mirror", "Mirror", "Copy of the selected curve reflected through a plane "
-             "(X = 0, Y = 0 or Z = 0: see Values).", self.op_mirror, None),
+            ("mirror", "Mirror", "Copy of the selected curve reflected across a line: click a "
+             "sketch line in the view, or press X, Y or Z for the plane X = 0, Y = 0 or Z = 0.",
+             self.op_mirror, None),
             ("fillet", "Fillet", "Round the selected point (Move points tool), or every sharp "
              "corner of the selected curve.", self.op_fillet, ("Radius", "fil_r")),
             ("chamfer", "Chamfer", "Cut the selected point, or every sharp corner.",
@@ -438,8 +448,10 @@ class SketchPanel(QWidget):
              "selected closed curves drawn on the Top, Side and Front planes (at least two "
              "views): the extruded silhouettes are intersected and a quad grid is shrunk on to "
              "the result. Set the divisions in Values.", self.make_block, None),
-            ("revolve", "Revolve", "Turn the selected curve around a world axis through the "
-             "origin (a wheel, a rim, a body of revolution).", self.make_revolve, None),
+            ("revolve", "Revolve", "Turn the selected curve around an axis: click a sketch line "
+             "in the view, or press X, Y or Z for a world axis through the origin (a wheel, a "
+             "rim, a body of revolution). Angle and segments: see Values.", self.make_revolve,
+             None),
         )
 
     def _icon_buttons(self, keys) -> list:
@@ -558,8 +570,15 @@ class SketchPanel(QWidget):
                 if fr[i] and fr[i + 1]:
                     painter.drawLine(float(px[i]), float(py[i]), float(px[i + 1]), float(py[i + 1]))
 
-    def trigger(self, key) -> None:
-        """Run an operation (icon or right-click menu), asking for its value first."""
+    AXIS_OPS = ("mirror", "revolve")
+    _axis_pick = None          # {"key": ..., "hover": (a, b) or None}: waiting for an axis
+
+    def trigger(self, key, pick=True) -> None:
+        """Run an operation (icon or right-click menu), asking for its value first.
+        Mirror and Revolve first ask for their axis in the view."""
+        if key in self.AXIS_OPS and pick:
+            self.start_axis_pick(key)
+            return
         label, _tip, fn, ask = self.ops[key]
         if ask is not None:
             title, name = ask
@@ -591,6 +610,10 @@ class SketchPanel(QWidget):
     @property
     def active(self) -> bool:
         return self.tool is not None
+
+    @property
+    def picking_axis(self) -> bool:
+        return self._axis_pick is not None
 
     def _scale(self) -> float:
         return float(getattr(self.panel, "_scale", 1.0)) or 1.0
@@ -858,10 +881,29 @@ class SketchPanel(QWidget):
         self._save()
         self.app.viewport.update()
 
-    def op_mirror(self) -> None:
+    def op_mirror(self, axis=None) -> None:
         c = self._need()
         if c is None:
             return
+        if axis is not None and axis[0] == "line":
+            _k, a, b = axis
+            n_sk = np.asarray(sketch.plane_normal(c["view"]), float)
+            n = np.cross(b - a, n_sk)
+            if np.linalg.norm(n) < 1e-9:               # the line across the sketch plane
+                self.panel.status.setText(T("That line crosses the sketch plane: pick a line "
+                                            "lying in it"))
+                return
+            pts = sketch.mirror_about(c["pts"], a, n)
+            new = self._new(c, pts, name=f'{T("Mirror")} {c["name"]}')
+            inn = sketch.plane_axes(c["view"])[2]
+            new["offset"] = float(np.asarray(pts, float)[0][inn])
+            if c.get("ctrl"):
+                new["ctrl"] = sketch.mirror_about(c["ctrl"], a, n).tolist()
+                new["kind"] = "spline"
+            self._replace_keep(c, [new])
+            return
+        if axis is not None:
+            self.mir_axis.setCurrentIndex(int(axis[1]))
         axis = int(self.mir_axis.currentData())
         pts = sketch.mirror_pts(c["pts"], axis)
         new = self._new(c, pts, name=f'{T("Mirror")} {c["name"]}')
@@ -1142,13 +1184,22 @@ class SketchPanel(QWidget):
         verts, faces = sketch.block_from_silhouettes(sil, [w.value() for w in self.div])
         self._send(Cage(verts, faces))
 
-    def make_revolve(self) -> None:
+    def make_revolve(self, axis=None) -> None:
         c = self._need()
         if c is None:
             return
         from .edit import Cage
-        rings, full = sketch.revolve_rings(c["pts"], int(self.rev_axis.currentData()),
-                                           float(self.rev_angle.value()), int(self.rev_n.value()))
+        if axis is not None and axis[0] == "line":
+            _k, a, b = axis
+            rings, full = sketch.revolve_rings_about(c["pts"], a, b - a,
+                                                     float(self.rev_angle.value()),
+                                                     int(self.rev_n.value()))
+        else:
+            if axis is not None:
+                self.rev_axis.setCurrentIndex(int(axis[1]))
+            rings, full = sketch.revolve_rings(c["pts"], int(self.rev_axis.currentData()),
+                                               float(self.rev_angle.value()),
+                                               int(self.rev_n.value()))
         verts, faces = sketch.faces_from_rings(rings, bool(c.get("closed")), full,
                                                self.caps.isChecked() and not full)
         self._send(Cage(verts, faces))
@@ -1252,6 +1303,9 @@ class SketchPanel(QWidget):
             return self._press_edit(ev, False)
         if ev.modifiers() & Qt.ControlModifier:
             return False
+        if self.tool == "point":
+            self._drop_point(ev)
+            return True
         uv, snapped = self._point_at(ev, bool(ev.modifiers() & Qt.ShiftModifier))
         if uv is None:
             return True
@@ -1417,6 +1471,21 @@ class SketchPanel(QWidget):
         self.app.viewport.update()
 
     def key(self, ev, press) -> bool:
+        k = ev.key()
+        if (k in (Qt.Key_Plus, Qt.Key_Minus, Qt.Key_Equal)
+                and self.tool in sketchvalues.COUNTED and not self._editing):
+            if press:                            # + / -: one point (side) more or less
+                spin = self.sides if self.tool == "polygon" else self.seg
+                step = -1 if k == Qt.Key_Minus else 1
+                spin.setValue(max(spin.minimum(), min(spin.maximum(), spin.value() + step)))
+                if self._last is not None and not self.pts:
+                    self._remake_last()
+                self.panel.status.setText(
+                    T("{n} sides", n=spin.value()) if self.tool == "polygon"
+                    else T("{n} points — + / - to change", n=spin.value()))
+                self.app.viewport.update()
+            ev.accept()
+            return True
         if self._wants_typing(ev):
             if press:
                 self.open_value(ev.text())
@@ -1463,6 +1532,61 @@ class SketchPanel(QWidget):
         self.sel, self.sel_pt = cid, None
         self._fill_list()
         self._save()
+
+    def _drop_point(self, ev) -> None:
+        """The Point tool: a point on what lies under the cursor (a face, an edge or a point
+        of a piece or of the model, a sketch line), else on the working plane."""
+        pos = ev.position()
+        world, what = None, None
+        mv = getattr(self.panel, "move_panel", None)
+        hit = None
+        if mv is not None:
+            try:
+                hit = mv.snap_in(mv._candidates(only_active=False, keep_selection=True,
+                                                cages=False), pos.x(), pos.y())
+            except Exception:                                    # noqa: BLE001
+                hit = None
+        if hit is not None and hit[1] != "Face":              # a point, an edge: exact
+            world, what = np.asarray(hit[0], dtype=float), hit[1]
+        else:
+            from . import host as _host
+            from . import ops as subdiv_ops
+            from .panel import _state
+            o, d = _host.pixel_ray(self.app.viewport, pos.x(), pos.y())
+            best = None
+            if o is not None and d is not None:
+                o = np.array([o.x(), o.y(), o.z()], dtype=float)
+                d = np.array([d.x(), d.y(), d.z()], dtype=float)
+                d = d / (np.linalg.norm(d) or 1.0)
+                for g in self.app.scene.groups:                  # the smooth SubD surfaces
+                    if _state(g) is None or getattr(g, "hidden", False):
+                        continue
+                    try:
+                        t = subdiv_ops.skin_ray_t(self.panel._skin_of(g), (o, d))
+                    except Exception:                            # noqa: BLE001
+                        t = None
+                    if t is not None and (best is None or t < best):
+                        best = t
+            if best is not None and (hit is None or
+                                     best <= float(np.linalg.norm(np.asarray(hit[0]) - o)) + 1e-9):
+                world, what = o + best * d, "SubD surface"
+            elif hit is not None:
+                world, what = np.asarray(hit[0], dtype=float), hit[1]
+        view, off = self._plane()
+        if world is None:
+            uv = self._hit_uv(pos.x(), pos.y())
+            if uv is None:
+                return
+            world = np.asarray(sketch.to_world(view, off, [uv])[0], dtype=float)
+        cid = sketch.next_id(self.curves)
+        c = sketch.new_curve(cid, "point", view, off, np.array([world]), False,
+                             name=f'{T("Point")} {cid}')
+        self.curves = list(self.curves) + [c]
+        self.sel, self.sel_pt = cid, None
+        self._fill_list()
+        self._save()
+        self.panel._say(T("Point dropped on: {what}", what=T(what or "the working plane")))
+        self.app.viewport.update()
 
     def finish(self, closed=False) -> None:
         if len(self.pts) >= 2:
@@ -1548,8 +1672,6 @@ class SketchPanel(QWidget):
             self._start_drag(ev, c, i)
             return True
         for c in self.curves:
-            if passive and c["id"] != self.sel:
-                continue
             for a, b in sketch.segments(c):
                 px, py, fr = self.app.world_to_pixels(np.array([a, b]))
                 if not bool(np.all(fr)):
@@ -1682,7 +1804,97 @@ class SketchPanel(QWidget):
         for i, lab in enumerate(items):
             act = sm.addAction(lab)
             act.triggered.connect(lambda _c=False, i=i: (combo.setCurrentIndex(i),
-                                                         QTimer.singleShot(0, lambda: self.trigger(key))))
+                                                         QTimer.singleShot(0, lambda: self.trigger(key, False))))
+        if key in self.AXIS_OPS:
+            act = sm.addAction(T("Pick a sketch line as the axis…"))
+            act.triggered.connect(lambda _c=False: QTimer.singleShot(0, lambda: self.trigger(key)))
+
+    # ---- choosing the axis of Mirror / Revolve in the view ----------------------------
+    def start_axis_pick(self, key) -> None:
+        if not self._chosen():
+            self.panel.status.setText(T("Select a curve first."))
+            return
+        self._axis_pick = {"key": key, "hover": None}
+        msg = (T("Mirror: click a sketch line (the mirror runs along it), or press X, Y or Z "
+                 "for the plane X = 0, Y = 0 or Z = 0 — Esc cancels") if key == "mirror" else
+               T("Revolve: click a sketch line (the axis), or press X, Y or Z for a world "
+                 "axis through the origin — Esc cancels"))
+        self.panel._say(msg)
+        self.app.viewport.update()
+
+    def _segment_at(self, x, y):
+        """World ends of the curve segment under the pixel: (a, b, curve) or None."""
+        hit = self._hit_curve(x, y)
+        if hit is None:
+            return None
+        c, _i, k, _t = hit
+        segs = list(sketch.segments(c))
+        if not segs:
+            return None
+        a, b = segs[max(0, min(k, len(segs) - 1))]
+        return np.asarray(a, float), np.asarray(b, float), c
+
+    def axis_pick_event(self, ev, t) -> bool:
+        """Mouse and keys while an axis is being chosen."""
+        ap = self._axis_pick
+        if ap is None:
+            return False
+        if t == QEvent.MouseMove:
+            pos = ev.position()
+            seg = self._segment_at(pos.x(), pos.y())
+            ap["hover"] = None if seg is None else (seg[0], seg[1])
+            self.app.viewport.update()
+            return False
+        if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+            pos = ev.position()
+            seg = self._segment_at(pos.x(), pos.y())
+            if seg is None:
+                self.panel._say(T("No sketch line there: click a line, or press X, Y or Z"))
+                return True
+            a, b, _c = seg
+            if np.linalg.norm(b - a) < 1e-12:
+                return True
+            self._axis_pick = None
+            self._run(lambda: self._axis_done(ap["key"], ("line", a, b)))
+            return True
+        if t == QEvent.MouseButtonRelease:
+            return True
+        if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            k = ev.key()
+            if k == Qt.Key_Escape:
+                if t == QEvent.KeyPress:
+                    self._axis_pick = None
+                    self.panel._say(T("Cancelled"))
+                    self.app.viewport.update()
+                ev.accept()
+                return True
+            if k in (Qt.Key_X, Qt.Key_Y, Qt.Key_Z) and not ev.modifiers():
+                if t == QEvent.KeyPress:
+                    i = {Qt.Key_X: 0, Qt.Key_Y: 1, Qt.Key_Z: 2}[k]
+                    self._axis_pick = None
+                    self._run(lambda: self._axis_done(ap["key"], ("world", i)))
+                ev.accept()
+                return True
+        return False
+
+    def _axis_done(self, key, axis) -> None:
+        self.app.viewport.update()
+        if key == "mirror":
+            self.op_mirror(axis)
+        else:
+            self.make_revolve(axis)
+
+    def _draw_axis_pick(self, painter) -> None:
+        ap = self._axis_pick
+        if ap is None or ap.get("hover") is None:
+            return
+        a, b = ap["hover"]
+        px, py, fr = self.app.world_to_pixels(np.array([a, b]))
+        if not bool(np.all(fr)):
+            return
+        from PySide6.QtCore import QPointF
+        painter.setPen(QPen(QColor(255, 200, 0), 4.0))
+        painter.drawLine(QPointF(float(px[0]), float(py[0])), QPointF(float(px[1]), float(py[1])))
 
     def fill_menu(self, menu) -> None:
         """The curve operations, as a right-click menu."""
@@ -1702,7 +1914,6 @@ class SketchPanel(QWidget):
         a.triggered.connect(lambda _c=False: QTimer.singleShot(0, self._ask_points))
         menu.addSeparator()
         self._act(menu, "fill")
-        self._act(menu, "extrude")
         self._act(menu, "loft")
         self._act(menu, "sweep")
         self._sub(menu, "revolve", "Revolve", ("Around X", "Around Y", "Around Z"), self.rev_axis)
@@ -1771,6 +1982,7 @@ class SketchPanel(QWidget):
                 painter.setPen(QPen(ORANGE, 1.5))
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRect(float(px[0]) - 5, float(py[0]) - 5, 10, 10)
+        self._draw_axis_pick(painter)
         self._draw_readout(painter)
         painter.restore()
 
@@ -1779,7 +1991,8 @@ class SketchPanel(QWidget):
         in a blue box that a typed value changes."""
         if self.tool in (None, "edit") or self._editing:
             return
-        count = self.sides.value() if self.tool == "polygon" else None
+        count = (self.sides.value() if self.tool == "polygon" else
+                 self.seg.value() if self.tool in ("circle", "ellipse", "circle3") else None)
         if self.pts:
             text = sketchvalues.measure_text(self.tool, self.pts, self.cursor, count, T)
             editable = False
@@ -1797,6 +2010,17 @@ class SketchPanel(QWidget):
 
     def _draw_curve(self, painter, c, selected, dots) -> None:
         pts = np.array(c["pts"])
+        if len(pts) == 1:                                  # a point: a small cross
+            px, py, fr = self.app.world_to_pixels(pts)
+            if fr[0]:
+                x, y = float(px[0]), float(py[0])
+                painter.setPen(QPen(ORANGE if selected else BLUE, 2.0))
+                painter.drawLine(QPointF(x - 6, y), QPointF(x + 6, y))
+                painter.drawLine(QPointF(x, y - 6), QPointF(x, y + 6))
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(ORANGE if selected else BLUE)
+                painter.drawEllipse(QPointF(x, y), 2.5, 2.5)
+            return
         if len(pts) < 2:
             return
         full = np.vstack([pts, pts[:1]]) if c.get("closed") and len(pts) > 2 else pts

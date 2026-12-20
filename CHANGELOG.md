@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Sketch, from his list of 2026-12-20: a click anywhere on a sketch line selects it (only its points did); Mirror and Revolve ask for their axis in the view: click a sketch line (any line in the curve's plane for Mirror, any line for Revolve) or press X, Y or Z (Esc cancels); the Extrude icon is gone (the Move tool's yellow arrow does it); the number of points of a circle or an ellipse shows in the blue readout while drawing, + / - change it, and it can be typed (24p, 24 pts); a new Point tool drops a point on a SubD surface, on a face, an edge or a point of the model, on a sketch line or on the working plane, and Move until snaps to it.
 - From his tests of 2026-12-19 evening: the light wireframe shown while dragging covers only the part of the surface the change reaches (it smoothed and drew the whole body on every mouse move: seconds of orange lines on a body); a drag preview reuses its cage's edges; cutting a large piece the first time is about 2.5 times faster (the faces around each point are worked out once for all the tiles).
 - Close the volume: two boxes pulled out of one zigzag wall each get their own lid, along the wall's edges, and the wall between them stays a sheet (with a box's edge picked: only that box).
 - On a body the surface clicks are picked on is one level of smoothing and is rebuilt while the mouse rests after an edit (a click waited about a second for it); an edit that only moves points skips the winding check.

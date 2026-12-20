@@ -155,3 +155,26 @@ def test_import_reads_curves_from_a_plain_document(tmp_path):
     f = tmp_path / "d.igz"
     f.write_text(json.dumps({"igz_format": 1, "scene": {"plugin_data": {"subdiv": {"curves": cv}}}}))
     assert sp.SketchPanel.import_curves_from is not None
+
+
+def test_mirror_across_a_line_and_revolve_about_a_line():
+    import numpy as np
+    from subdiv import sketch
+    P = [(2.0, 1.0, 0.0), (3.0, 2.0, 0.0)]
+    # the line x = 1 lying in the Top plane (along Y): mirror plane normal = (b - a) x Z
+    a, b = np.array([1.0, 0.0, 0.0]), np.array([1.0, 5.0, 0.0])
+    M = sketch.mirror_about(P, a, np.cross(b - a, [0, 0, 1]))
+    assert np.allclose(M, [(0.0, 1.0, 0.0), (-1.0, 2.0, 0.0)])
+    rings, full = sketch.revolve_rings_about(P, a, b - a, 360.0, 4)
+    assert full and len(rings) == 4
+    assert np.allclose(rings[2], [(0.0, 1.0, 0.0), (-1.0, 2.0, 0.0)], atol=1e-12)
+    # every ring keeps its distance to the axis
+    for r in rings:
+        assert np.allclose(np.hypot(r[:, 0] - 1.0, r[:, 2]), [1.0, 2.0])
+
+
+def test_the_readout_shows_the_points_of_a_circle():
+    from subdiv import sketchvalues
+    assert sketchvalues.measure_text("circle", [(0, 0)], (0.5, 0), 24).endswith("24 pts")
+    assert sketchvalues.read("24p") == {"count": 24}
+    assert sketchvalues.read("24 pts") == {"count": 24}

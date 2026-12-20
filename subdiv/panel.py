@@ -5453,6 +5453,9 @@ class _DragFilter(QObject):
                          QEvent.KeyPress) and mv.handle(ev, t):
                     return True
             sk = getattr(self.panel, "sketch_panel", None)
+            if sk is not None and sk.picking_axis and self.panel._live is None:
+                if sk.axis_pick_event(ev, t):            # Mirror / Revolve: the axis
+                    return True
             if sk is not None and (sk.active or sk.dragging) and self.panel._live is None:
                 if t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
                     if sk.press(ev, dbl=t == QEvent.MouseButtonDblClick):
