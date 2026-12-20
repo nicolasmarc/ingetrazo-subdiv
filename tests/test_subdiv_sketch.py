@@ -178,3 +178,19 @@ def test_the_readout_shows_the_points_of_a_circle():
     assert sketchvalues.measure_text("circle", [(0, 0)], (0.5, 0), 24).endswith("24 pts")
     assert sketchvalues.read("24p") == {"count": 24}
     assert sketchvalues.read("24 pts") == {"count": 24}
+
+
+def test_a_piece_made_from_a_curve_keeps_its_recipe_through_rebuilds():
+    from subdiv import group as G
+    from subdiv.edit import Cage
+
+    class _G:
+        name, layer, ifc, hidden, material, uid = "a", None, None, False, None, "u1"
+        ext = {G.KEY: {"link": {"op": "make", "ids": [1]}}}
+
+    old = _G()
+    new = _G()
+    new.ext = {G.KEY: {}}
+    G.carry_over(old, new)
+    assert new.ext[G.KEY]["link"]["ids"] == [1]
+    assert Cage is not None

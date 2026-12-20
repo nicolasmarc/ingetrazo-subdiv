@@ -990,4 +990,7 @@ ES = {
     'Point dropped on: {what}': 'Punto colocado en: {what}',
     'the working plane': 'el plano de trabajo',
     'SubD surface': 'superficie SubD',
+    '{name} no longer follows its curve: its faces were changed': '{name} ya no sigue su curva: sus caras cambiaron',
+    'The axis line is gone': 'La línea del eje ya no existe',
+    'Select closed curves on at least two of the Top, Side and Front planes (Ctrl-click in the list).': 'Seleccione curvas cerradas en al menos dos de los planos Superior, Lateral y Frontal (Ctrl+clic en la lista).',
 }

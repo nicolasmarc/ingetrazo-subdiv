@@ -746,6 +746,11 @@ class SketchPanel(QWidget):
 
     def _save(self) -> None:
         docstore.write_key(self.app, "curves", self.curves)
+        try:
+            self.follow_links()
+        except Exception:                                        # noqa: BLE001
+            import logging
+            logging.getLogger(__name__).exception("SubD: following the curves")
 
     def _select(self, cid, pt=None) -> None:
         self.sel, self.sel_pt = cid, pt
@@ -886,7 +891,7 @@ class SketchPanel(QWidget):
         if c is None:
             return
         if axis is not None and axis[0] == "line":
-            _k, a, b = axis
+            a, b = axis[1], axis[2]
             n_sk = np.asarray(sketch.plane_normal(c["view"]), float)
             n = np.cross(b - a, n_sk)
             if np.linalg.norm(n) < 1e-9:               # the line across the sketch plane
@@ -1056,10 +1061,17 @@ class SketchPanel(QWidget):
             cs = [c] if c is not None else []
         return cs
 
-    def _send(self, cage) -> None:
+    def _send(self, cage, recipe=None) -> None:
+        if isinstance(cage, str):
+            self.panel.status.setText(cage)
+            return
         pn = self.panel
         pn.pending = None
         pn._commit(None, cage, int(pn.levels.value()), pn.lines.currentData())
+        g = pn.active_group()
+        if recipe is not None and g is not None:            # it follows its curves
+            from . import group as subdiv_group
+            g.ext[subdiv_group.KEY]["link"] = self._link_of(g, recipe, [])
         pn._clear_sel()
         pn._say(T("SubD made from the curve — click a point, edge or face of the cage"))
         pn._sync()
@@ -1069,10 +1081,23 @@ class SketchPanel(QWidget):
         if not cs:
             self.panel.status.setText(T("Select a curve first."))
             return
+        k = self.ext_dir.currentData()
+        p = {"distance": float(distance), "n": int(self.ext_n.value()),
+             "caps": bool(self.caps.isChecked()), "dir": None if k is None else int(k),
+             "both": bool(self.both.isChecked()), "taper": float(self.taper.value())}
+        cage = self._build_make(cs, p)
+        if isinstance(cage, str):
+            self.panel.status.setText(cage)
+            return
+        self._send(cage, {"op": "make", "ids": [c["id"] for c in cs], "p": p})
+
+    def _build_make(self, cs, p):
+        """The cage of Fill / Extrude / the yellow arrow on curves, or a message."""
         from .edit import Cage
+        distance = p["distance"]
         verts, faces, base = [], [], 0
         corners = {}
-        k = self.ext_dir.currentData()
+        k = p["dir"]
         direction = None if k is None or k < 0 else np.eye(3)[int(k)]
         for c in cs:
             smooth = bool(c.get("ctrl"))
@@ -1085,9 +1110,8 @@ class SketchPanel(QWidget):
                 if distance != 0:
                     src = sketch.through_points(src, [], c.get("closed", False))
             v, f = sketch.cage_from_curve(src, c.get("closed", False), c["view"], distance,
-                                          int(self.ext_n.value()), self.caps.isChecked(),
-                                          direction, self.both.isChecked(),
-                                          self.taper.value() / 100.0)
+                                          int(p["n"]), p["caps"], direction, p["both"],
+                                          p["taper"] / 100.0)
             if distance == 0 and f:
                 # A flat fill follows its outline: the sketch's corners are corners of
                 # the surface (a hexagon stays a hexagon, not a disc inside it).
@@ -1106,7 +1130,7 @@ class SketchPanel(QWidget):
             if distance != 0 and not c.get("closed", False) and f:
                 # an open strip: its four corners stay corners, so the smoothed edge
                 # reaches the ends of the curve instead of rounding them off
-                seg = max(1, int(self.ext_n.value()))
+                seg = max(1, int(p["n"]))
                 n = len(v) // (seg + 1)
                 for i in (0, n - 1, seg * n, seg * n + n - 1):
                     corners[base + i] = 10.0
@@ -1114,9 +1138,8 @@ class SketchPanel(QWidget):
             faces += [tuple(i + base for i in fc) for fc in f]
             base += len(v)
         if not faces:
-            self.panel.status.setText(T("A flat face needs a closed curve."))
-            return
-        self._send(Cage(verts, faces, vcreases=corners))
+            return T("A flat face needs a closed curve.")
+        return Cage(verts, faces, vcreases=corners)
 
     def make_fill(self) -> None:
         self._make(0.0)
@@ -1133,24 +1156,30 @@ class SketchPanel(QWidget):
         if len(cs) < 2:
             self.panel.status.setText(T("Select at least two curves (Ctrl-click in the list)."))
             return
+        p = {"n": int(self.ext_n.value()), "caps": bool(self.caps.isChecked())}
+        cage = self._build_loft(cs, p)
+        if isinstance(cage, str):
+            self.panel.status.setText(cage)
+            return
+        self._send(cage, {"op": "loft", "ids": [c["id"] for c in cs], "p": p})
+
+    def _build_loft(self, cs, p):
         from .edit import Cage
         from . import modeling
         order = sketch.loft_order([c["pts"] for c in cs])
         cs = [cs[i] for i in order]
-        seg = int(self.ext_n.value())
+        seg = int(p["n"])
         if all(c.get("closed") for c in cs):
             cage, ids = Cage(), []
             for c in cs:
-                ids.append([cage._new_vert(tuple(p)) for p in c["pts"]])
-            modeling.loft(cage, ids, seg, self.caps.isChecked())
+                ids.append([cage._new_vert(tuple(q)) for q in c["pts"]])
+            modeling.loft(cage, ids, seg, p["caps"])
             cage.prune()
-        elif not any(c.get("closed") for c in cs):
+            return cage
+        if not any(c.get("closed") for c in cs):
             rings = sketch.open_strip_rings([c["pts"] for c in cs], seg)
-            cage = Cage(*sketch.faces_from_rings(rings, False, False, False))
-        else:
-            self.panel.status.setText(T("Loft needs curves that are all closed or all open."))
-            return
-        self._send(cage)
+            return Cage(*sketch.faces_from_rings(rings, False, False, False))
+        return T("Loft needs curves that are all closed or all open.")
 
     def make_sweep(self) -> None:
         cs = self._chosen()
@@ -1162,47 +1191,152 @@ class SketchPanel(QWidget):
             self.panel.status.setText(T("One of the two curves must be closed (the profile)."))
             return
         path = cs[1] if cs[0] is prof else cs[0]
+        p = {"caps": bool(self.caps.isChecked())}
+        self._send(self._build_sweep([prof, path], p),
+                   {"op": "sweep", "ids": [prof["id"], path["id"]], "p": p})
+
+    def _build_sweep(self, cs, p):
         from .edit import Cage
         from . import modeling
+        prof, path = cs
         cage = Cage()
-        pid = [cage._new_vert(tuple(p)) for p in prof["pts"]]
-        qid = [cage._new_vert(tuple(p)) for p in path["pts"]]
-        modeling.sweep(cage, pid, qid, bool(path.get("closed")), self.caps.isChecked())
+        pid = [cage._new_vert(tuple(q)) for q in prof["pts"]]
+        qid = [cage._new_vert(tuple(q)) for q in path["pts"]]
+        modeling.sweep(cage, pid, qid, bool(path.get("closed")), p["caps"])
         cage.prune()
-        self._send(cage)
+        return cage
 
     def make_block(self) -> None:
         cs = [c for c in self._chosen() if c.get("closed")]
+        p = {"div": [int(w.value()) for w in self.div]}
+        cage = self._build_block(cs, p)
+        if isinstance(cage, str):
+            self.panel.status.setText(cage)
+            return
+        self._send(cage, {"op": "block", "ids": [c["id"] for c in cs], "p": p})
+
+    def _build_block(self, cs, p):
+        from .edit import Cage
         sil: dict = {}
         for c in cs:
             sil.setdefault(c["view"], []).append(sketch.to_plane(c["view"], c["pts"]))
         if len(sil) < 2:
-            self.panel.status.setText(T("Select closed curves on at least two of the Top, "
-                                        "Side and Front planes (Ctrl-click in the list)."))
-            return
-        from .edit import Cage
-        verts, faces = sketch.block_from_silhouettes(sil, [w.value() for w in self.div])
-        self._send(Cage(verts, faces))
+            return T("Select closed curves on at least two of the Top, Side and Front planes "
+                     "(Ctrl-click in the list).")
+        verts, faces = sketch.block_from_silhouettes(sil, list(p["div"]))
+        return Cage(verts, faces)
 
     def make_revolve(self, axis=None) -> None:
         c = self._need()
         if c is None:
             return
-        from .edit import Cage
-        if axis is not None and axis[0] == "line":
-            _k, a, b = axis
-            rings, full = sketch.revolve_rings_about(c["pts"], a, b - a,
-                                                     float(self.rev_angle.value()),
-                                                     int(self.rev_n.value()))
-        else:
+        if axis is None or axis[0] == "world":
             if axis is not None:
                 self.rev_axis.setCurrentIndex(int(axis[1]))
-            rings, full = sketch.revolve_rings(c["pts"], int(self.rev_axis.currentData()),
-                                               float(self.rev_angle.value()),
-                                               int(self.rev_n.value()))
+            ax = ["world", int(self.rev_axis.currentData())]
+        elif len(axis) >= 5:                       # a sketch line: follows it if it moves
+            ax = ["curve", axis[3], int(axis[4])]
+        else:
+            ax = ["line", [float(x) for x in axis[1]], [float(x) for x in axis[2]]]
+        p = {"axis": ax, "angle": float(self.rev_angle.value()), "n": int(self.rev_n.value()),
+             "caps": bool(self.caps.isChecked())}
+        cage = self._build_revolve([c], p)
+        if isinstance(cage, str):
+            self.panel.status.setText(cage)
+            return
+        ids = [c["id"]] + ([ax[1]] if ax[0] == "curve" and ax[1] != c["id"] else [])
+        self._send(cage, {"op": "revolve", "ids": ids, "p": p})
+
+    def _build_revolve(self, cs, p):
+        from .edit import Cage
+        c = cs[0]
+        ax = p["axis"]
+        if ax[0] == "world":
+            rings, full = sketch.revolve_rings(c["pts"], int(ax[1]), p["angle"], p["n"])
+        else:
+            if ax[0] == "curve":
+                line = next((x for x in self.curves if x["id"] == ax[1]), None)
+                segs = list(sketch.segments(line)) if line is not None else []
+                if not segs:
+                    return T("The axis line is gone")
+                a, b = segs[max(0, min(int(ax[2]), len(segs) - 1))]
+            else:
+                a, b = ax[1], ax[2]
+            a, b = np.asarray(a, float), np.asarray(b, float)
+            rings, full = sketch.revolve_rings_about(c["pts"], a, b - a, p["angle"], p["n"])
         verts, faces = sketch.faces_from_rings(rings, bool(c.get("closed")), full,
-                                               self.caps.isChecked() and not full)
-        self._send(Cage(verts, faces))
+                                               p["caps"] and not full)
+        return Cage(verts, faces)
+
+    # ---- the pieces made from curves follow them ---------------------------------------
+    def _build(self, op, cs, p):
+        return {"make": self._build_make, "loft": self._build_loft, "sweep": self._build_sweep,
+                "block": self._build_block, "revolve": self._build_revolve}[op](cs, p)
+
+    def follow_links(self) -> None:
+        """A sketch curve changed: the SubD pieces made from it are made again from the
+        curve as it is now. Edits made on the piece since are kept (each point keeps its
+        own move) as long as its cage still has the faces it was made with; a piece whose
+        faces changed (an extrusion on it, a deletion...) no longer follows."""
+        from .panel import _state
+        from . import group as subdiv_group
+        pn = self.panel
+        by_id = {c["id"]: c for c in self.curves}
+        for g in list(self.app.scene.groups):
+            st = _state(g)
+            link = ((getattr(g, "ext", None) or {}).get(subdiv_group.KEY) or {}).get("link")
+            if st is None or not link:
+                continue
+            cs = [by_id.get(i) for i in link["ids"]]
+            if any(c is None for c in cs):
+                continue
+            now = {str(c["id"]): c["pts"] for c in cs}
+            if all(np.allclose(np.asarray(now[k], float), np.asarray(v, float))
+                   and len(now[k]) == len(v) for k, v in link["src"].items() if k in now):
+                continue                                         # not this piece's curves
+            try:
+                built = self._build(link["op"], cs[:1] if link["op"] == "revolve" else cs,
+                                    link["p"])
+            except Exception:                                    # noqa: BLE001
+                continue
+            if isinstance(built, str):
+                pn._say(built)
+                continue
+            cage, levels, lines = st
+            gen = np.asarray(link["gen"], float)
+            mine = {frozenset(f) for f in cage.faces}
+            made = {frozenset(f) for f in link["faces"]}
+            new_made = {frozenset(f) for f in built.faces}
+            untouched = (mine == made and len(cage.verts) == len(gen)
+                         and np.allclose(np.asarray(cage.verts, float), gen, atol=1e-9))
+            if untouched:
+                out = built
+            elif mine == made and new_made == made and len(built.verts) == len(gen):
+                out = cage.copy()                               # keep the piece's own edits
+                delta = np.asarray(built.verts, float) - gen
+                for i, dv in enumerate(delta):
+                    q = out.verts[i]
+                    out.verts[i] = (q[0] + dv[0], q[1] + dv[1], q[2] + dv[2])
+            else:
+                ext = g.ext[subdiv_group.KEY]
+                ext.pop("link", None)
+                pn._say(T("{name} no longer follows its curve: its faces were changed",
+                          name=g.name))
+                continue
+            uid = g.uid
+            pn._commit(g, out, levels, lines)
+            ng = next((x for x in self.app.scene.groups if x.uid == uid and _state(x)), None)
+            if ng is not None:
+                ng.ext[subdiv_group.KEY]["link"] = self._link_of(ng, link, cs)
+
+    def _link_of(self, g, link, cs) -> dict:
+        from .panel import _state
+        cage = _state(g)[0]
+        return {"op": link["op"], "ids": list(link["ids"]), "p": link["p"],
+                "src": {str(c["id"]): [list(map(float, q)) for q in c["pts"]]
+                        for c in self.curves if c["id"] in link["ids"]},
+                "gen": [list(map(float, q)) for q in cage.verts],
+                "faces": [list(f) for f in cage.faces]}
 
     # ---- geometry under the mouse ----------------------------------------------------
     def _plane_hit(self, x, y, view, off):
@@ -1831,8 +1965,9 @@ class SketchPanel(QWidget):
         segs = list(sketch.segments(c))
         if not segs:
             return None
-        a, b = segs[max(0, min(k, len(segs) - 1))]
-        return np.asarray(a, float), np.asarray(b, float), c
+        k = max(0, min(k, len(segs) - 1))
+        a, b = segs[k]
+        return np.asarray(a, float), np.asarray(b, float), c, k
 
     def axis_pick_event(self, ev, t) -> bool:
         """Mouse and keys while an axis is being chosen."""
@@ -1851,11 +1986,12 @@ class SketchPanel(QWidget):
             if seg is None:
                 self.panel._say(T("No sketch line there: click a line, or press X, Y or Z"))
                 return True
-            a, b, _c = seg
+            a, b, c_ax = seg[0], seg[1], seg[2]
             if np.linalg.norm(b - a) < 1e-12:
                 return True
             self._axis_pick = None
-            self._run(lambda: self._axis_done(ap["key"], ("line", a, b)))
+            k_ax = seg[3] if len(seg) > 3 else 0
+            self._run(lambda: self._axis_done(ap["key"], ("line", a, b, c_ax["id"], k_ax)))
             return True
         if t == QEvent.MouseButtonRelease:
             return True

@@ -3064,7 +3064,7 @@ class SubdPanel(QWidget):
         vp = self.app.viewport
         ext = subdiv_group.make_ext(cage, levels, lines, g.mesh)
         for k, v in ((g.ext or {}).get(subdiv_group.KEY) or {}).items():
-            if k in ("zone", "tiles"):                # the zone and the tiles stay as they are
+            if k in ("zone", "tiles", "link"):        # the zone, the tiles, the curve link stay
                 ext[subdiv_group.KEY][k] = v
         vp.history.execute(_SetExt(g, ext))
         notify = getattr(vp, "notify_scene_changed", None)

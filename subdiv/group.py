@@ -741,6 +741,8 @@ def carry_over(old, new) -> None:
     n = ((getattr(new, "ext", None) or {}).get(KEY))
     if n is not None and "zone" in o and "zone" not in n:   # a work zone too
         n["zone"] = dict(o["zone"])
+    if n is not None and "link" in o and "link" not in n:   # the curves it was made from
+        n["link"] = o["link"]
 
 
 class StateCache:
