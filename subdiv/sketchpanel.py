@@ -647,6 +647,7 @@ class SketchPanel(QWidget):
 
     def choose(self, key) -> None:
         self._last = None
+        self._vfield, self._typed = 0, {}
         if self.tool == key:
             key = None
         self.tool = key
@@ -1563,27 +1564,93 @@ class SketchPanel(QWidget):
         px, py, fr = self.app.world_to_pixels(sketch.to_world(view, off, [uv]))
         return (float(px[0]), float(py[0])) if bool(np.all(fr)) else None
 
+    _vfield = 0               # the field of the blue box that typing goes to (Tab: next)
+    _typed: dict = {}
+
+    def _fields(self):
+        return sketchvalues.FIELDS.get(self.tool, ())
+
     def open_value(self, first=None) -> None:
-        """A field beside the cursor: a length, two sizes (``600;400``) or sides (``8s``)."""
+        """A field beside the cursor for the value Tab is on (a length, or a number of
+        points / sides): Tab keeps it and goes to the next, Enter applies them all."""
         vp = self.app.viewport
         at = self._cursor_pixel() or (vp.width() / 2.0, vp.height() / 2.0)
         self._editing = True
+        names = self._fields()
+        name = names[self._vfield % len(names)] if names else "len"
+
+        def keep(res) -> None:
+            if res is None:
+                return
+            typed = dict(self._typed)
+            if "count" in res:
+                typed["n"] = int(res["count"])
+            elif "sizes" in res:
+                sz = res["sizes"]
+                if len(sz) > 1 and "w" in names:           # 600;400 still works
+                    typed["w"], typed["h"] = sz[0], sz[1]
+                elif name != "n":
+                    typed[name] = sz[0]
+            self._typed = typed
 
         def done(res):
             self._editing = False
+            keep(res)
             if res is not None:
-                self.apply_typed(res)
+                self._apply_fields()
             vp.setFocus()
             vp.update()
 
-        ed = valuetag.make_editor(vp, "length", 0.0, first, done, parser=sketchvalues.read)
-        ed.setToolTip(T("A length, two sizes (600;400) or a number of sides (8s); "
+        def tab(res, back):
+            self._editing = False
+            keep(res)
+            if names:
+                self._vfield = (self._vfield + (-1 if back else 1)) % len(names)
+            vp.update()
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, lambda: self.open_value(None))
+
+        ed = valuetag.make_editor(vp, "length", 0.0, first, done,
+                                  parser=lambda t: sketchvalues.read_field(name, t),
+                                  on_tab=tab if len(names) > 1 else None)
+        ed.setToolTip(T("Type the value; Tab goes to the next one (size, points, sides), "
                         "Enter applies, Esc cancels"))
         ed.move(int(at[0] + 18), int(at[1] + 14))
         ed.show()
         ed.setFocus()
         if first is not None:
             ed.end(False)
+
+    def _measured(self):
+        """The sizes the shape has now (from the clicks and the cursor, or the shape just
+        made): {"w", "h", "r", "len"} as far as they make sense."""
+        if self.pts:
+            p0 = self.pts[-1] if self.tool in ("poly", "spline") else self.pts[0]
+            p1 = self.cursor
+        elif self._last is not None and self._last["tool"] == self.tool:
+            p0, p1 = self._last["p0"], self._last["p1"]
+        else:
+            return {}
+        if p1 is None:
+            return {}
+        return {"w": abs(p1[0] - p0[0]), "h": abs(p1[1] - p0[1]),
+                "r": math.dist(p0, p1), "len": math.dist(p0, p1)}
+
+    def _apply_fields(self) -> None:
+        """Apply what was typed in the fields: the count first, then the sizes."""
+        typed, self._typed, self._vfield = dict(self._typed), {}, 0
+        if "n" in typed:
+            self.apply_typed({"count": typed["n"]})
+        names = [n for n in self._fields() if n != "n" and n in typed]
+        if not names:
+            return
+        m = self._measured()
+        if "w" in self._fields():
+            w = typed.get("w", m.get("w") or typed.get("h"))
+            h = typed.get("h", m.get("h") or typed.get("w"))
+            self.apply_typed({"sizes": [w, h]})
+        else:
+            self.apply_typed({"sizes": [typed[names[0]]]})
 
     def apply_typed(self, res) -> None:
         t = self.tool
@@ -1656,6 +1723,14 @@ class SketchPanel(QWidget):
 
     def key(self, ev, press) -> bool:
         k = ev.key()
+        if (k in (Qt.Key_Tab, Qt.Key_Backtab) and len(self._fields()) > 1
+                and not self._editing and self.tool not in (None, "edit")):
+            if press:                            # Tab: the next value of the blue box
+                back = k == Qt.Key_Backtab or bool(ev.modifiers() & Qt.ShiftModifier)
+                self._vfield = (self._vfield + (-1 if back else 1)) % len(self._fields())
+                self.app.viewport.update()
+            ev.accept()
+            return True
         if (k in (Qt.Key_Plus, Qt.Key_Minus, Qt.Key_Equal)
                 and self.tool in sketchvalues.COUNTED and not self._editing):
             if press:                            # + / -: one point (side) more or less
@@ -1793,6 +1868,7 @@ class SketchPanel(QWidget):
         self.app.viewport.update()
 
     def _make_shape(self) -> None:
+        self._typed = {}
         p, t = self.pts, self.tool
         self.pts = []
         self._last = None
@@ -1907,10 +1983,20 @@ class SketchPanel(QWidget):
             if d["octrl"] is not None:
                 c["ctrl"] = [[float(x) for x in np.array(p) + delta] for p in d["octrl"]]
         else:
-            cand = self._candidates(skip=(c["id"], d["i"]))
-            snap = sketch.snap_point(None, cand, self.app.world_to_pixels, (pos.x(), pos.y()))
-            if snap is not None:
-                w = np.array(snap, dtype=float)
+            if ev.modifiers() & Qt.ShiftModifier:               # Shift: along one axis only
+                start = np.array((d["octrl"] or d["orig"])[d["i"]], dtype=float)
+                iu, iv, _ = sketch.plane_axes(view)
+                delta = w - start
+                if abs(delta[iu]) >= abs(delta[iv]):
+                    delta[iv] = 0.0
+                else:
+                    delta[iu] = 0.0
+                w = start + delta
+            else:
+                cand = self._candidates(skip=(c["id"], d["i"]))
+                snap = sketch.snap_point(None, cand, self.app.world_to_pixels, (pos.x(), pos.y()))
+                if snap is not None:
+                    w = np.array(snap, dtype=float)
             w[sketch.plane_axes(view)[2]] = off
             if c.get("ctrl"):
                 c["ctrl"][d["i"]] = [float(x) for x in w]
@@ -2200,7 +2286,27 @@ class SketchPanel(QWidget):
             text = sketchvalues.measure_text(self.tool, [], None, count, T)
             editable = False
         at = self._cursor_pixel()
-        if not text or at is None:
+        if at is None:
+            return
+        names = self._fields()
+        if len(names) > 1:                     # one box per value, the one Tab is on in blue
+            if self.pts:
+                parts = sketchvalues.field_parts(self.tool, self.pts, self.cursor, count,
+                                                 self._typed, T)
+            elif self._last is not None and self._last["tool"] == self.tool:
+                parts = sketchvalues.field_parts(self.tool, [self._last["p0"]],
+                                                 self._last["p1"], count, self._typed, T)
+            else:
+                parts = sketchvalues.field_parts(self.tool, [], None, count, self._typed, T)
+            x = at[0] + 18.0
+            for i, part in enumerate(parts):
+                if not part:
+                    continue
+                on = i == self._vfield % len(names)
+                self.panel._draw_tag_box(painter, part, x, at[1] + 14.0, on)
+                x += self.panel._tag_rect(None, part, 0, 0).width() + 3.0
+            return
+        if not text:
             return
         self.panel._draw_tag_box(painter, text, at[0] + 18.0, at[1] + 14.0, editable)
 

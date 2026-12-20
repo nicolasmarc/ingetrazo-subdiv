@@ -994,4 +994,5 @@ ES = {
     'The axis line is gone': 'La línea del eje ya no existe',
     'Select closed curves on at least two of the Top, Side and Front planes (Ctrl-click in the list).': 'Seleccione curvas cerradas en al menos dos de los planos Superior, Lateral y Frontal (Ctrl+clic en la lista).',
     '{n} curve(s) deleted': '{n} curva(s) eliminada(s)',
+    'Type the value; Tab goes to the next one (size, points, sides), Enter applies, Esc cancels': 'Escriba el valor; Tab pasa al siguiente (tamaño, puntos, lados), Intro aplica, Esc cancela',
 }

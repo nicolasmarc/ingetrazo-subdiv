@@ -71,6 +71,62 @@ def measure_text(tool: str, pts, cursor, count=None, T=lambda s, **k: s.format(*
     return ""
 
 
+#: The values of each tool, in the order Tab goes through them: "size" fields take a
+#: length, "count" fields a whole number (points or sides).
+FIELDS = {"rect": ("w", "h"), "ellipse": ("w", "h", "n"), "circle": ("r", "n"),
+          "polygon": ("r", "n"), "circle3": ("n",), "poly": ("len",), "spline": ("len",)}
+
+
+def field_kind(name: str) -> str:
+    return "count" if name == "n" else "size"
+
+
+def read_field(name: str, text: str):
+    """A value typed in one field: a whole number for a count (``24``), a length for a
+    size (``600``, ``60cm``); the old forms still work (``24p``, ``600;400``)."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    if field_kind(name) == "count":
+        m = re.match(r"^\s*(\d+)\s*$", text)
+        if m:
+            n = int(m.group(1))
+            return {"count": n} if n >= 3 else None
+    return read(text)
+
+
+def field_parts(tool: str, pts, cursor, count=None, typed=None,
+                T=lambda s, **k: s.format(**k)) -> list:
+    """One text per field of ``tool`` (see :data:`FIELDS`), the typed values shown in
+    place of the measured ones."""
+    typed = typed or {}
+    names = FIELDS.get(tool, ())
+    out = []
+    n = len(pts)
+    for name in names:
+        if name in typed:
+            v = typed[name]
+            if name == "n":
+                out.append(T("{n} sides", n=v) if tool == "polygon" else T("{n} pts", n=v))
+            else:
+                out.append(("R " if name == "r" else "") + valuetag.format_length(v))
+            continue
+        if name == "n":
+            out.append((T("{n} sides", n=count) if tool == "polygon" else T("{n} pts", n=count))
+                       if count else "")
+        elif not n or cursor is None:
+            out.append({"w": "↔", "h": "↕", "r": "R", "len": "—"}[name])
+        elif name == "len":
+            out.append(valuetag.format_length(math.dist(pts[-1], cursor)))
+        elif name == "r":
+            out.append("R " + valuetag.format_length(math.dist(pts[0], cursor)))
+        elif name == "w":
+            out.append(valuetag.format_length(abs(cursor[0] - pts[0][0])))
+        else:
+            out.append(valuetag.format_length(abs(cursor[1] - pts[0][1])))
+    return out
+
+
 def point_at(start, toward, length: float):
     """The point ``length`` away from ``start`` in the direction of ``toward`` (along
     +u when the two are the same point)."""

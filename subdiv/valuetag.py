@@ -133,7 +133,8 @@ def text_of(kind: str, value: float) -> str:
     return format_angle(value) if kind == "angle" else format_length(value)
 
 
-def make_editor(parent, kind: str, value: float, first: str | None, on_done, parser=None):
+def make_editor(parent, kind: str, value: float, first: str | None, on_done, parser=None,
+                on_tab=None):
     """A small field over ``parent`` (the viewport). ``on_done(value or None)``
     is called once: with the typed value on Enter, None on Esc or when the
     field loses the focus. ``first``: the key that opened it (replaces the text).
@@ -155,6 +156,20 @@ def make_editor(parent, kind: str, value: float, first: str | None, on_done, par
         def event(self, ev):                                       # noqa: N802
             if ev.type() == QEvent.ShortcutOverride:
                 ev.accept()                    # the model's shortcuts must not take the keys
+                return True
+            if (on_tab is not None and ev.type() == QEvent.KeyPress
+                    and ev.key() in (Qt.Key_Tab, Qt.Key_Backtab)):
+                text = self.text().strip()     # Tab: keep this value, go to the next one
+                val = (parser(text) if parser is not None else parse(kind, text)) if text else None
+                if text and val is None:
+                    self.setStyleSheet(self.styleSheet() + "QLineEdit { color: #b00000; }")
+                    return True
+                if not self.finished:
+                    self.finished = True
+                    self.hide()
+                    self.deleteLater()
+                    on_tab(val, ev.key() == Qt.Key_Backtab
+                           or bool(ev.modifiers() & Qt.ShiftModifier))
                 return True
             return super().event(ev)
 

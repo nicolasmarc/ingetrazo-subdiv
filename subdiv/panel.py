@@ -4590,6 +4590,13 @@ class SubdPanel(QWidget):
             if p is None:
                 return True
             delta = self._xyz(p - d["p0"])
+            if ev.modifiers() & Qt.ShiftModifier:              # Shift: along one axis only
+                fr = self.frame()
+                best = max(("x", "y", "z"), key=lambda a: abs(sum(
+                    delta[k] * fr[a][k] for k in range(3))))
+                u = tuple(float(c) for c in fr[best])
+                k_ = sum(delta[k] * u[k] for k in range(3))
+                delta = tuple(c * k_ for c in u)
             d["value"] = math.sqrt(sum(c * c for c in delta))
         d["delta"] = delta
         d["at"] = (pos.x(), pos.y())

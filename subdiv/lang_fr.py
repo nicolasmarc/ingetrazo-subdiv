@@ -994,4 +994,5 @@ FR = {
     'The axis line is gone': "La ligne d'axe n'existe plus",
     'Select closed curves on at least two of the Top, Side and Front planes (Ctrl-click in the list).': 'Sélectionnez des courbes fermées sur au moins deux des plans Dessus, Côté et Face (Ctrl+clic dans la liste).',
     '{n} curve(s) deleted': '{n} courbe(s) supprimée(s)',
+    'Type the value; Tab goes to the next one (size, points, sides), Enter applies, Esc cancels': 'Tapez la valeur ; Tab passe à la suivante (taille, points, côtés), Entrée applique, Échap annule',
 }

@@ -194,3 +194,14 @@ def test_a_piece_made_from_a_curve_keeps_its_recipe_through_rebuilds():
     G.carry_over(old, new)
     assert new.ext[G.KEY]["link"]["ids"] == [1]
     assert Cage is not None
+
+
+def test_the_blue_box_has_one_field_per_value():
+    from subdiv import sketchvalues as sv
+    assert sv.FIELDS["circle"] == ("r", "n") and sv.FIELDS["rect"] == ("w", "h")
+    assert sv.read_field("n", "24") == {"count": 24}
+    assert sv.read_field("n", "2") is None
+    parts = sv.field_parts("circle", [(0, 0)], (0.5, 0), 12, {})
+    assert parts[0].startswith("R ") and parts[1].endswith("12 pts")
+    parts = sv.field_parts("rect", [(0, 0)], (0.3, 0.2), None, {"h": 0.5})
+    assert len(parts) == 2
