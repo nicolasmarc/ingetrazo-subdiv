@@ -1040,6 +1040,65 @@ class SubdPanel(QWidget):
         menu.exec(ev.globalPos())
         return True
 
+    def extract_curves(self) -> None:
+        """The selected edges (or the outline of the selected faces) as sketch curves,
+        lying on the smooth surface: one curve per chain of edges, closed for a loop."""
+        g = self.active_group()
+        if g is None:
+            return
+        cage, levels, _lines = _state(g)
+        sels = self._sels()
+        edges = {ekey(x[1], x[2]) for x in sels if x and x[0] == "e"}
+        faces = [x[1] for x in sels if x and x[0] == "f"]
+        if faces:                                   # faces: their outline
+            fs = set(faces)
+            ef = cage.edge_faces()
+            for fi in fs:
+                f = cage.faces[fi]
+                for i in range(len(f)):
+                    k = ekey(f[i], f[(i + 1) % len(f)])
+                    if sum(1 for x in ef.get(k, ()) if x in fs) == 1:
+                        edges.add(k)
+        if not edges:
+            self._say(T("Select edges (double-click: a loop) or faces first"))
+            return
+        lv = max(1, min(3, int(levels)))
+        if len(cage.faces) * 4 ** lv > 400000:
+            lv = max(1, lv - 1)
+        skin = subdiv_ops.build_skin(cage, lv)
+        chains = _edge_chains(edges)
+        sk = self.sketch_panel
+        from . import sketch as _sketch
+        made = []
+        for vs, closed in chains:
+            pts = []
+            for a, b in zip(vs, vs[1:]):
+                ch = skin.curves.get(ekey(a, b))
+                if not ch:
+                    continue
+                ch = list(ch) if ch[0] == a else list(reversed(ch))
+                pts += ch if not pts else ch[1:]
+            if closed and len(pts) > 2 and pts[0] == pts[-1]:
+                pts = pts[:-1]
+            if len(pts) < 2:
+                continue
+            cid = _sketch.next_id(sk.curves + made)
+            c = _sketch.new_curve(cid, "poly", "top", 0.0,
+                                  [list(map(float, skin.verts[i])) for i in pts], closed,
+                                  name=f'{T("SubD curve")} {cid}')
+            c["skin"] = {"how": {"dir": [0.0, 0.0, -1.0]}}
+            made.append(c)
+        if not made:
+            return
+        sk.curves = list(sk.curves) + made
+        sk.picked = [c["id"] for c in made]
+        sk.sel = made[-1]["id"]
+        sk._fill_list()
+        sk._save()
+        self._clear_sel()
+        self._say(T("{n} sketch curves taken from the piece (chosen)", n=len(made)))
+        self.app.viewport.update()
+
     def _on_subd(self, x, y) -> bool:
         """Is a SubD body (any of its parts: tiles, the rest of a work zone) under the
         pixel? Then the right-click gives the SubD menu even off the active piece's items."""
@@ -1105,6 +1164,8 @@ class SubdPanel(QWidget):
         elif g is not None and sels:
             menu.addAction(T("Work on the selection"), self.start_zone)
         self._add_visibility(menu)
+        if any(x and x[0] in "ef" for x in sels):
+            menu.addAction(T("Extract the curves (sketch)"), self.extract_curves)
         if any(x and x[0] == "f" for x in sels):
             menu.addAction(T("Copy faces"), self.copy_faces)
         if self._clip:
@@ -5942,6 +6003,41 @@ def _icon(key: str):
     from . import icons
     return icons.tool_icon(key)
 
+
+
+def _edge_chains(edges):
+    """Cage edges (a, b) joined into chains: [(points in order, closed)]. A point where
+    three or more edges meet ends a chain."""
+    adj: dict = {}
+    for a, b in edges:
+        adj.setdefault(a, []).append(b)
+        adj.setdefault(b, []).append(a)
+    left = {tuple(sorted(e)) for e in edges}
+    out = []
+
+    def walk(start, nxt):
+        vs = [start, nxt]
+        left.discard(tuple(sorted((start, nxt))))
+        while True:
+            cur = vs[-1]
+            if len(adj[cur]) != 2:
+                return vs, False
+            n2 = next((x for x in adj[cur] if tuple(sorted((cur, x))) in left), None)
+            if n2 is None:
+                return vs, vs[-1] == vs[0]
+            left.discard(tuple(sorted((cur, n2))))
+            vs.append(n2)
+            if n2 == vs[0]:
+                return vs, True
+
+    for v in [v for v in adj if len(adj[v]) != 2]:          # open chains from their ends
+        for n in adj[v]:
+            if tuple(sorted((v, n))) in left:
+                out.append(walk(v, n))
+    while left:                                             # what is left: loops
+        a, b = next(iter(left))
+        out.append(walk(a, b))
+    return out
 
 def setup(app) -> None:
     global _SCENE

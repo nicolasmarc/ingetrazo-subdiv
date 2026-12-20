@@ -1017,4 +1017,8 @@ FR = {
     'Loop of {n} faces': 'Boucle de {n} faces',
     'Shift+double-click adds a loop': 'Maj+double-clic ajoute une boucle',
     '{n} joined curves chosen (Shift+double-click adds)': '{n} courbes reliées choisies (Maj+double-clic ajoute)',
+    'Extract the curves (sketch)': 'Extraire les courbes (esquisse)',
+    'Select edges (double-click: a loop) or faces first': "Sélectionnez d'abord des arêtes (double-clic : une boucle) ou des faces",
+    'SubD curve': 'Courbe SubD',
+    '{n} sketch curves taken from the piece (chosen)': "{n} courbes d'esquisse tirées de la pièce (choisies)",
 }

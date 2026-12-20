@@ -955,3 +955,13 @@ def test_part_of_a_sheet_is_still_pulled_without_a_bottom():
     ops.grow_faces(c, [("f", 0)], 0.3, separate=True)
     assert len(c.faces) == n + 4                         # walls only, no bottom
     assert not c.is_open_sheet([0])
+
+
+def test_edge_chains_for_extracted_curves():
+    from subdiv.panel import _edge_chains
+    loop = _edge_chains([(0, 1), (1, 2), (2, 3), (3, 0)])
+    assert len(loop) == 1 and loop[0][1] and len(loop[0][0]) == 5
+    open_ = _edge_chains([(4, 5), (5, 6)])
+    assert len(open_) == 1 and not open_[0][1] and set(open_[0][0]) == {4, 5, 6}
+    two = _edge_chains([(0, 1), (1, 2), (2, 3), (3, 0), (7, 8)])
+    assert sorted(c for _v, c in two) == [False, True]

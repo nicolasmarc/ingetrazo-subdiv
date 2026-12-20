@@ -1017,4 +1017,8 @@ ES = {
     'Loop of {n} faces': 'Bucle de {n} caras',
     'Shift+double-click adds a loop': 'Mayús+doble clic añade un bucle',
     '{n} joined curves chosen (Shift+double-click adds)': '{n} curvas unidas elegidas (Mayús+doble clic añade)',
+    'Extract the curves (sketch)': 'Extraer las curvas (boceto)',
+    'Select edges (double-click: a loop) or faces first': 'Seleccione primero aristas (doble clic: un bucle) o caras',
+    'SubD curve': 'Curva SubD',
+    '{n} sketch curves taken from the piece (chosen)': '{n} curvas de boceto sacadas de la pieza (elegidas)',
 }

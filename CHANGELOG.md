@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Extract the curves (sketch), right-click menu: the selected edges, or the outline of the selected faces, become sketch curves lying on the smooth surface (one per chain, closed for a loop), to cut, move, use as a profile, path or guide.
 - Right-click anywhere on a SubD body (another piece, a tile, the rest of a work zone) opens the SubD menu directly (that piece becomes the active one); the model's menu stays for everything else. The highlight under the mouse is quiet again: no halo, nothing over what is already selected, no corner dots while a filter is on.
 - Selected faces are drawn as one outline each on the surface (not every small triangle of it): a loop of faces on a fine body no longer slows the view (64 ms to 2 ms per frame).
 - Selection: with the filter on points, edges or faces a click takes only that kind (anywhere on a face: its nearest point or edge, or the face). Double-click an edge: its loop; a face: the loop of faces across its nearest edge; Shift+double-click adds a loop. Double-click a sketch curve: every curve joined to it end to end. The highlight under the mouse is easier to read (a white halo, a face's outline).
