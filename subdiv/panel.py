@@ -2127,15 +2127,23 @@ class SubdPanel(QWidget):
             if not any(_state(g) is not None for g in self.app.scene.groups):
                 self._say(T("Nothing selected: the lasso must hold a whole piece"))
                 return
-        self._marquee_items(kind, shape, geom, m["mode"], to_px)
+        sk = getattr(self, "sketch_panel", None)
+        cids = (marquee.pick_curves(shape, geom, sk.curves, to_px)
+                if sk is not None and sk.curves else [])
+        n = self._marquee_items(kind, shape, geom, m["mode"], to_px, quiet=bool(cids))
+        if cids and not n:                     # no point, edge or face: the sketch curves
+            sk.set_picked(cids, m["mode"])
+        elif m["mode"] == "replace" and sk is not None and sk.picked:
+            sk.set_picked([], "replace")         # a box elsewhere lets the curves go
 
-    def _marquee_items(self, kind, shape, geom, mode, to_px) -> None:
+    def _marquee_items(self, kind, shape, geom, mode, to_px, quiet=False) -> int:
         groups = [self.active_group()] if self.active_group() is not None else []
         groups += [g for g in self.app.scene.groups if _state(g) is not None and g not in groups]
         groups = [g for g in groups if not getattr(g, "hidden", False)]
         if not groups:
-            self._say(T("No SubD piece here: choose Pieces to select ordinary groups"))
-            return
+            if not quiet:
+                self._say(T("No SubD piece here: choose Pieces to select ordinary groups"))
+            return 0
         through = getattr(self, "pick_through_btn", None)
         through = through is not None and through.isChecked()
         g, items = None, []
@@ -2153,7 +2161,7 @@ class SubdPanel(QWidget):
                 break
         if g is not None and g is not self.active_group():
             if not items:
-                return
+                return 0
             self.active_uid = g.uid
             self.sel, self.extra = None, []
         old = self._sels() if mode != "replace" else []
@@ -2164,8 +2172,11 @@ class SubdPanel(QWidget):
         if callable(clear):
             clear()
         self._sync()
+        if quiet and not items:
+            return 0
         kinds = {"points": T("points"), "edges": T("edges"), "faces": T("faces")}
         self._say(T("{n} {what} selected", n=len(res), what=kinds.get(kind, "")))
+        return len(items)
 
     def _group_points(self, g):
         """Points to test a whole group with: its cage for a SubD piece, else its mesh
@@ -3330,12 +3341,18 @@ class SubdPanel(QWidget):
         if any(getattr(x, "hidden", False) for x in groups):
             menu.addAction(T("Show all"), self.show_all)
 
-    def _set_hidden(self, changes, message) -> None:
-        # the rest of a work zone and the tiles of a large piece follow their piece
+    def _set_hidden(self, changes, message, parts=()) -> None:
+        # the rest of a work zone and the tiles of a large piece follow their piece;
+        # ``parts``: such groups changed on their own (the rest of the zone being edited)
         changes = [(x, h) for x, h in changes if subdiv_group.part_owner(x) is None]
         owners = {x.uid: h for x, h in changes}
         changes += [(x, owners[subdiv_group.part_owner(x)]) for x in self.app.scene.groups
                     if subdiv_group.part_owner(x) in owners]
+        changes += list(parts)
+        part_uids = {x.uid: h for x, h in parts}
+        changes += [(x, part_uids[(getattr(x, "ext", None) or {}).get(subdiv_group.TILE)])
+                    for x in self.app.scene.groups
+                    if (getattr(x, "ext", None) or {}).get(subdiv_group.TILE) in part_uids]
         changes = [(x, h) for x, h in changes if bool(getattr(x, "hidden", False)) != h]
         if not changes:
             return
@@ -3353,8 +3370,10 @@ class SubdPanel(QWidget):
         g = self.active_group()
         if g is None:
             return
+        rest = [(x, True) for x in self.app.scene.groups      # the rest of its work zone
+                if (getattr(x, "ext", None) or {}).get(subdiv_group.ZONE_REST) == g.uid]
         self._set_hidden([(x, True) for x in self.app.scene.groups if x is not g],
-                         T("Other groups hidden (Show all brings them back)"))
+                         T("Other groups hidden (Show all brings them back)"), parts=rest)
 
     def hide_this(self) -> None:
         g = self.active_group()
