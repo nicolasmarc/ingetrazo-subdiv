@@ -31,6 +31,21 @@ def plane_axes(view):
     return _AXES.get(view, _AXES["top"])
 
 
+def view_of_points(pts, view="top", flat=0.05) -> str:
+    """The sketch plane a curve lies in: its own ``view`` when it is flat across that
+    plane, otherwise the Top, Side or Front plane it is flattest across (a curve taken
+    from a SubD piece, drawn in 3D)."""
+    P = np.asarray(pts, dtype=float).reshape(-1, 3)
+    if len(P) < 2:
+        return view
+    ext = P.max(axis=0) - P.min(axis=0)
+    size = float(ext.max()) or 1.0
+    if ext[plane_axes(view)[2]] <= flat * size:
+        return view
+    k = int(np.argmin(ext))
+    return {2: "top", 1: "side", 0: "front"}[k]
+
+
 def plane_origin(view, offset) -> np.ndarray:
     o = np.zeros(3)
     o[plane_axes(view)[2]] = float(offset)

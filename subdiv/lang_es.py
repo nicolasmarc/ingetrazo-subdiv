@@ -1025,4 +1025,9 @@ ES = {
     '{n} curves welded into one': '{n} curvas soldadas en una sola',
     'closed': 'cerrada',
     'Join the selected curve to the curves whose ends are within this distance of its own. With several curves chosen: those are joined end to end (small gaps closed).': 'Une la curva elegida con las curvas cuyos extremos están a menos de esta distancia de los suyos. Con varias curvas elegidas: se unen extremo con extremo (se cierran pequeños huecos).',
+    'Other curves hidden (Show all curves brings them back)': 'Otras curvas ocultas (Mostrar todas las curvas las recupera)',
+    'All sketch curves shown': 'Todas las curvas de boceto mostradas',
+    'Hide the other curves': 'Ocultar las demás curvas',
+    'Hide these curves': 'Ocultar estas curvas',
+    'Show all curves': 'Mostrar todas las curvas',
 }

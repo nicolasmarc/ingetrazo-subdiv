@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Curves taken from a SubD piece get the Top, Side or Front plane they are flattest across, so Block from silhouettes, Fill and Extrude take them; the block also finds the plane of any 3D curve on its own.
+- Sketch curves can be hidden: right-click a curve, Hide the other curves / Hide these curves / Show all curves (Show all of the SubD menu shows them too).
 - The SubD right-click menu opens again on IngeTrazo 0.6.6+ (it opens its menu on the right button's release, which the extension did not catch).
 - Weld: with several curves chosen, those are joined end to end (gaps up to 2 % of their size closed); a closed curve says it has no end to weld.
 - Extract the curves (sketch), right-click menu: the selected edges, or the outline of the selected faces, become sketch curves lying on the smooth surface (one per chain, closed for a loop), to cut, move, use as a profile, path or guide.

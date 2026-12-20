@@ -958,6 +958,44 @@ class SketchPanel(QWidget):
             self.panel._say(T("{n} curves chosen (Shift adds, Ctrl removes)", n=n))
         self.app.viewport.update()
 
+    def shown_curves(self) -> list:
+        return [c for c in self.curves if not c.get("hidden")]
+
+    def hide_other_curves(self) -> None:
+        """Hide every sketch curve but the chosen ones (Show all curves brings them back)."""
+        keep = {c["id"] for c in self._chosen()}
+        if not keep:
+            self.panel._say(T("Select a curve first."))
+            return
+        for c in self.curves:
+            if c["id"] in keep:
+                c.pop("hidden", None)
+            else:
+                c["hidden"] = True
+        self._fcache = None
+        self._save()
+        self.panel._say(T("Other curves hidden (Show all curves brings them back)"))
+        self.app.viewport.update()
+
+    def hide_chosen_curves(self) -> None:
+        ids = {c["id"] for c in self._chosen()}
+        for c in self.curves:
+            if c["id"] in ids:
+                c["hidden"] = True
+        self.picked, self.sel, self.sel_pt = [], None, None
+        self._fcache = None
+        self._fill_list()
+        self._save()
+        self.app.viewport.update()
+
+    def show_all_curves(self) -> None:
+        for c in self.curves:
+            c.pop("hidden", None)
+        self._fcache = None
+        self._save()
+        self.panel._say(T("All sketch curves shown"))
+        self.app.viewport.update()
+
     def chain_of(self, cid, tol: float = 1e-7) -> list:
         """The ids of the curves joined to curve ``cid`` end to end (as after a cut, or
         drawn from point to point), in the order they are reached."""
@@ -1539,7 +1577,8 @@ class SketchPanel(QWidget):
         from .edit import Cage
         sil: dict = {}
         for c in cs:
-            sil.setdefault(c["view"], []).append(sketch.to_plane(c["view"], c["pts"]))
+            view = sketch.view_of_points(c["pts"], c["view"])
+            sil.setdefault(view, []).append(sketch.to_plane(view, c["pts"]))
         if len(sil) < 2:
             return T("Select closed curves on at least two of the Top, Side and Front planes "
                      "(Ctrl-click in the list).")
@@ -1729,7 +1768,7 @@ class SketchPanel(QWidget):
     def _candidates(self, skip=None):
         view, off = self._plane()
         pts = [sketch.to_world(view, off, [(0.0, 0.0)])[0]]
-        for c in self.curves:
+        for c in self.shown_curves():
             for j, p in enumerate(c["pts"]):
                 if skip is not None and skip == (c["id"], j):
                     continue
@@ -2358,7 +2397,7 @@ class SketchPanel(QWidget):
             self.toggle_pick(hit[0]["id"])
             return True
         best = None
-        for c in self.curves:
+        for c in self.shown_curves():
             P = np.array(self._edit_pts(c))
             px, py, fr = self.app.world_to_pixels(P)
             d = np.hypot(np.asarray(px) - pos.x(), np.asarray(py) - pos.y())
@@ -2371,7 +2410,7 @@ class SketchPanel(QWidget):
             self._select(c["id"], i)
             self._start_drag(ev, c, i)
             return True
-        for c in self.curves:
+        for c in self.shown_curves():
             for a, b in sketch.segments(c):
                 px, py, fr = self.app.world_to_pixels(np.array([a, b]))
                 if not bool(np.all(fr)):
@@ -2531,7 +2570,7 @@ class SketchPanel(QWidget):
     def _hit_curve(self, x, y):
         """(curve, vertex index or None, segment index, t) of the curve under the pixel."""
         best = None
-        for c in self.curves:
+        for c in self.shown_curves():
             P = np.array(c["pts"])
             px, py, fr = self.app.world_to_pixels(P)
             d = np.where(np.asarray(fr), np.hypot(np.asarray(px) - x, np.asarray(py) - y), np.inf)
@@ -2540,7 +2579,7 @@ class SketchPanel(QWidget):
                 best = (d[i], c, i, max(0, i - 1) if not c.get("closed") and i == len(P) - 1 else i, 0.0)
         if best is not None:
             return best[1], best[2], best[3], best[4]
-        for c in self.curves:
+        for c in self.shown_curves():
             n = len(c["pts"])
             for k, (a, b) in enumerate(sketch.segments(c)):
                 px, py, fr = self.app.world_to_pixels(np.array([a, b]))
@@ -2898,6 +2937,13 @@ class SketchPanel(QWidget):
         self._act(menu, "sweep")
         self._sub(menu, "revolve", "Revolve", ("Around X", "Around Y", "Around Z"), self.rev_axis)
         menu.addSeparator()
+        menu.addAction(T("Hide the other curves"),
+                       lambda: QTimer.singleShot(0, self.hide_other_curves))
+        menu.addAction(T("Hide these curves"),
+                       lambda: QTimer.singleShot(0, self.hide_chosen_curves))
+        if any(c.get("hidden") for c in self.curves):
+            menu.addAction(T("Show all curves"), lambda: QTimer.singleShot(0, self.show_all_curves))
+        menu.addSeparator()
         self._act(menu, "delete")
 
     def add_to_menu(self, menu) -> None:
@@ -2956,7 +3002,7 @@ class SketchPanel(QWidget):
                 break
             self.panel._draw_ghost(painter, ghost)
         total = sum(len(c["pts"]) for c in self.curves)
-        for c in self.curves:
+        for c in self.shown_curves():
             self._draw_curve(painter, c, c["id"] == self.sel or c["id"] in self.picked, total < 600)
         if self.pts and self.tool is not None:
             self._draw_progress(painter)

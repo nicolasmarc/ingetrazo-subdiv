@@ -1083,8 +1083,10 @@ class SubdPanel(QWidget):
             if len(pts) < 2:
                 continue
             cid = _sketch.next_id(sk.curves + made)
-            c = _sketch.new_curve(cid, "poly", "top", 0.0,
-                                  [list(map(float, skin.verts[i])) for i in pts], closed,
+            W = [list(map(float, skin.verts[i])) for i in pts]
+            view = _sketch.view_of_points(W, "top")           # the plane it is flattest across
+            off = float(np.mean(np.asarray(W)[:, _sketch.plane_axes(view)[2]]))
+            c = _sketch.new_curve(cid, "poly", view, off, W, closed,
                                   name=f'{T("SubD curve")} {cid}')
             c["skin"] = {"how": {"dir": [0.0, 0.0, -1.0]}}
             made.append(c)
@@ -2182,12 +2184,12 @@ class SubdPanel(QWidget):
         if self.pick_kind == "curves":
             sk = getattr(self, "sketch_panel", None)
             if sk is not None:
-                sk.set_picked(marquee.pick_curves(shape, geom, sk.curves, to_px), m["mode"])
+                sk.set_picked(marquee.pick_curves(shape, geom, sk.shown_curves(), to_px), m["mode"])
             return
         kind = self.pick_kind
         if kind == "pieces":
             sk = getattr(self, "sketch_panel", None)
-            cids = (marquee.pick_curves(shape, geom, sk.curves, to_px)
+            cids = (marquee.pick_curves(shape, geom, sk.shown_curves(), to_px)
                     if sk is not None and sk.curves else [])
             if cids or (m["mode"] == "replace" and sk is not None and sk.picked):
                 sk.set_picked(cids, m["mode"])      # sketch curves under it are taken too
@@ -2203,7 +2205,7 @@ class SubdPanel(QWidget):
                 self._say(T("Nothing selected: the lasso must hold a whole piece"))
                 return
         sk = getattr(self, "sketch_panel", None)
-        cids = (marquee.pick_curves(shape, geom, sk.curves, to_px)
+        cids = (marquee.pick_curves(shape, geom, sk.shown_curves(), to_px)
                 if sk is not None and sk.curves else [])
         n = self._marquee_items(kind, shape, geom, m["mode"], to_px, quiet=bool(cids))
         if cids and not n:                     # no point, edge or face: the sketch curves
@@ -3421,7 +3423,9 @@ class SubdPanel(QWidget):
         if g is not None and not getattr(g, "hidden", False):
             menu.addAction(T("Hide the others"), self.hide_others)
             menu.addAction(T("Hide this one"), self.hide_this)
-        if any(getattr(x, "hidden", False) for x in groups):
+        sk = getattr(self, "sketch_panel", None)
+        if any(getattr(x, "hidden", False) for x in groups) or (
+                sk is not None and any(c.get("hidden") for c in sk.curves)):
             menu.addAction(T("Show all"), self.show_all)
 
     def _set_hidden(self, changes, message, parts=()) -> None:
@@ -3469,6 +3473,9 @@ class SubdPanel(QWidget):
         self.refresh()
 
     def show_all(self) -> None:
+        sk = getattr(self, "sketch_panel", None)
+        if sk is not None and any(c.get("hidden") for c in sk.curves):
+            sk.show_all_curves()
         self._set_hidden([(x, False) for x in self.app.scene.groups], T("Everything shown"))
 
     def split(self) -> None:

@@ -1025,4 +1025,9 @@ FR = {
     '{n} curves welded into one': '{n} courbes soudées en une seule',
     'closed': 'fermée',
     'Join the selected curve to the curves whose ends are within this distance of its own. With several curves chosen: those are joined end to end (small gaps closed).': 'Joint la courbe choisie aux courbes dont les extrémités sont à moins de cette distance des siennes. Avec plusieurs courbes choisies : celles-ci sont jointes bout à bout (petits écarts refermés).',
+    'Other curves hidden (Show all curves brings them back)': 'Autres courbes masquées (Afficher toutes les courbes les ramène)',
+    'All sketch curves shown': "Toutes les courbes d'esquisse affichées",
+    'Hide the other curves': 'Masquer les autres courbes',
+    'Hide these curves': 'Masquer ces courbes',
+    'Show all curves': 'Afficher toutes les courbes',
 }
