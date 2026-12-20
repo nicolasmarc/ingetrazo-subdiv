@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Pictures behind the SubD bodies: the whole body stays in front again when it is cut into tiles or in a work zone (only its own group was cut out of the pictures).
 - Hide the others hides the rest of the work zone too again (the zone stays alone); Show all brings it back.
 - Close the volume along a guide: a sketch curve (or curves welded end to end, as after a cut) whose two ends lie on two points of an opening's border cuts it into two lids that meet along it; its inner points become points of the cage. With several curves, the chosen ones are used.
 - Cut at point is picked in the view: click the curve where to cut it (it snaps to the middle near it; Enter cuts the chosen curve at its middle). The new point is chosen, with X, Y and Z arrows to move it along the world axes (Ctrl: steps of 1 cm); the ends of curves lying on a dragged point follow it.

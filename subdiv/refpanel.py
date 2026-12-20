@@ -353,8 +353,10 @@ class RefPanel(QWidget):
         if self.behind.isChecked() and any(r.get("visible", True) for r in self.refs):
             try:
                 from .panel import _state
-                bodies = [g for g in self.app.scene.groups
-                          if not getattr(g, "hidden", False) and _state(g) is not None]
+                from . import group as subdiv_group
+                bodies = [g for g in self.app.scene.groups      # with their tiles and the
+                          if not getattr(g, "hidden", False)    # rest of a work zone
+                          and (_state(g) is not None or subdiv_group.part_owner(g) is not None)]
                 hole = refimg.body_mask(self.app, bodies, viewport.width(), viewport.height(),
                                          getattr(self.app.scene, "version", None))
             except Exception:                                   # noqa: BLE001
