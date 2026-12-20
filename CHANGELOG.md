@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Sketch on the SubD surfaces: when the first click of a sketch tool lands on a SubD piece, the shape is drawn on it (laid on the surface as it is seen on screen, with points in between so it follows the curvature); the preview follows the surface; dragging a point of such a curve keeps it on the surface. The faces no longer light up under the mouse while a sketch tool is on.
 - Delete on a clicked sketch point removes that point only (the curve stays); a curve left too short goes whole.
 - The selection box and the lasso with the Pieces filter also take the sketch curves under them (before, with no SubD piece in the model, IngeTrazo's own box ignored them).
 - Chosen sketch curves get the scale squares too (one per in-plane axis, one in the middle), about the middle of the curves (Alt: the handles' point); pieces made from them follow; the factor can be typed.

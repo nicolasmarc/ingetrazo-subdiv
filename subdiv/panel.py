@@ -626,7 +626,7 @@ class SubdPanel(QWidget):
             b.clicked.connect(lambda _c=False, m=mode: self.to_origin(m))
             prow2.addWidget(b)
         lay.addLayout(prow2)
-        self._skin = None                    # (key, Skin) cache for picking on the skin
+        self._skin = {}                      # uid -> (key, Skin): cache for picking on the skin
 
         main.addStretch(1)
 
@@ -2534,7 +2534,7 @@ class SubdPanel(QWidget):
         return inner
 
     def _skin_mode_changed(self) -> None:
-        self._skin = None
+        self._skin = {}
         self.app.viewport.update()
 
     def _skin_of(self, g):
@@ -2546,9 +2546,14 @@ class SubdPanel(QWidget):
         key = (g.uid, levels, hash((tuple(cage.verts), tuple(map(tuple, cage.faces)),
                                     tuple(sorted(cage.creases.items())),
                                     tuple(sorted(cage.vcreases.items())))))
-        if self._skin is None or self._skin[0] != key:
-            self._skin = (key, subdiv_ops.build_skin(cage, levels))
-        return self._skin[1]
+        if not isinstance(self._skin, dict):
+            self._skin = {}
+        got = self._skin.get(g.uid)
+        if got is None or got[0] != key:
+            if len(self._skin) > 8:
+                self._skin.clear()
+            got = self._skin[g.uid] = (key, subdiv_ops.build_skin(cage, levels))
+        return got[1]
 
     def _warm_skin(self) -> None:
         """Rebuild the surface clicks are picked on while the mouse rests after an edit,
@@ -3698,6 +3703,7 @@ class SubdPanel(QWidget):
         if (last is not None and not last[2] and self._drag is None and self._live is None
                 and getattr(getattr(vp, "active_tool", None), "name", "") == "Select"
                 and self.active_group() is not None
+                and getattr(getattr(self, "sketch_panel", None), "tool", None) is None
                 and (self.skin_pick.isChecked() or self.show_cage.isChecked())):
             try:
                 item = self.pick_item(None, last[0], last[1])
