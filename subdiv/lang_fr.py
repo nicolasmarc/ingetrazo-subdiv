@@ -999,4 +999,7 @@ FR = {
     'Brush size: {n} px (Ctrl + wheel, + / - or [ ] to change it)': 'Taille du pinceau : {n} px (Ctrl + molette, + / - ou [ ] pour la changer)',
     'Scaling the curves (Alt: about the middle of the handles)': "Mise à l'échelle des courbes (Alt : autour du centre des poignées)",
     '{n} curves scaled': "{n} courbes mises à l'échelle",
+    'Point deleted ({n} left)': 'Point supprimé (il en reste {n})',
+    'Nothing selected': 'Rien de sélectionné',
+    'Drag a point to move it, drag a selected curve to move it whole; click a curve to select it. Delete: the clicked point (in red), else the selected curve.': 'Glissez un point pour le déplacer, glissez une courbe choisie pour la déplacer entière ; cliquez une courbe pour la choisir. Suppr : le point cliqué (en rouge), sinon la courbe choisie.',
 }

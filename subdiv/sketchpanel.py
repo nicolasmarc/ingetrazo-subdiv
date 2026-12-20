@@ -41,7 +41,8 @@ TOOLS = (
                        "the model, on a sketch line, or on the working plane. Move until "
                        "snaps to it."),
     ("edit", "Move points", "Drag a point to move it, drag a selected curve to move it whole; "
-                            "click a curve to select it; Delete removes the selected curve."),
+                            "click a curve to select it. Delete: the clicked point (in red), else the "
+                            "selected curve."),
 )
 STEPS = {"poly": None, "spline": None, "point": 1, "rect": 2, "ellipse": 2, "polygon": 2, "circle": 2,
          "circle3": 3, "arc3": 3}
@@ -807,8 +808,39 @@ class SketchPanel(QWidget):
         self.app.viewport.update()
         return len(added)
 
+    def delete_point(self) -> bool:
+        """Delete the clicked point of the curve (the red one) and keep the curve. A curve
+        left too short to be one (one point of a line, two of a closed outline) goes whole:
+        returns False so the curve is deleted."""
+        if self.sel_pt is None or self.sel is None or len(set(self.picked) - {self.sel}):
+            return False
+        c = self._sel()
+        if c is None:
+            return False
+        P = [list(p) for p in self._edit_pts(c)]
+        k = int(self.sel_pt)
+        closed = bool(c.get("closed"))
+        if not 0 <= k < len(P) or len(P) - 1 < (3 if closed else 2):
+            return False
+        del P[k]
+        if c.get("ctrl"):
+            c["ctrl"] = [[float(x) for x in p] for p in P]
+            c["pts"] = [[float(x) for x in p] for p in
+                        sketch.spline_pts(np.array(c["ctrl"]), PER_SPAN, closed)]
+        else:
+            c["pts"] = [[float(x) for x in p] for p in P]
+        self.sel_pt = None
+        self.panel._say(T("Point deleted ({n} left)", n=len(P)))
+        self._fill_list()
+        self._save()
+        self.app.viewport.update()
+        return True
+
     def delete_selected(self) -> None:
-        """Delete the chosen curves (all of them when several are chosen)."""
+        """Delete the clicked point (the curve stays), else the chosen curves (all of
+        them when several are chosen)."""
+        if self.delete_point():
+            return
         gone = set(self.picked or []) | ({self.sel} if self.sel is not None else set())
         if not gone:
             return

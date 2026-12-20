@@ -1924,9 +1924,11 @@ class SubdPanel(QWidget):
             return False
         vp = self.app.viewport
         if t == QEvent.MouseButtonPress:
-            if ((self.pick_kind == "pieces" and self.pick_shape == "rect"   # no SubD piece:
+            sk0 = getattr(self, "sketch_panel", None)
+            if ((self.pick_kind == "pieces" and self.pick_shape == "rect"   # no SubD piece
                  and not any(_state(g) is not None and not getattr(g, "hidden", False)
-                             for g in self.app.scene.groups))           # IngeTrazo's own box
+                             for g in self.app.scene.groups)            # nor sketch curve:
+                 and not (sk0 is not None and sk0.curves))              # IngeTrazo's own box
                     or ev.button() != Qt.LeftButton
                     or ev.modifiers() & Qt.AltModifier or self._live is not None
                     or getattr(getattr(vp, "active_tool", None), "name", "") != "Select"):
@@ -2108,7 +2110,17 @@ class SubdPanel(QWidget):
             return
         kind = self.pick_kind
         if kind == "pieces":
-            if self._marquee_pieces(shape, geom, m["mode"], to_px):
+            sk = getattr(self, "sketch_panel", None)
+            cids = (marquee.pick_curves(shape, geom, sk.curves, to_px)
+                    if sk is not None and sk.curves else [])
+            if cids or (m["mode"] == "replace" and sk is not None and sk.picked):
+                sk.set_picked(cids, m["mode"])      # sketch curves under it are taken too
+            if not any(_state(g) is not None or getattr(g, "mesh", None) is not None
+                       for g in self.app.scene.groups):
+                if not cids:
+                    self._say(T("Nothing selected"))
+                return
+            if self._marquee_pieces(shape, geom, m["mode"], to_px) or cids:
                 return
             kind = "faces"              # no whole piece: the faces of a SubD piece under it
             if not any(_state(g) is not None for g in self.app.scene.groups):

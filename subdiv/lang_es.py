@@ -999,4 +999,7 @@ ES = {
     'Brush size: {n} px (Ctrl + wheel, + / - or [ ] to change it)': 'Tamaño del pincel: {n} px (Ctrl + rueda, + / - o [ ] para cambiarlo)',
     'Scaling the curves (Alt: about the middle of the handles)': 'Escalando las curvas (Alt: alrededor del centro de los tiradores)',
     '{n} curves scaled': '{n} curvas escaladas',
+    'Point deleted ({n} left)': 'Punto eliminado (quedan {n})',
+    'Nothing selected': 'Nada seleccionado',
+    'Drag a point to move it, drag a selected curve to move it whole; click a curve to select it. Delete: the clicked point (in red), else the selected curve.': 'Arrastre un punto para moverlo, arrastre una curva elegida para moverla entera; haga clic en una curva para elegirla. Supr: el punto pulsado (en rojo), si no la curva elegida.',
 }

@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Delete on a clicked sketch point removes that point only (the curve stays); a curve left too short goes whole.
+- The selection box and the lasso with the Pieces filter also take the sketch curves under them (before, with no SubD piece in the model, IngeTrazo's own box ignored them).
 - Chosen sketch curves get the scale squares too (one per in-plane axis, one in the middle), about the middle of the curves (Alt: the handles' point); pieces made from them follow; the factor can be typed.
 - Brush size: Ctrl + mouse wheel, or + / - (the [ ] keys are awkward on an AZERTY keyboard; they still work), and the brush's tooltip says so.
 - Sketch: the blue box shows one field per value (width and height, radius and points, radius and sides); Tab goes to the next one (Shift+Tab back), the field it is on is blue, and a plain number typed goes in it (no more "24p" / "8s", which still work); Tab inside the typed field keeps the value and goes on, Enter applies them all.
