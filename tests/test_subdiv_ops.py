@@ -919,3 +919,39 @@ def test_extrude_each_face_along_its_own_normal():
     grow_faces(c, [("f", 0), ("f", 1)], 0.5, separate=True, each=True)
     assert len(c.faces) == n0 + 8                    # four walls for each face
     assert c.is_consistent()
+
+
+def _sheet_2x2():
+    V = [(x * 0.5, y * 0.5, 0.0) for y in range(3) for x in range(3)]
+    F = [(0, 1, 4, 3), (1, 2, 5, 4), (3, 4, 7, 6), (4, 5, 8, 7)]
+    return Cage(V, F)
+
+
+def _closed_and_turned_once(c):
+    seen = {}
+    for f in c.faces:
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]
+            assert (a, b) not in seen                     # each edge run once each way
+            seen[(a, b)] = True
+    return all((b, a) in seen for (a, b) in seen)
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_pulling_a_whole_open_sheet_makes_a_closed_volume(separate):
+    from subdiv import ops
+    c = _sheet_2x2()
+    ops.grow_faces(c, [("f", i) for i in range(4)], 0.3, separate=separate)
+    assert _closed_and_turned_once(c)
+    assert len(c.faces) == 4 + 8 + 4                     # top, walls, bottom
+    zs = sorted({round(p[2], 6) for p in c.verts})
+    assert zs[0] == 0.0 and abs(abs(zs[-1]) - 0.3) < 1e-9
+
+
+def test_part_of_a_sheet_is_still_pulled_without_a_bottom():
+    from subdiv import ops
+    c = _sheet_2x2()
+    n = len(c.faces)
+    ops.grow_faces(c, [("f", 0)], 0.3, separate=True)
+    assert len(c.faces) == n + 4                         # walls only, no bottom
+    assert not c.is_open_sheet([0])

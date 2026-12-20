@@ -678,6 +678,23 @@ class Cage:
                     boundary.append((a, b))
         dirs = self.region_directions(faces)
         on_border = {v for a, b in boundary for v in (a, b)}
+        # a whole open sheet (its contour is all open border): it becomes a closed volume,
+        # the sheet stays where it was as the bottom (turned over)
+        sheet = self.is_open_sheet(faces)
+        bottom = []
+        if sheet:
+            low = {v: (v if v in on_border else None) for fi in faces for v in self.faces[fi]}
+            for v in low:
+                if low[v] is None:
+                    low[v] = self._new_vert(tuple(self.verts[v]))
+            bottom = [tuple(low[v] for v in reversed(self.faces[fi])) for fi in faces]
+            for fi in faces:                              # the creases inside, kept below too
+                f = self.faces[fi]
+                for i in range(len(f)):
+                    a, b = f[i], f[(i + 1) % len(f)]
+                    sv = self.creases.get(ekey(a, b), 0.0)
+                    if sv > 0 and not (a in on_border and b in on_border):
+                        self.creases[ekey(low[a], low[b])] = sv
         new = {}
         for v, d in dirs.items():
             q = _add(self.verts[v], _mul(d, height))
@@ -693,7 +710,33 @@ class Cage:
                 self.creases[ekey(new[a], new[b])] = s
             self.faces.append((a, b, new[b], new[a]))
             self.colors.append(None)
+        for f in bottom:
+            self.faces.append(f)
+            self.colors.append(None)
         return list(new.values())
+
+    def is_open_sheet(self, faces: Sequence[int]) -> bool:
+        """True when the faces are a whole open sheet with one contour, like a disc: nothing
+        else touches them and their contour is open border (a lid, a piece made from a
+        curve). A tube (two contours) is not one."""
+        sel = set(faces)
+        if not sel:
+            return False
+        ef = self.edge_faces()
+        border = False
+        edges, verts = set(), set()
+        for fi in sel:
+            f = self.faces[fi]
+            verts.update(f)
+            for i in range(len(f)):
+                k = ekey(f[i], f[(i + 1) % len(f)])
+                edges.add(k)
+                fs = ef[k]
+                if any(g not in sel for g in fs):
+                    return False
+                if len(fs) == 1:
+                    border = True
+        return border and len(verts) - len(edges) + len(sel) == 1
 
     def inset_face(self, fi: int, amount: float, height: float = 0.0) -> list[int]:
         """Offset F: an inner copy of the face, ``amount`` (0..1) of the way to

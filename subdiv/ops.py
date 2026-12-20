@@ -329,6 +329,10 @@ def grow_faces(cage, sels, value, separate=False, each=False) -> Result:
             cage.extrude_faces([fi], value)
         return Result(("f", faces[0]), _T("{n} faces extruded each along its own normal",
                                           n=len(faces)))
+    if not separate and not each and cage.is_open_sheet(faces):
+        cage.extrude_faces(faces, value)     # a lone sheet pulled: a volume, as with a curve
+        return Result(("f", faces[0]), _T("Sheet of {n} faces pulled into a closed volume",
+                                          n=len(faces)))
     if separate:
         cage.extrude_faces(faces, value)
         sel = ("f", faces[0])

@@ -1004,4 +1004,5 @@ ES = {
     'Drag a point to move it, drag a selected curve to move it whole; click a curve to select it. Delete: the clicked point (in red), else the selected curve.': 'Arrastre un punto para moverlo, arrastre una curva elegida para moverla entera; haga clic en una curva para elegirla. Supr: el punto pulsado (en rojo), si no la curva elegida.',
     'Drawing on the SubD surface': 'Dibujando sobre la superficie SubD',
     'Most of it is off the SubD surface: drawn on its plane': 'La mayor parte queda fuera de la superficie SubD: dibujado en su plano',
+    'Sheet of {n} faces pulled into a closed volume': 'Lámina de {n} caras estirada en un volumen cerrado',
 }

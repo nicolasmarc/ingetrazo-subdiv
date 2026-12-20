@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Pulling or extruding a whole open sheet with one contour (a piece filled from a curve, a lid on its own) makes a closed volume, as extruding the curve does: the sheet stays as the bottom. A tube or part of a piece is pulled as before.
 - Sketch on the SubD surfaces: when the first click of a sketch tool lands on a SubD piece, the shape is drawn on it (laid on the surface as it is seen on screen, with points in between so it follows the curvature); the preview follows the surface; dragging a point of such a curve keeps it on the surface. The faces no longer light up under the mouse while a sketch tool is on.
 - Delete on a clicked sketch point removes that point only (the curve stays); a curve left too short goes whole.
 - The selection box and the lasso with the Pieces filter also take the sketch curves under them (before, with no SubD piece in the model, IngeTrazo's own box ignored them).
