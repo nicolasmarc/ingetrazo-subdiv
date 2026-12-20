@@ -997,4 +997,6 @@ FR = {
     'Type the value; Tab goes to the next one (size, points, sides), Enter applies, Esc cancels': 'Tapez la valeur ; Tab passe à la suivante (taille, points, côtés), Entrée applique, Échap annule',
     'Paint over what to pick. Its size: Ctrl + mouse wheel, or + / - (also [ and ]).': "Peignez sur ce qu'il faut prendre. Sa taille : Ctrl + molette, ou + / - (aussi [ et ]).",
     'Brush size: {n} px (Ctrl + wheel, + / - or [ ] to change it)': 'Taille du pinceau : {n} px (Ctrl + molette, + / - ou [ ] pour la changer)',
+    'Scaling the curves (Alt: about the middle of the handles)': "Mise à l'échelle des courbes (Alt : autour du centre des poignées)",
+    '{n} curves scaled': "{n} courbes mises à l'échelle",
 }

@@ -997,4 +997,6 @@ ES = {
     'Type the value; Tab goes to the next one (size, points, sides), Enter applies, Esc cancels': 'Escriba el valor; Tab pasa al siguiente (tamaño, puntos, lados), Intro aplica, Esc cancela',
     'Paint over what to pick. Its size: Ctrl + mouse wheel, or + / - (also [ and ]).': 'Pinte sobre lo que hay que tomar. Su tamaño: Ctrl + rueda del ratón, o + / - (también [ y ]).',
     'Brush size: {n} px (Ctrl + wheel, + / - or [ ] to change it)': 'Tamaño del pincel: {n} px (Ctrl + rueda, + / - o [ ] para cambiarlo)',
+    'Scaling the curves (Alt: about the middle of the handles)': 'Escalando las curvas (Alt: alrededor del centro de los tiradores)',
+    '{n} curves scaled': '{n} curvas escaladas',
 }

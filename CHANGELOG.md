@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Chosen sketch curves get the scale squares too (one per in-plane axis, one in the middle), about the middle of the curves (Alt: the handles' point); pieces made from them follow; the factor can be typed.
 - Brush size: Ctrl + mouse wheel, or + / - (the [ ] keys are awkward on an AZERTY keyboard; they still work), and the brush's tooltip says so.
 - Sketch: the blue box shows one field per value (width and height, radius and points, radius and sides); Tab goes to the next one (Shift+Tab back), the field it is on is blue, and a plain number typed goes in it (no more "24p" / "8s", which still work); Tab inside the typed field keeps the value and goes on, Enter applies them all.
 - Shift while dragging a sketch point keeps it on one axis of its plane (it did that for a whole curve only); Shift while dragging cage points freely keeps them on one axis of the handles.

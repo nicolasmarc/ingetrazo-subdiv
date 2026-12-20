@@ -4628,7 +4628,9 @@ class SubdPanel(QWidget):
         self._drag = None
         vp = self.app.viewport
         if d.get("curves"):
-            if d["started"] and abs(d.get("value", 0.0)) > 1e-12:
+            moved = (abs(d.get("value", 1.0) - 1.0) > 1e-9 if d["ckind"] == "scale"
+                     else abs(d.get("value", 0.0)) > 1e-12)
+            if d["started"] and moved:
                 self._curve_apply(d, d["value"])
             elif d["started"]:
                 self.sketch_panel.load()                    # nothing moved: as it was
@@ -4694,9 +4696,15 @@ class SubdPanel(QWidget):
                 for t in np.linspace(0, 2 * math.pi, self.RING_STEPS + 1)]
         xs, ys, _f = self.app.world_to_pixels(np.array(world + ring, dtype=float))
         pts = [QPointF(float(x), float(y)) for x, y in zip(xs, ys)]
+        squares = {"all": pts[0]}                # scale: in the sketch plane only
+        for i, k in ((iu, 1), (iv, 2)):
+            tip = pts[k]
+            if math.hypot(tip.x() - pts[0].x(), tip.y() - pts[0].y()) >= 20.0:
+                squares[i] = QPointF(pts[0].x() + (tip.x() - pts[0].x()) * self.SCALE_AT,
+                                     pts[0].y() + (tip.y() - pts[0].y()) * self.SCALE_AT)
         return {"c": c, "unit": unit, "axes": (iu, iv, inn), "centre": pts[0],
                 "tips": {iu: pts[1], iv: pts[2], inn: pts[3]},
-                "pull": (pts[4], pts[5]), "ring": pts[6:]}
+                "pull": (pts[4], pts[5]), "ring": pts[6:], "squares": squares}
 
     def _draw_curve_handles(self, painter) -> None:
         h = self._curve_handles()
@@ -4749,9 +4757,22 @@ class SubdPanel(QWidget):
                                                QPointF(base.x() + uy * 9.0, base.y() - ux * 9.0)]))
         if d is not None and d.get("ckind") == "pull" and d.get("started"):
             self._draw_curve_ghost(painter, d)
+        scaling = d.get("scale") if busy == "scale" else None
+        if busy in (None, "scale"):
+            for key, q in h["squares"].items():
+                if key == "all":
+                    continue                              # drawn as the middle square below
+                if scaling is not None and scaling != key:
+                    continue
+                size = 6.0 if scaling == key else 4.5
+                painter.setPen(QPen(QColor(255, 255, 255), 1.2))
+                painter.setBrush(QBrush(AXIS_COLOR[names[key]]))
+                painter.drawRect(QRectF(q.x() - size, q.y() - size, 2 * size, 2 * size))
+        size = 6.0 if scaling == "all" else 4.5     # the middle: scale every way
         painter.setPen(QPen(QColor(40, 40, 40), 1.2))
         painter.setBrush(QBrush(QColor(255, 255, 255)))
-        painter.drawEllipse(h["centre"], 4.0, 4.0)
+        painter.drawRect(QRectF(h["centre"].x() - size, h["centre"].y() - size,
+                                2 * size, 2 * size))
         painter.restore()
         self._draw_tags(painter, curves=True)
 
@@ -4783,8 +4804,15 @@ class SubdPanel(QWidget):
         if h is None:
             return False
         pos = ev.position()
-        kind, axis_i = None, None
-        for i, tip in h["tips"].items():
+        kind, axis_i, skey = None, None, None
+        best = None
+        for k, q in h["squares"].items():
+            dd = max(abs(pos.x() - q.x()), abs(pos.y() - q.y()))
+            if dd <= 7.0 and (best is None or dd < best[0]):
+                best = (dd, k)
+        if best is not None:
+            kind, skey = "scale", best[1]
+        for i, tip in ({} if kind else h["tips"]).items():
             if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 13.0:
                 kind, axis_i = "move", i
                 break
@@ -4820,16 +4848,32 @@ class SubdPanel(QWidget):
             "ids": [c["id"] for c in cs], "copy": kind != "pull" and bool(
                 ev.modifiers() & Qt.ControlModifier),
             "source": [json.loads(json.dumps(c)) for c in cs],
-            "rot": kind == "rot",
+            "rot": kind == "rot", "scale": skey, "centre_t": tuple(map(float, h["c"])),
         }
+        if kind == "scale":
+            self._drag["copy"] = False
+            self._drag["dir"] = (None if skey == "all"
+                                 else tuple(map(float, h["unit"][skey])))
         self._say({"move": T("Moving the curves"), "rot": T("Turning the curves"),
-                   "pull": T("Pulling the curves into a surface")}[kind])
+                   "pull": T("Pulling the curves into a surface"),
+                   "scale": T("Scaling the curves (Alt: about the middle of the handles)")}[kind])
         return True
 
     def _curve_transformed(self, src, d, value):
         """A copy of curve ``src`` moved or turned by ``value``."""
         c = json.loads(json.dumps(src))
-        if d["ckind"] == "move":
+        if d["ckind"] == "scale":
+            piv = np.asarray(d["pivot_t"], float)
+            ax = d["dir"]
+            f0 = float(value)
+
+            def f(P):
+                P = np.asarray(P, float)
+                if ax is None:
+                    return (piv + (P - piv) * f0).tolist()
+                a = np.asarray(ax, float)
+                return (P + np.outer((P - piv) @ a * (f0 - 1.0), a)).tolist()
+        elif d["ckind"] == "move":
             delta = np.asarray(d["dir"], float) * value
 
             def f(P):
@@ -4879,6 +4923,8 @@ class SubdPanel(QWidget):
         if not d["started"]:
             if math.hypot(pos.x() - d["press"][0], pos.y() - d["press"][1]) < 4.0:
                 return True
+            if d["ckind"] == "scale":
+                return self._curve_scale_start(ev, d)
             if d["ckind"] == "rot":
                 d["s0"] = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d["normal"])
                 d["total"] = 0.0
@@ -4890,7 +4936,17 @@ class SubdPanel(QWidget):
                 if d["s0"] is None:
                     return True
             d["started"] = True
-        if d["ckind"] == "rot":
+        if d["ckind"] == "scale":
+            cx, cy = d["cpx"]
+            if d["sdir"] is None:                    # every way: drag up / right to grow
+                r = d["r0"] + ((pos.x() - d["press"][0]) - (pos.y() - d["press"][1])) / math.sqrt(2.0)
+            else:
+                r = (pos.x() - cx) * d["sdir"][0] + (pos.y() - cy) * d["sdir"][1]
+            fct = max(0.01, r / d["r0"])
+            if ev.modifiers() & Qt.ControlModifier:
+                fct = max(0.05, round(fct / 0.05) * 0.05)    # Ctrl: steps of 5 %
+            d["value"] = fct
+        elif d["ckind"] == "rot":
             a = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d["normal"])
             if a is None:
                 return True
@@ -4907,7 +4963,7 @@ class SubdPanel(QWidget):
             d["value"] = s1 - d["s0"]
             d["delta"] = tuple(c * d["value"] for c in d["dir"])
         d["at"] = (pos.x(), pos.y())
-        if d["ckind"] in ("move", "rot"):
+        if d["ckind"] in ("move", "rot", "scale"):
             self._curve_show(d, d["value"])
             if not d["copy"]:
                 try:
@@ -4915,6 +4971,40 @@ class SubdPanel(QWidget):
                 except Exception:                                # noqa: BLE001
                     pass
         vp.update()
+        return True
+
+    def _curve_scale_start(self, ev, d) -> bool:
+        """First move of a curve scale: the pivot (the middle of the curves' box, Alt: the
+        handles' middle point) and how far the press was from it on screen."""
+        P = np.vstack([np.asarray(c["pts"], float).reshape(-1, 3) for c in d["source"]])
+        if ev.modifiers() & Qt.AltModifier:
+            piv = np.asarray(d["centre_t"], float)
+        else:
+            piv = (P.min(axis=0) + P.max(axis=0)) / 2.0
+        d["pivot_t"] = tuple(map(float, piv))
+        xs, ys, _f = self.app.world_to_pixels(np.array([piv], dtype=float))
+        cpx = (float(xs[0]), float(ys[0]))
+        d["cpx"] = cpx
+        px, py = d["press"]
+        if d["dir"] is None:
+            d["sdir"] = None
+            r0 = self.REACH_PX
+            d["size0"] = float(max(P.max(axis=0) - P.min(axis=0)))
+        else:
+            a = np.asarray(d["dir"], float)
+            tip = piv + a * self._world_len(piv, self.REACH_PX)
+            xs, ys, _f = self.app.world_to_pixels(np.array([tip], dtype=float))
+            ux, uy = float(xs[0]) - cpx[0], float(ys[0]) - cpx[1]
+            n = math.hypot(ux, uy) or 1.0
+            d["sdir"] = (ux / n, uy / n)
+            r0 = (px - cpx[0]) * ux / n + (py - cpx[1]) * uy / n
+            t = P @ a
+            d["size0"] = float(t.max() - t.min())
+        if abs(r0) < 3.0:
+            return True
+        d["r0"] = r0
+        d["value"] = 1.0
+        d["started"] = True
         return True
 
     def _curve_apply(self, d, value: float) -> None:
@@ -4937,13 +5027,14 @@ class SubdPanel(QWidget):
                 sk.picked = list(d["copy_ids"])
             sk._save()
             sk._fill_list()
-            what = {"move": T("{n} curves moved"), "rot": T("{n} curves turned")}[d["ckind"]]
+            what = {"move": T("{n} curves moved"), "rot": T("{n} curves turned"),
+                    "scale": T("{n} curves scaled")}[d["ckind"]]
             if d["copy"]:
                 what = T("{n} curves copied")
             self._say(what.replace("{n}", str(len(d["ids"]))))
         stack = getattr(vp.history, "undo_stack", [])
         self._tag = ({"drag": d, "cmd": stack[-1], "kind": "angle" if d["ckind"] == "rot"
-                      else "length"} if stack and not getattr(vp.history, "last_error", None)
+                      else "scale" if d["ckind"] == "scale" else "length"} if stack and not getattr(vp.history, "last_error", None)
                      else None)
         vp.update()
 
@@ -5100,6 +5191,9 @@ class SubdPanel(QWidget):
         for tip in list(h["tips"].values()) + [h["pull"][1]]:
             if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 15.0:
                 return True
+        if any(max(abs(pos.x() - q.x()), abs(pos.y() - q.y())) <= 7.0
+               for q in h["squares"].values()):
+            return True
         return any(math.hypot(pos.x() - q.x(), pos.y() - q.y()) <= 7.0 for q in h["ring"])
 
     def handle_under(self, pos) -> bool:
@@ -5270,7 +5364,7 @@ class SubdPanel(QWidget):
 
     @staticmethod
     def _kind_of(d) -> str:
-        return "scale" if d.get("scale") else "angle" if d.get("rot") else "length"
+        return "scale" if d.get("scale") is not None else "angle" if d.get("rot") else "length"
 
     def _commit_many(self, d, cage, value: float) -> None:
         """Several pieces moved, turned or copied together: every piece gets the same
@@ -5418,8 +5512,9 @@ class SubdPanel(QWidget):
         parser = None
         if t["kind"] == "scale":
             dd = t["drag"]
-            size = dd.get("size0") or subdiv_ops.extent(dd["base"], dd["vset"],
-                                                         dd.get("scale_axis"))
+            size = dd.get("size0") or (subdiv_ops.extent(dd["base"], dd["vset"],
+                                                          dd.get("scale_axis"))
+                                       if "base" in dd else 0.0)
             parser = (lambda text, _s=size: valuetag.parse_scale(text, _s))
         ed = valuetag.make_editor(vp, t["kind"], t["drag"]["value"], first, done,
                                   parser=parser)
