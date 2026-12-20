@@ -1071,7 +1071,8 @@ class SketchPanel(QWidget):
         g = pn.active_group()
         if recipe is not None and g is not None:            # it follows its curves
             from . import group as subdiv_group
-            g.ext[subdiv_group.KEY]["link"] = self._link_of(g, recipe, [])
+            from .panel import _state
+            g.ext[subdiv_group.KEY]["link"] = self._link_of(_state(g)[0], recipe)
         pn._clear_sel()
         pn._say(T("SubD made from the curve — click a point, edge or face of the cage"))
         pn._sync()
@@ -1273,26 +1274,26 @@ class SketchPanel(QWidget):
         return {"make": self._build_make, "loft": self._build_loft, "sweep": self._build_sweep,
                 "block": self._build_block, "revolve": self._build_revolve}[op](cs, p)
 
-    def follow_links(self) -> None:
-        """A sketch curve changed: the SubD pieces made from it are made again from the
-        curve as it is now. Edits made on the piece since are kept (each point keeps its
-        own move) as long as its cage still has the faces it was made with; a piece whose
-        faces changed (an extrusion on it, a deletion...) no longer follows."""
+    def _link_plan(self):
+        """For each SubD piece made from curves that changed: ``(group, cage, link, curves)``
+        with the cage it should have now, or ``(group, None, message, None)`` when it can no
+        longer follow (its faces changed)."""
         from .panel import _state
         from . import group as subdiv_group
-        pn = self.panel
         by_id = {c["id"]: c for c in self.curves}
+        out = []
         for g in list(self.app.scene.groups):
-            st = _state(g)
             link = ((getattr(g, "ext", None) or {}).get(subdiv_group.KEY) or {}).get("link")
-            if st is None or not link:
+            st = _state(g) if link else None
+            if st is None:
                 continue
             cs = [by_id.get(i) for i in link["ids"]]
             if any(c is None for c in cs):
                 continue
             now = {str(c["id"]): c["pts"] for c in cs}
-            if all(np.allclose(np.asarray(now[k], float), np.asarray(v, float))
-                   and len(now[k]) == len(v) for k, v in link["src"].items() if k in now):
+            if all(len(now[k]) == len(v) and np.allclose(np.asarray(now[k], float),
+                                                         np.asarray(v, float))
+                   for k, v in link["src"].items() if k in now):
                 continue                                         # not this piece's curves
             try:
                 built = self._build(link["op"], cs[:1] if link["op"] == "revolve" else cs,
@@ -1300,38 +1301,83 @@ class SketchPanel(QWidget):
             except Exception:                                    # noqa: BLE001
                 continue
             if isinstance(built, str):
-                pn._say(built)
                 continue
-            cage, levels, lines = st
+            cage = st[0]
             gen = np.asarray(link["gen"], float)
             mine = {frozenset(f) for f in cage.faces}
             made = {frozenset(f) for f in link["faces"]}
             new_made = {frozenset(f) for f in built.faces}
-            untouched = (mine == made and len(cage.verts) == len(gen)
-                         and np.allclose(np.asarray(cage.verts, float), gen, atol=1e-9))
-            if untouched:
-                out = built
+            if (mine == made and len(cage.verts) == len(gen)
+                    and np.allclose(np.asarray(cage.verts, float), gen, atol=1e-9)):
+                out.append((g, built, link, cs))                 # untouched: made again
             elif mine == made and new_made == made and len(built.verts) == len(gen):
-                out = cage.copy()                               # keep the piece's own edits
+                res = cage.copy()                                # keep the piece's own edits
                 delta = np.asarray(built.verts, float) - gen
                 for i, dv in enumerate(delta):
-                    q = out.verts[i]
-                    out.verts[i] = (q[0] + dv[0], q[1] + dv[1], q[2] + dv[2])
+                    q = res.verts[i]
+                    res.verts[i] = (q[0] + dv[0], q[1] + dv[1], q[2] + dv[2])
+                out.append((g, res, link, cs))
             else:
-                ext = g.ext[subdiv_group.KEY]
-                ext.pop("link", None)
-                pn._say(T("{name} no longer follows its curve: its faces were changed",
-                          name=g.name))
-                continue
-            uid = g.uid
-            pn._commit(g, out, levels, lines)
-            ng = next((x for x in self.app.scene.groups if x.uid == uid and _state(x)), None)
-            if ng is not None:
-                ng.ext[subdiv_group.KEY]["link"] = self._link_of(ng, link, cs)
+                out.append((g, None, T("{name} no longer follows its curve: its faces were "
+                                       "changed", name=g.name), None))
+        return out
 
-    def _link_of(self, g, link, cs) -> dict:
-        from .panel import _state
-        cage = _state(g)[0]
+    def link_ghosts(self) -> None:
+        """While a curve is dragged: the pieces made from it, as they will be, drawn light."""
+        ghosts = []
+        for _g, cage, _l, _c in self._link_plan():
+            if cage is None:
+                continue
+            try:
+                verts, faces = cage.smooth(1 if len(cage.faces) > 150 else 2)
+            except Exception:                                    # noqa: BLE001
+                continue
+            ghosts.append((verts, {(min(f[i], f[(i + 1) % len(f)]),
+                                    max(f[i], f[(i + 1) % len(f)]))
+                                   for f in faces for i in range(len(f))}))
+        self._ghosts = ghosts
+
+    def follow_links(self) -> None:
+        """A sketch curve changed: the SubD pieces made from it are made again from the
+        curve as it is now, in the same undo step as the curve. Edits made on the piece
+        since are kept (each point keeps its own move) as long as its cage still has the
+        faces it was made with; a piece whose faces changed no longer follows."""
+        from .panel import _state, Group, Mesh, _ReplaceGroups
+        from PySide6.QtGui import QVector3D
+        from . import group as subdiv_group
+        from . import host as _host
+        self._ghosts = []
+        pn = self.panel
+        vp = self.app.viewport
+        olds, news = [], []
+        for g, cage, link, cs in self._link_plan():
+            if cage is None:
+                g.ext[subdiv_group.KEY].pop("link", None)
+                pn._say(link)
+                continue
+            _c, levels, lines = _state(g)
+            new = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D,
+                                           name=g.name, lines=lines)
+            subdiv_group.carry_over(g, new)
+            new.ext[subdiv_group.KEY]["link"] = self._link_of(cage, link)
+            olds.append(g)
+            news.append(new)
+        if not news:
+            return
+        stack = getattr(vp.history, "undo_stack", [])
+        top = stack[-1] if stack else None
+        if top is not None and _host.can_amend() and _host.amend_last(top, _ReplaceGroups(olds, news)):
+            pass                                  # one Undo takes the curve and the pieces
+        else:
+            vp.history.execute(_ReplaceGroups(olds, news))
+        notify = getattr(vp, "notify_scene_changed", None)
+        if callable(notify):
+            notify()
+        vp.update()
+
+    def _link_of(self, cage, link) -> dict:
+        """What a piece made from curves remembers: how it was made, the curves as they
+        were, and the cage it was given then (its points and faces)."""
         return {"op": link["op"], "ids": list(link["ids"]), "p": link["p"],
                 "src": {str(c["id"]): [list(map(float, q)) for q in c["pts"]]
                         for c in self.curves if c["id"] in link["ids"]},
@@ -1868,6 +1914,10 @@ class SketchPanel(QWidget):
             else:
                 c["pts"][d["i"]] = [float(x) for x in w]
         d["moved"] = True
+        try:
+            self.link_ghosts()                       # the pieces made from it, live
+        except Exception:                                        # noqa: BLE001
+            self._ghosts = []
         vp.update()
         return True
 
@@ -2106,6 +2156,11 @@ class SketchPanel(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         if self.preview:
             self._draw_preview(painter)
+        for ghost in (getattr(self, "_ghosts", None) or []):
+            if self._drag is None and not getattr(self.panel, "_drag", None):
+                self._ghosts = []
+                break
+            self.panel._draw_ghost(painter, ghost)
         total = sum(len(c["pts"]) for c in self.curves)
         for c in self.curves:
             self._draw_curve(painter, c, c["id"] == self.sel or c["id"] in self.picked, total < 600)

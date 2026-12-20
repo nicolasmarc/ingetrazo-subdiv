@@ -1936,6 +1936,9 @@ class SubdPanel(QWidget):
             pos = ev.position()
             if self.handle_under(pos) or self.tag_hit(pos):
                 return False
+            if (sk is not None and sk.curves and not ev.modifiers()
+                    and sk._hit_curve(pos.x(), pos.y()) is not None):
+                return False                           # a sketch point or line: drag it
             mods = ev.modifiers()
             mode = ("remove" if mods & Qt.ControlModifier else
                     "add" if mods & Qt.ShiftModifier else "replace")
@@ -4886,6 +4889,11 @@ class SubdPanel(QWidget):
         d["at"] = (pos.x(), pos.y())
         if d["ckind"] in ("move", "rot"):
             self._curve_show(d, d["value"])
+            if not d["copy"]:
+                try:
+                    self.sketch_panel.link_ghosts()      # the pieces made from them, live
+                except Exception:                                # noqa: BLE001
+                    pass
         vp.update()
         return True
 
@@ -5526,6 +5534,12 @@ class _DragFilter(QObject):
                 if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
                     return rp.drag_end()
             if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                pos = ev.position()
+                if (sk is not None and sk.curves and not ev.modifiers()
+                        and not self.panel.handle_under(pos)):
+                    hit = sk._hit_curve(pos.x(), pos.y())
+                    if hit is not None and hit[1] is not None and sk.passive_press(ev):
+                        return True                    # a sketch point wins over the cage
                 if self.panel.mouse_press(ev):
                     return True
                 if sk is not None and sk.passive_press(ev):
