@@ -402,7 +402,7 @@ class SketchPanel(QWidget):
         # the icons of the operations go to the floating sketch palette (see panel._make_ribbons)
         self.edit_buttons = self._icon_buttons(("offset", "mirror", "fillet", "chamfer", "cut_point",
                                                 "cut_plane", "cut_cross", "weld", "project",
-                                                "import", "delete"))
+                                                "import"))     # Delete: the Del key
         self.make_buttons = self._icon_buttons(("fill", "loft", "sweep", "revolve", "block"))
         self.units_changed()
         self._sync_ui()
