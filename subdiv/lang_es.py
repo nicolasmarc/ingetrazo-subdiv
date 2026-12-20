@@ -1034,4 +1034,7 @@ ES = {
     'The chosen curves become smooth curves through that many control points, evenly spread (a curve taken from a piece is light to edit then). Live preview while you type.': 'Las curvas elegidas pasan a ser curvas suaves que pasan por ese número de puntos de control, repartidos con regularidad (una curva sacada de una pieza es entonces ligera de editar). Vista previa en directo al escribir.',
     'Control points': 'Puntos de control',
     '{n} curves now have {k} control points': '{n} curvas tienen ahora {k} puntos de control',
+    'Copied {n} curves of the piece: Ctrl+V pastes them as sketch curves': '{n} curvas de la pieza copiadas: Ctrl+V las pega como curvas de boceto',
+    'Copied {n} sketch curves: Ctrl+V pastes a copy': '{n} curvas de boceto copiadas: Ctrl+V pega una copia',
+    'Pasted {n} sketch curves (chosen)': '{n} curvas de boceto pegadas (elegidas)',
 }

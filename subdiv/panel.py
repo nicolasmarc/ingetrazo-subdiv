@@ -1062,6 +1062,34 @@ class SubdPanel(QWidget):
         if not edges:
             self._say(T("Select edges (double-click: a loop) or faces first"))
             return
+        made = self._curves_of_edges(cage, levels, edges)
+        self._add_sketch_curves(made, T("{n} sketch curves taken from the piece (chosen)",
+                                        n=len(made)))
+        self._clear_sel()
+
+    def _add_sketch_curves(self, made, message) -> None:
+        """Put ready curves (dicts, any ids) in the sketch, chosen, with ids of their own."""
+        if not made:
+            return
+        from . import sketch as _sketch
+        sk = self.sketch_panel
+        out = []
+        for c in made:
+            c = json.loads(json.dumps(c))
+            c["id"] = _sketch.next_id(sk.curves + out)
+            c.pop("hidden", None)
+            out.append(c)
+        sk.curves = list(sk.curves) + out
+        sk.picked = [c["id"] for c in out]
+        sk.sel = out[-1]["id"]
+        sk.sel_pt = None
+        sk._fill_list()
+        sk._save()
+        self._say(message)
+        self.app.viewport.update()
+
+    def _curves_of_edges(self, cage, levels, edges) -> list:
+        """Sketch curves (dicts) along cage edges on the smooth surface: one per chain."""
         lv = max(1, min(3, int(levels)))
         if len(cage.faces) * 4 ** lv > 400000:
             lv = max(1, lv - 1)
@@ -1090,16 +1118,40 @@ class SubdPanel(QWidget):
                                   name=f'{T("SubD curve")} {cid}')
             c["skin"] = {"how": {"dir": [0.0, 0.0, -1.0]}}
             made.append(c)
+        return made
+
+    _curve_clip = None
+    _last_copy = None
+
+    def copy_curves(self) -> bool:
+        """Ctrl+C: the selected SubD edges as curves, or the chosen sketch curves."""
+        g = self.active_group()
+        sels = self._sels()
+        edges = {ekey(x[1], x[2]) for x in sels if x and x[0] == "e"}
+        if g is not None and edges:
+            cage, levels, _l = _state(g)
+            made = self._curves_of_edges(cage, levels, edges)
+            what = T("Copied {n} curves of the piece: Ctrl+V pastes them as sketch curves",
+                     n=len(made))
+        else:
+            sk = self.sketch_panel
+            made = [json.loads(json.dumps(c)) for c in sk._chosen()]
+            what = T("Copied {n} sketch curves: Ctrl+V pastes a copy", n=len(made))
         if not made:
-            return
-        sk.curves = list(sk.curves) + made
-        sk.picked = [c["id"] for c in made]
-        sk.sel = made[-1]["id"]
-        sk._fill_list()
-        sk._save()
+            return False
+        self._curve_clip = made
+        self._last_copy = "curves"
+        self._clip_owner = True
+        self._say(what)
+        return True
+
+    def paste_curves(self) -> bool:
+        if not self._curve_clip:
+            return False
+        self._add_sketch_curves(self._curve_clip, T("Pasted {n} sketch curves (chosen)",
+                                                   n=len(self._curve_clip)))
         self._clear_sel()
-        self._say(T("{n} sketch curves taken from the piece (chosen)", n=len(made)))
-        self.app.viewport.update()
+        return True
 
     def _on_subd(self, x, y) -> bool:
         """Is a SubD body (any of its parts: tiles, the rest of a work zone) under the
@@ -5994,9 +6046,24 @@ class _DragFilter(QObject):
                     if self.panel._has_face_sel():
                         if t == QEvent.KeyPress:
                             self.panel.copy_faces()
+                            self.panel._last_copy = "faces"
+                        ev.accept()
+                        return True
+                    sk0 = getattr(self.panel, "sketch_panel", None)
+                    if (any(x and x[0] == "e" for x in self.panel._sels())
+                            or (sk0 is not None and sk0._chosen()
+                                and not self.panel.app.viewport.scene.selection)):
+                        if t == QEvent.KeyPress:          # edges, or sketch curves: curves
+                            self.panel.copy_curves()
                         ev.accept()
                         return True
                     self.panel._clip_owner = False
+                elif (ev.key() == Qt.Key_V and self.panel._last_copy == "curves"
+                      and self.panel._curve_clip and self.panel._has_clip_focus()):
+                    if t == QEvent.KeyPress:
+                        self.panel.paste_curves()
+                    ev.accept()
+                    return True
                 elif ev.key() == Qt.Key_V and self.panel._clip and self.panel._has_clip_focus():
                     if t == QEvent.KeyPress:
                         self.panel.paste_faces()
