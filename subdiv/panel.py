@@ -5582,6 +5582,13 @@ class _DragFilter(QObject):
                         self.panel.delete_item(self.panel.sel)
                     ev.accept()
                     return True
+                sk = getattr(self.panel, "sketch_panel", None)
+                if (sk is not None and sk.curves and (sk.sel is not None or sk.picked)
+                        and not vp.scene.selection and sk.tool in (None, "edit")):
+                    if t == QEvent.KeyPress:                 # Supr: the sketch curves chosen
+                        sk.delete_selected()
+                    ev.accept()
+                    return True
             if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
                     ev.modifiers() & Qt.ControlModifier and not ev.modifiers() & Qt.ShiftModifier:
                 if ev.key() == Qt.Key_C:

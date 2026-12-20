@@ -993,4 +993,5 @@ FR = {
     '{name} no longer follows its curve: its faces were changed': '{name} ne suit plus sa courbe : ses faces ont été modifiées',
     'The axis line is gone': "La ligne d'axe n'existe plus",
     'Select closed curves on at least two of the Top, Side and Front planes (Ctrl-click in the list).': 'Sélectionnez des courbes fermées sur au moins deux des plans Dessus, Côté et Face (Ctrl+clic dans la liste).',
+    '{n} curve(s) deleted': '{n} courbe(s) supprimée(s)',
 }

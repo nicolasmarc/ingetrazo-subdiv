@@ -807,10 +807,14 @@ class SketchPanel(QWidget):
         return len(added)
 
     def delete_selected(self) -> None:
-        if self.sel is None:
+        """Delete the chosen curves (all of them when several are chosen)."""
+        gone = set(self.picked or []) | ({self.sel} if self.sel is not None else set())
+        if not gone:
             return
-        self.curves = [c for c in self.curves if c["id"] != self.sel]
+        self.curves = [c for c in self.curves if c["id"] not in gone]
         self.sel = self.sel_pt = None
+        self.picked = []
+        self.panel._say(T("{n} curve(s) deleted", n=len(gone)))
         self._fill_list()
         self._save()
         self.app.viewport.update()
@@ -1686,7 +1690,8 @@ class SketchPanel(QWidget):
                 self.finish()
             ev.accept()
             return True
-        if k in (Qt.Key_Delete, Qt.Key_Backspace) and self.sel is not None and self.tool == "edit":
+        if k in (Qt.Key_Delete, Qt.Key_Backspace) and (self.sel is not None or self.picked) \
+                and self.tool in ("edit", None):
             if press:
                 self.delete_selected()
             ev.accept()
