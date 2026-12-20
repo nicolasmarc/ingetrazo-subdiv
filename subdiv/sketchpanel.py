@@ -639,6 +639,12 @@ class SketchPanel(QWidget):
         self._sync_ui()
 
     _skin_off = None          # drawing on a SubD surface: the plane through the first click
+    _lay = False              # the shape being drawn goes on the SubD surface
+    wpts: list = []           # Line / Spline: the clicked points in the world, and how each
+    wkinds: list = []         # was found: "snap" (a point or edge), "skin", "plane"
+    cursor_w = None
+    cursor_kind = None
+    _fcache = None
 
     def _plane(self):
         view = self.view.currentData() or "top"
@@ -682,6 +688,80 @@ class SketchPanel(QWidget):
         d = d / (np.linalg.norm(d) or 1.0)
         t = self._front_t(self._skins() if skins is None else skins, o, d)
         return None if t is None else o + t * d
+
+    def _features(self):
+        """Points and segments the sketch tools catch: on the SubD pieces the smooth
+        surface's points over the cage points, the curves of the cage edges on it (open
+        borders included) and their middles; the model's points and edges; the sketch."""
+        from .panel import _state
+        key = [getattr(self.app.scene, "version", 0), len(self.curves),
+               sum(len(c["pts"]) for c in self.curves), len(self.pts)]
+        groups = []
+        for g in self.app.scene.groups:
+            st = _state(g)
+            if st is None or getattr(g, "hidden", False):
+                continue
+            groups.append(g)
+            key.append((g.uid, len(st[0].verts), hash(tuple(st[0].verts[:50]))))
+        key = tuple(key)
+        if self._fcache is not None and self._fcache[0] == key:
+            return self._fcache[1]
+        P, A, B = [], [], []
+        for g in groups:
+            try:
+                sk = self.panel._skin_of(g)
+            except Exception:                                    # noqa: BLE001
+                continue
+            nc = len(_state(g)[0].verts)
+            V = sk.verts
+            P.append(V[:nc])
+            chains = list(sk.curves.values())
+            mids = [V[ch[len(ch) // 2]] for ch in chains if len(ch) >= 3]
+            if mids:
+                P.append(np.array(mids))
+            for ch in chains[:20000]:
+                ch = np.asarray(ch, dtype=np.int64)
+                if len(ch) >= 2:
+                    A.append(V[ch[:-1]])
+                    B.append(V[ch[1:]])
+        mv = getattr(self.panel, "move_panel", None)
+        if mv is not None:
+            try:
+                mP, mA, mB, _tr = mv._candidates(only_active=False, keep_selection=True,
+                                                 cages=False)
+                P.append(mP)
+                A.append(mA)
+                B.append(mB)
+            except Exception:                                    # noqa: BLE001
+                pass
+        try:
+            P.append(np.asarray(self._candidates(), dtype=float).reshape(-1, 3))
+        except Exception:                                        # noqa: BLE001
+            pass
+        if self.wpts:
+            P.append(np.asarray(self.wpts, dtype=float).reshape(-1, 3))
+        cat = lambda L: (np.vstack([x for x in L if len(x)]) if any(len(x) for x in L)
+                         else np.zeros((0, 3)))
+        out = (cat(P), cat(A), cat(B), np.zeros((0, 3, 3)))
+        self._fcache = (key, out)
+        return out
+
+    def _pick_w(self, x, y):
+        """What the cursor is on: (world point, kind) with kind "snap" (a point, a middle
+        or an edge of a piece, of the model or of the sketch), "skin" (the smooth surface
+        of a SubD piece) or None (nothing: the working plane is used)."""
+        mv = getattr(self.panel, "move_panel", None)
+        if mv is not None:
+            try:
+                hit = mv.snap_in(self._features(), x, y)
+            except Exception:                                    # noqa: BLE001
+                hit = None
+            if hit is not None:
+                return np.asarray(hit[0], dtype=float), "snap"
+        w = self._skin_at_pixel(x, y)
+        if w is not None:
+            return w, "skin"
+        return None, None
 
     def _skin_view(self):
         """How the camera sees now, to lay points on the surface as they look on screen:
@@ -1631,16 +1711,22 @@ class SketchPanel(QWidget):
 
     def _point_at(self, ev, shift=False):
         pos = ev.position()
-        uv = self._hit_uv(pos.x(), pos.y())
-        if uv is None:
-            return None, False
         view, off = self._plane()
-        snap = sketch.snap_point(None, self._candidates(), self.app.world_to_pixels,
-                                 (pos.x(), pos.y()))
-        if snap is not None:
-            return tuple(sketch.to_plane(view, [snap])[0]), True
+        w, kind = self._pick_w(pos.x(), pos.y())
+        if kind == "snap":
+            self.cursor_w, self.cursor_kind = w, "snap"
+            return tuple(sketch.to_plane(view, [w])[0]), True
+        uv = self._hit_uv(pos.x(), pos.y())
+        if kind == "skin" and self.tool in ("poly", "spline"):
+            self.cursor_w, self.cursor_kind = w, "skin"
+            return (tuple(sketch.to_plane(view, [w])[0]) if uv is None else uv), False
+        if uv is None:
+            self.cursor_w, self.cursor_kind = None, None
+            return None, False
         if shift and self.pts:
             uv = sketch.ortho(self.pts[-1], uv)
+        self.cursor_w = np.asarray(sketch.to_world(view, off, [uv])[0], dtype=float)
+        self.cursor_kind = "plane"
         return uv, False
 
     # ---- mouse and keys (called by the panel's event filter) --------------------------
@@ -1668,13 +1754,18 @@ class SketchPanel(QWidget):
             self._drop_point(ev)
             return True
         if not self.pts:                         # first click on a SubD piece: draw on it
-            self._skin_off = None
+            self._skin_off, self._lay = None, False
+            self.wpts, self.wkinds = [], []
+            self._fcache = None
             pos = ev.position()
-            hit = self._skin_at_pixel(pos.x(), pos.y())
-            if hit is not None:
+            hit, kind = self._pick_w(pos.x(), pos.y())
+            if hit is not None:                  # the plane goes through what was caught
                 view = self.view.currentData() or "top"
                 self._skin_off = float(hit[sketch.plane_axes(view)[2]])
-                self.panel._say(T("Drawing on the SubD surface"))
+                if kind == "skin":
+                    self._lay = True
+                    if self.tool not in ("poly", "spline"):
+                        self.panel._say(T("Drawing on the SubD surface"))
         uv, snapped = self._point_at(ev, bool(ev.modifiers() & Qt.ShiftModifier))
         if uv is None:
             return True
@@ -1683,12 +1774,21 @@ class SketchPanel(QWidget):
             if dbl:
                 self.finish()
                 return True
+            w = self.cursor_w
+            if (len(self.pts) >= 3 and w is not None and len(self.wpts) == len(self.pts)
+                    and np.linalg.norm(np.asarray(w) - np.asarray(self.wpts[0])) < 1e-9):
+                self.finish(closed=True)
+                return True
             if len(self.pts) >= 3 and math.hypot(uv[0] - self.pts[0][0], uv[1] - self.pts[0][1]) < 1e-9:
                 self.finish(closed=True)
                 return True
-            if self.pts and uv == self.pts[-1]:
+            if self.pts and uv == self.pts[-1] and (w is None or not self.wpts or np.linalg.norm(
+                    np.asarray(w) - np.asarray(self.wpts[-1])) < 1e-9):
                 return True
             self.pts.append(uv)
+            if w is not None and len(self.wpts) == len(self.pts) - 1:
+                self.wpts.append([float(x) for x in w])
+                self.wkinds.append(self.cursor_kind or "plane")
         else:
             self.pts.append(uv)
             if len(self.pts) >= STEPS[self.tool]:
@@ -1854,6 +1954,15 @@ class SketchPanel(QWidget):
             toward = self.cursor if self.cursor is not None else start
             if t in ("poly", "spline"):
                 p = sketchvalues.point_at(start, toward, sizes[0])
+                if self.wpts and len(self.wpts) == len(self.pts):
+                    a = np.asarray(self.wpts[-1], dtype=float)
+                    b = (np.asarray(self.cursor_w, dtype=float) if self.cursor_w is not None
+                         else np.asarray(sketch.to_world(*self._plane(), [p])[0], dtype=float))
+                    d = b - a
+                    n = float(np.linalg.norm(d))
+                    if n > 1e-12:
+                        self.wpts.append((a + d / n * float(sizes[0])).tolist())
+                        self.wkinds.append("plane")
                 self.pts.append(p)
                 self.cursor = p
             elif t in sketchvalues.TWO_SIZES:
@@ -1942,6 +2051,7 @@ class SketchPanel(QWidget):
             if press:
                 if self.pts:
                     self.pts = []
+                    self.wpts, self.wkinds = [], []
                     self._skin_off = None
                 else:
                     self.choose(None)
@@ -2037,8 +2147,67 @@ class SketchPanel(QWidget):
         self.panel._say(T("Point dropped on: {what}", what=T(what or "the working plane")))
         self.app.viewport.update()
 
+    def _world_line(self, W, kinds, closed, how, skins):
+        """The points of a Line through the clicked points W: a stretch that starts or ends
+        on the SubD surface (not on a caught point or edge) is laid on it; between caught
+        points, and off the pieces, it runs straight. Returns (points, laid on skin)."""
+        W = [np.asarray(p, dtype=float) for p in W]
+        ks = list(kinds)
+        if closed:
+            W, ks = W + [W[0]], ks + [ks[0]]
+        out, laid = [W[0]], False
+        for i in range(len(W) - 1):
+            a, b = W[i], W[i + 1]
+            if skins and how is not None and "skin" in (ks[i], ks[i + 1]):
+                D = self._dense(np.array([a, b]), False)
+                mid = D[1:-1]
+                if len(mid):
+                    Q = self._onto_skin(mid, how, skins)
+                    ok = ~np.isnan(Q).any(axis=1)
+                    if ok.sum() * 2 >= len(Q):
+                        out += [q for q in Q[ok]]
+                        laid = True
+                    else:
+                        out += list(mid)
+            out.append(b)
+        if closed:
+            out = out[:-1]
+        return np.array(out), laid
+
+    def _finish_world(self, closed) -> bool:
+        """Line / Spline through the points as they were caught in the world."""
+        if len(self.wpts) != len(self.pts) or len(self.wpts) < 2:
+            return False
+        if all(k == "plane" for k in self.wkinds):
+            return False                         # all on the working plane: as before
+        view, off = self._plane()
+        W = np.asarray(self.wpts, dtype=float)
+        skins = self._skins() if "skin" in self.wkinds else []
+        how = self._skin_view() if skins else None
+        cid = sketch.next_id(self.curves)
+        if self.tool == "spline" and len(W) >= 3:
+            pts = sketch.spline_pts(W, PER_SPAN, closed)
+            c = sketch.new_curve(cid, "spline", view, off, pts, closed,
+                                 name=f'{T(NAMES["spline"])} {cid}')
+            c["ctrl"] = [[float(x) for x in p] for p in W]
+            if skins and how is not None and self.wkinds.count("skin") * 2 >= len(W):
+                self._lay_on_skin(c, how)
+        else:
+            pts, laid = self._world_line(W, self.wkinds, closed, how, skins)
+            c = sketch.new_curve(cid, "poly", view, off, pts, closed,
+                                 name=f'{T(NAMES["poly"])} {cid}')
+            if laid:
+                c["skin"] = {"how": {k: list(map(float, v)) for k, v in how.items()}}
+        self.curves = list(self.curves) + [c]
+        self.sel, self.sel_pt = cid, None
+        self._fill_list()
+        self._save()
+        return True
+
     def finish(self, closed=False) -> None:
-        if len(self.pts) >= 2:
+        if len(self.pts) >= 2 and self._finish_world(closed):
+            pass
+        elif len(self.pts) >= 2:
             if self.tool == "spline" and len(self.pts) >= 3:
                 view, off = self._plane()
                 ctrl = sketch.to_world(view, off, self.pts)
@@ -2055,11 +2224,12 @@ class SketchPanel(QWidget):
             else:
                 self._add("poly", np.array(self.pts), closed)
         self.pts = []
-        self._skin_off = None
+        self.wpts, self.wkinds = [], []
+        self._skin_off, self._lay = None, False
         self.app.viewport.update()
 
     def _skin_finish(self, c) -> None:
-        if self._skin_off is None:
+        if self._skin_off is None or not self._lay:
             return
         if not self._lay_on_skin(c):
             self.panel._say(T("Most of it is off the SubD surface: drawn on its plane"))
@@ -2071,7 +2241,7 @@ class SketchPanel(QWidget):
         try:
             self._make_shape_now(p, t)
         finally:
-            self._skin_off = None
+            self._skin_off, self._lay = None, False
 
     def _make_shape_now(self, p, t) -> None:
         self._last = None
@@ -2472,7 +2642,9 @@ class SketchPanel(QWidget):
             self._draw_progress(painter)
         if self.tool is not None and self.cursor is not None and self.snapped:
             view, off = self._plane()
-            px, py, fr = self.app.world_to_pixels(sketch.to_world(view, off, [self.cursor]))
+            at = ([self.cursor_w] if self.cursor_w is not None and self.cursor_kind == "snap"
+                  else sketch.to_world(view, off, [self.cursor]))
+            px, py, fr = self.app.world_to_pixels(np.asarray(at, dtype=float))
             if bool(np.all(fr)):
                 painter.setPen(QPen(ORANGE, 1.5))
                 painter.setBrush(Qt.NoBrush)
@@ -2557,7 +2729,44 @@ class SketchPanel(QWidget):
                     painter.setBrush(QColor(200, 30, 30) if big else (ORANGE if selected else BLUE))
                     painter.drawEllipse(QPointF(float(x), float(y)), 5.0 if big else r, 5.0 if big else r)
 
+    def _draw_progress_world(self, painter) -> bool:
+        if self.tool not in ("poly", "spline") or len(self.wpts) != len(self.pts) or not self.wpts:
+            return False
+        W = list(self.wpts)
+        ks = list(self.wkinds)
+        if self.cursor_w is not None:
+            W.append(list(self.cursor_w))
+            ks.append(self.cursor_kind or "plane")
+        if all(k == "plane" for k in ks):
+            return False
+        skins = self._skins() if "skin" in ks else []
+        how = self._skin_view() if skins else None
+        try:
+            if self.tool == "spline" and len(W) >= 3:
+                P = sketch.spline_pts(np.asarray(W, float), PER_SPAN, False)
+                if skins and how is not None and ks.count("skin") * 2 >= len(W):
+                    Q = self._onto_skin(self._dense(P, False, 12.0, 80), how, skins)
+                    P = Q[~np.isnan(Q).any(axis=1)] if (~np.isnan(Q).any(axis=1)).sum() >= 2 else P
+            else:
+                P, _laid = self._world_line(W, ks, False, how, skins)
+        except Exception:                                        # noqa: BLE001
+            P = np.asarray(W, float)
+        painter.setPen(QPen(ORANGE, 2.0))
+        px, py, fr = self.app.world_to_pixels(np.asarray(P, float))
+        for i in range(len(P) - 1):
+            if fr[i] and fr[i + 1]:
+                painter.drawLine(float(px[i]), float(py[i]), float(px[i + 1]), float(py[i + 1]))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(ORANGE)
+        px, py, fr = self.app.world_to_pixels(np.asarray(self.wpts, float))
+        for x, y, f in zip(px, py, fr):
+            if f:
+                painter.drawEllipse(QPointF(float(x), float(y)), 3.5, 3.5)
+        return True
+
     def _draw_progress(self, painter) -> None:
+        if self._draw_progress_world(painter):
+            return
         view, off = self._plane()
         pts = list(self.pts)
         if self.cursor is not None:

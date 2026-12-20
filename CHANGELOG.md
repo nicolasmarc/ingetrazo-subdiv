@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Sketch tools catch the SubD pieces: the points of the smooth surface over the cage points, the curves of the cage edges on it (open borders included) and their middles, plus the model's points and edges and the sketch. A Line or Spline goes exactly through what it caught, in 3D: between two caught points it runs straight (across an opening), a stretch that starts or ends on the surface is laid on it.
 - A sketch curve pulled (yellow arrow, Extrude, Loft, Sweep, Revolve) gives a surface: "Close the ends" is now off by default. For a volume: Fill, then pull the filled sheet (or tick Close the ends, or Close the volume afterwards).
 - Pulling or extruding a whole open sheet with one contour (a piece filled from a curve, a lid on its own) makes a closed volume, as extruding the curve does: the sheet stays as the bottom. A tube or part of a piece is pulled as before.
 - Sketch on the SubD surfaces: when the first click of a sketch tool lands on a SubD piece, the shape is drawn on it (laid on the surface as it is seen on screen, with points in between so it follows the curvature); the preview follows the surface; dragging a point of such a curve keeps it on the surface. The faces no longer light up under the mouse while a sketch tool is on.
