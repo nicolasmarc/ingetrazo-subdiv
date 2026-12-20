@@ -1173,7 +1173,7 @@ def skin_hit(skin: Skin, ray, skip=()) -> int | None:
 
 
 def pick_skin(cage: Cage, skin: Skin, xs, ys, front, px: float, py: float, ray,
-              tol: float = 9.0, skip=()) -> Selection | None:
+              tol: float = 9.0, skip=(), only=None) -> Selection | None:
     """Select a cage element by clicking on the smooth surface. ``xs, ys,
     front`` are the screen positions of the skin points. The cage face behind
     the click is found first; then, among that face's own points and edges as
@@ -1183,6 +1183,22 @@ def pick_skin(cage: Cage, skin: Skin, xs, ys, front, px: float, py: float, ray,
     if fi is None:
         return None
     face = cage.faces[fi]
+    if only == "f":                                # a filter on faces: the face, always
+        return ("f", fi)
+    if only == "v":                                # on points: the face's nearest point
+        vs = [v for v in face if front[v]] or list(face)
+        v = min(vs, key=lambda v: math.hypot(xs[v] - px, ys[v] - py))
+        return ("v", v)
+    if only == "e":                                # on edges: the face's nearest edge
+        best = None
+        for i, a in enumerate(face):
+            b = face[(i + 1) % len(face)]
+            chain = skin.curves.get(ekey(a, b)) or [a, b]
+            for p, q in zip(chain, chain[1:]):
+                d = _seg_dist(px, py, xs[p], ys[p], xs[q], ys[q])
+                if best is None or d < best[0]:
+                    best = (d, ekey(a, b))
+        return ("e",) + best[1]
     near = {fi}                                    # this face and the ones across its edges
     ef = cage.edge_faces()
     for i, a in enumerate(face):

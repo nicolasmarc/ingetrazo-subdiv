@@ -957,6 +957,42 @@ class SketchPanel(QWidget):
             self.panel._say(T("{n} curves chosen (Shift adds, Ctrl removes)", n=n))
         self.app.viewport.update()
 
+    def chain_of(self, cid, tol: float = 1e-7) -> list:
+        """The ids of the curves joined to curve ``cid`` end to end (as after a cut, or
+        drawn from point to point), in the order they are reached."""
+        ends = {}
+        for c in self.curves:
+            P = c.get("pts") or []
+            if len(P) >= 2 and not c.get("closed"):
+                ends[c["id"]] = (np.asarray(P[0], float), np.asarray(P[-1], float))
+        if cid not in ends:
+            return [cid]
+        out, todo = [cid], [cid]
+        while todo:
+            a = todo.pop()
+            for b, (p, q) in ends.items():
+                if b in out:
+                    continue
+                if any(np.linalg.norm(x - y) <= tol for x in ends[a] for y in (p, q)):
+                    out.append(b)
+                    todo.append(b)
+        return out
+
+    def dbl_chain(self, ev) -> bool:
+        """Double-click on a sketch curve: it and every curve joined to it end to end
+        (Shift: added to the chosen curves)."""
+        if not self._select_tool():
+            return False
+        pos = ev.position()
+        hit = self._hit_curve(pos.x(), pos.y())
+        if hit is None:
+            return False
+        ids = self.chain_of(hit[0]["id"])
+        self._drag = None
+        self.set_picked(ids, "add" if ev.modifiers() & Qt.ShiftModifier else "replace")
+        self.panel._say(T("{n} joined curves chosen (Shift+double-click adds)", n=len(ids)))
+        return True
+
     def toggle_pick(self, cid) -> None:
         base = list(self.picked) or ([self.sel] if self.sel is not None else [])
         self.set_picked([cid], "remove" if cid in base else "add")

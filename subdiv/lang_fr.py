@@ -1013,4 +1013,8 @@ FR = {
     'Moving the point along {v0}': 'Déplacement du point selon {v0}',
     'Cut a curve in two where you click it (near its middle: the middle; Enter: the middle). The new point gets X, Y, Z arrows.': 'Coupe une courbe en deux là où vous la cliquez (près du milieu : au milieu ; Entrée : au milieu). Le nouveau point reçoit des flèches X, Y, Z.',
     '{n} lids put along the guide curve': '{n} couvercles posés le long de la courbe guide',
+    'Loop of {n} edges': 'Boucle de {n} arêtes',
+    'Loop of {n} faces': 'Boucle de {n} faces',
+    'Shift+double-click adds a loop': 'Maj+double-clic ajoute une boucle',
+    '{n} joined curves chosen (Shift+double-click adds)': '{n} courbes reliées choisies (Maj+double-clic ajoute)',
 }

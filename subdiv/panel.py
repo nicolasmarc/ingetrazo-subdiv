@@ -2590,7 +2590,12 @@ class SubdPanel(QWidget):
             return None
         xs, ys, front = self.app.world_to_pixels(skin.verts)
         return subdiv_ops.pick_skin(cage, skin, xs, ys, front,
-                                    px, py, (self._xyz(o), self._xyz(d)), skip=skip)
+                                    px, py, (self._xyz(o), self._xyz(d)), skip=skip,
+                                    only=self._pick_only())
+
+    def _pick_only(self):
+        """The kind a click may take when the filter is on points, edges or faces."""
+        return {"points": "v", "edges": "e", "faces": "f"}.get(getattr(self, "pick_kind", ""))
 
     def pick_item(self, viewport, px: float, py: float, skip=()):
         g = self.active_group()
@@ -2603,8 +2608,11 @@ class SubdPanel(QWidget):
         return self._pick_item_any(g, px, py, skip)
 
     def _pick_item_any(self, g, px: float, py: float, skip=()):
+        only = self._pick_only()
         if self.show_cage.isChecked():
             hit = self._pick_on_cage(g, px, py, skip)
+            if only is not None and hit is not None and hit[0] != only:
+                hit = None                     # the filter: only that kind
             if hit is not None and (hit[0] != "f" or not self.skin_pick.isChecked()):
                 return hit                     # a cage point or edge you aimed at
             if not self.skin_pick.isChecked():
@@ -3688,6 +3696,8 @@ class SubdPanel(QWidget):
             if not subdiv_ops.valid(cage, sel):
                 continue
             if sel[0] == "f":
+                if fill is None:
+                    continue
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(QBrush(fill))
                 for t in np.nonzero(skin.tri_face == sel[1])[0]:
@@ -3700,7 +3710,7 @@ class SubdPanel(QWidget):
                 painter.setBrush(Qt.NoBrush)
                 painter.drawPolyline(QPolygonF([pt[k] for k in chain if front[k]]))
             else:
-                if front[sel[1]]:
+                if front[sel[1]] and dot is not None:
                     painter.setPen(Qt.NoPen)
                     painter.setBrush(QBrush(dot))
                     painter.drawEllipse(pt[sel[1]], radius, radius)
@@ -3760,9 +3770,21 @@ class SubdPanel(QWidget):
         g = self.active_group()
         if self._hover is None or g is None or self._drag is not None or self._live is not None:
             return
-        self._draw_skin_items(painter, g, [self._hover], QColor(40, 130, 255, 100),
-                              QColor(40, 130, 255), QColor(40, 130, 255), 4.5, 8.0)
         h = self._hover
+        if h[0] == "f":                      # a face: tinted, with its outline drawn
+            cage0 = _state(g)[0]
+            if subdiv_ops.valid(cage0, h):
+                f = cage0.faces[h[1]]
+                ring = [("e", f[i], f[(i + 1) % len(f)]) for i in range(len(f))]
+                self._draw_skin_items(painter, g, ring, None, QColor(255, 255, 255),
+                                      None, 5.0, 0.0)
+                self._draw_skin_items(painter, g, ring, None, QColor(40, 130, 255),
+                                      None, 2.6, 0.0)
+        else:                                # a white halo under an edge or a point
+            self._draw_skin_items(painter, g, [h], QColor(0, 0, 0, 0), QColor(255, 255, 255),
+                                  QColor(255, 255, 255), 8.5, 10.5)
+        self._draw_skin_items(painter, g, [h], QColor(40, 130, 255, 90),
+                              QColor(40, 130, 255), QColor(40, 130, 255), 5.0, 8.0)
         if h[0] in "fe" and not self.show_cage.isChecked():   # show the points you can grab
             cage = _state(g)[0]
             if subdiv_ops.valid(cage, h):
@@ -4283,6 +4305,12 @@ class SubdPanel(QWidget):
             n = last[2] + 1
         self._cc = (now, (pos.x(), pos.y()), n)
         vp = self.app.viewport
+        if (n == 2 and kind == QEvent.MouseButtonDblClick
+                and not (ev.modifiers() & ~Qt.ShiftModifier)
+                and getattr(getattr(vp, "active_tool", None), "name", "") == "Select"
+                and self.active_group() is not None):
+            if self._loop_pick(pos, bool(ev.modifiers() & Qt.ShiftModifier)):
+                return True
         if n < 2 or ev.modifiers() or \
                 getattr(getattr(vp, "active_tool", None), "name", "") != "Select":
             return None
@@ -4303,6 +4331,56 @@ class SubdPanel(QWidget):
         self._swallow = True                       # the release that follows
         self._say(T("Whole piece selected: move it, copy it, or press Delete to remove it"))
         vp.update()
+        return True
+
+    def _loop_pick(self, pos, add) -> bool:
+        """Double-click: on an edge its whole loop, on a face the loop of faces running
+        across the edge of that face nearest the mouse. Shift adds it to the selection."""
+        g = self.active_group()
+        cage = _state(g)[0]
+        item = self.pick_item(None, pos.x(), pos.y())
+        if item is None or item[0] not in "ef":
+            return False
+        if item[0] == "e":
+            edges = subdiv_ops.edge_loop(cage, item[1], item[2]) or [(item[1], item[2])]
+            new = [("e", a, b) for a, b in edges]
+            what = T("Loop of {n} edges", n=len(new))
+        else:
+            fi = item[1]
+            f = cage.faces[fi]
+            skin = self._skin_of(g)
+            xs, ys, front = self.app.world_to_pixels(skin.verts)
+            best = None
+            for i in range(len(f)):
+                a, b = f[i], f[(i + 1) % len(f)]
+                chain = skin.curves.get(ekey(a, b), [a, b])
+                for p_, q_ in zip(chain, chain[1:]):
+                    ax, ay, bx, by = xs[p_], ys[p_], xs[q_], ys[q_]
+                    dx, dy = bx - ax, by - ay
+                    L2 = dx * dx + dy * dy
+                    t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, ((pos.x() - ax) * dx + (pos.y() - ay) * dy) / L2))
+                    dd = math.hypot(pos.x() - (ax + t * dx), pos.y() - (ay + t * dy))
+                    if best is None or dd < best[0]:
+                        best = (dd, a, b)
+            faces = [fi]
+            if best is not None and len(f) == 4:
+                try:
+                    _ring, faces, _closed = cage.edge_ring(best[1], best[2])
+                except ValueError:
+                    faces = [fi]
+                faces = list(dict.fromkeys(list(faces) + [fi]))
+            new = [("f", x) for x in faces]
+            what = T("Loop of {n} faces", n=len(new))
+        old = self._sels() if add else []
+        sels = old + [x for x in new if x not in old]
+        self.sel = sels[-1] if sels else None
+        self.extra = sels[:-1]
+        self._click = None
+        self._drag = None
+        self._swallow = True
+        self._sync()
+        self._say(what + " — " + T("Shift+double-click adds a loop"))
+        self.app.viewport.update()
         return True
 
     def _press_copy(self, ev) -> bool:
@@ -5669,6 +5747,11 @@ class _DragFilter(QObject):
                     and not pn0.handle_under(ev.position())):     # a handle wins over the box
                 pn0.open_tag()
                 return True
+            if (t == QEvent.MouseButtonDblClick and ev.button() == Qt.LeftButton
+                    and sk is not None and sk.curves and not sk.active
+                    and not (ev.modifiers() & ~Qt.ShiftModifier)
+                    and sk.dbl_chain(ev)):
+                return True                            # a sketch curve: its whole chain
             if (t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
                     and ev.button() == Qt.LeftButton and self.panel._live is None):
                 used = self.panel.click_count(ev, t)

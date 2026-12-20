@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Selection: with the filter on points, edges or faces a click takes only that kind (anywhere on a face: its nearest point or edge, or the face). Double-click an edge: its loop; a face: the loop of faces across its nearest edge; Shift+double-click adds a loop. Double-click a sketch curve: every curve joined to it end to end. The highlight under the mouse is easier to read (a white halo, a face's outline).
 - Pictures behind the SubD bodies: the cut-out follows the body smoothed once (not every facet of the finished surface) and all pictures are cut in one go: the view turns smoothly again (0.5 s to 0.01 s per frame on a 70,000-facet body).
 - Pictures behind the SubD bodies: the whole body stays in front again when it is cut into tiles or in a work zone (only its own group was cut out of the pictures).
 - Hide the others hides the rest of the work zone too again (the zone stays alone); Show all brings it back.
