@@ -3685,6 +3685,49 @@ class SubdPanel(QWidget):
         self._draw_skin_items(painter, g, sels, QColor(243, 115, 41, 70),
                               QColor(255, 255, 255), QColor(255, 255, 255))
 
+    _RINGS: dict = {}
+
+    @classmethod
+    def _face_ring(cls, skin, cage, fi):
+        """The outline of cage face ``fi`` on the skin: the curves of its edges end to
+        end, as skin point indices (cached per skin)."""
+        key = id(skin)
+        cache = cls._RINGS.get(key)
+        if cache is None:
+            cls._RINGS.clear()
+            cache = cls._RINGS[key] = {}
+        hit = cache.get(fi)
+        if hit is not None or fi in cache:
+            return hit
+        f = cage.faces[fi] if 0 <= fi < len(cage.faces) else ()
+        ring = []
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]
+            ch = skin.curves.get(ekey(a, b))
+            if not ch:
+                ring = None
+                break
+            ch = list(ch) if ch[0] == a else list(reversed(ch))
+            ring += ch[:-1]
+        cache[fi] = ring if ring else None
+        return cache[fi]
+
+    _TRIS_BY_FACE: dict = {}
+
+    @classmethod
+    def _face_tris(cls, skin, fi):
+        key = id(skin)
+        hit = cls._TRIS_BY_FACE.get("key")
+        if hit is None or hit[0] != key:
+            order = np.argsort(skin.tri_face, kind="stable")
+            faces = skin.tri_face[order]
+            starts = np.searchsorted(faces, np.arange(int(faces.max()) + 2 if len(faces) else 1))
+            hit = cls._TRIS_BY_FACE["key"] = (key, order, starts)
+        _k, order, starts = hit
+        if fi + 1 >= len(starts):
+            return []
+        return order[starts[fi]:starts[fi + 1]]
+
     def _draw_skin_items(self, painter, g, items, fill, line, dot, width=3.4, radius=5.5) -> None:
         cage = _state(g)[0]
         if not items:
@@ -3700,7 +3743,11 @@ class SubdPanel(QWidget):
                     continue
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(QBrush(fill))
-                for t in np.nonzero(skin.tri_face == sel[1])[0]:
+                ring = self._face_ring(skin, cage, sel[1])   # one outline per face: light
+                if ring is not None and all(front[k] for k in ring):
+                    painter.drawPolygon(QPolygonF([pt[k] for k in ring]))
+                    continue
+                for t in self._face_tris(skin, sel[1]):
                     tri = skin.tris[t]
                     if all(front[int(k)] for k in tri):
                         painter.drawPolygon(QPolygonF([pt[int(k)] for k in tri]))
