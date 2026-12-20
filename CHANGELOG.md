@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Cut at point is picked in the view: click the curve where to cut it (it snaps to the middle near it; Enter cuts the chosen curve at its middle). The new point is chosen, with X, Y and Z arrows to move it along the world axes (Ctrl: steps of 1 cm); the ends of curves lying on a dragged point follow it.
 - Sketch tools catch the SubD pieces: the points of the smooth surface over the cage points, the curves of the cage edges on it (open borders included) and their middles, plus the model's points and edges and the sketch. A Line or Spline goes exactly through what it caught, in 3D: between two caught points it runs straight (across an opening), a stretch that starts or ends on the surface is laid on it.
 - A sketch curve pulled (yellow arrow, Extrude, Loft, Sweep, Revolve) gives a surface: "Close the ends" is now off by default. For a volume: Fill, then pull the filled sheet (or tick Close the ends, or Close the volume afterwards).
 - Pulling or extruding a whole open sheet with one contour (a piece filled from a curve, a lid on its own) makes a closed volume, as extruding the curve does: the sheet stays as the bottom. A tube or part of a piece is pulled as before.

@@ -421,8 +421,9 @@ class SketchPanel(QWidget):
              "corner of the selected curve.", self.op_fillet, ("Radius", "fil_r")),
             ("chamfer", "Chamfer", "Cut the selected point, or every sharp corner.",
              self.op_chamfer, ("Distance", "fil_r")),
-            ("cut_point", "Cut at point", "Cut the selected curve in two at the selected "
-             "point.", self.op_cut_point, None),
+            ("cut_point", "Cut at point", "Cut a curve in two where you click it (near its "
+             "middle: the middle; Enter: the middle). The new point gets X, Y, Z arrows.",
+             self.op_cut_point, None),
             ("cut_plane", "Cut at plane", "Cut the selected curve where it crosses a plane "
              "(axis and position: see Values).", self.op_cut_plane, ("Position", "cut_val")),
             ("cut_cross", "Cut at crossings", "Cut the selected curve and the curves it "
@@ -580,6 +581,9 @@ class SketchPanel(QWidget):
         if key in self.AXIS_OPS and pick:
             self.start_axis_pick(key)
             return
+        if key == "cut_point" and pick:
+            self.start_cut_pick()
+            return
         label, _tip, fn, ask = self.ops[key]
         if ask is not None:
             title, name = ask
@@ -614,7 +618,9 @@ class SketchPanel(QWidget):
 
     @property
     def picking_axis(self) -> bool:
-        return self._axis_pick is not None
+        return self._axis_pick is not None or self._cut_pick is not None
+
+    _cut_pick = None          # Cut at point: {"hover": (curve id, seg, t, world, middle)}
 
     def _scale(self) -> float:
         return float(getattr(self.panel, "_scale", 1.0)) or 1.0
@@ -2285,6 +2291,14 @@ class SketchPanel(QWidget):
 
     def _press_edit(self, ev, passive) -> bool:
         pos = ev.position()
+        k_ax = self._arrow_under(pos.x(), pos.y())
+        if k_ax is not None:                          # an arrow of the chosen point
+            c = self._sel()
+            self._start_drag(ev, c, self.sel_pt)
+            self._drag["axis"] = k_ax
+            self._drag["start"] = [float(x) for x in self._edit_pts(c)[self.sel_pt]]
+            self.panel._say(T("Moving the point along {v0}", v0="XYZ"[k_ax]))
+            return True
         if ev.modifiers() & Qt.ControlModifier:             # Ctrl-click: add / remove a curve
             hit = self._hit_curve(pos.x(), pos.y())
             if hit is None:
@@ -2328,7 +2342,37 @@ class SketchPanel(QWidget):
         w = self._plane_hit(pos.x(), pos.y(), c["view"], c["offset"])
         self._drag = {"id": c["id"], "i": i, "moved": False, "grab": w,
                       "orig": [list(p) for p in c["pts"]],
-                      "octrl": [list(p) for p in c["ctrl"]] if c.get("ctrl") else None}
+                      "octrl": [list(p) for p in c["ctrl"]] if c.get("ctrl") else None,
+                      "glued": self._glued(c, i)}
+
+    def _glued(self, c, i) -> list:
+        """The ends of other curves lying on point ``i`` of ``c`` (an end of an open curve,
+        as after a cut): they follow it when it is dragged."""
+        if i is None:
+            return []
+        E = self._edit_pts(c)
+        if not 0 <= i < len(E):
+            return []
+        p = np.asarray(E[i], dtype=float)
+        out = []
+        for o in self.curves:
+            if o["id"] == c["id"] or o.get("closed"):
+                continue
+            Eo = self._edit_pts(o)
+            if not Eo:
+                continue
+            for j in {0, len(Eo) - 1}:
+                if np.linalg.norm(np.asarray(Eo[j], dtype=float) - p) < 1e-7:
+                    out.append((o["id"], j))
+        return out
+
+    def _set_point(self, c, j, w) -> None:
+        if c.get("ctrl"):
+            c["ctrl"][j] = [float(x) for x in w]
+            c["pts"] = [[float(x) for x in q] for q in
+                        sketch.spline_pts(np.array(c["ctrl"]), PER_SPAN, c.get("closed", False))]
+        else:
+            c["pts"][j] = [float(x) for x in w]
 
     def _drag_move(self, ev) -> bool:
         d = self._drag
@@ -2339,6 +2383,38 @@ class SketchPanel(QWidget):
         pos = ev.position()
         vp = self.app.viewport
         view, off = c["view"], c["offset"]
+        if d.get("axis") is not None:                           # along one world axis
+            from . import host as _host
+            o, dr = _host.pixel_ray(vp, pos.x(), pos.y())
+            if o is None or dr is None:
+                return True
+            o = np.array([o.x(), o.y(), o.z()], dtype=float)
+            dr = np.array([dr.x(), dr.y(), dr.z()], dtype=float)
+            dr = dr / (np.linalg.norm(dr) or 1.0)
+            p0 = np.asarray(d["start"], dtype=float)
+            e = np.eye(3)[int(d["axis"])]
+            w0 = p0 - o                                         # closest point of the axis
+            b = float(e @ dr)                                   # line to the mouse ray
+            den = 1.0 - b * b
+            if den < 1e-9:
+                return True
+            tt = (b * float(dr @ w0) - float(e @ w0)) / den
+            if ev.modifiers() & Qt.ControlModifier:
+                tt = round(tt / 0.01) * 0.01
+            w = p0 + e * tt
+            d["value"] = tt
+            self._set_point(c, d["i"], w)
+            for gid, j in d.get("glued") or []:
+                g = next((x for x in self.curves if x["id"] == gid), None)
+                if g is not None:
+                    self._set_point(g, j, w)
+            d["moved"] = True
+            try:
+                self.link_ghosts()
+            except Exception:                                    # noqa: BLE001
+                self._ghosts = []
+            vp.update()
+            return True
         w = self._plane_hit(pos.x(), pos.y(), view, off)
         if w is None:
             return True
@@ -2387,6 +2463,10 @@ class SketchPanel(QWidget):
                             sketch.spline_pts(np.array(c["ctrl"]), PER_SPAN, c.get("closed", False))]
             else:
                 c["pts"][d["i"]] = [float(x) for x in w]
+            for gid, j in d.get("glued") or []:      # ends welded on it follow
+                g = next((x for x in self.curves if x["id"] == gid), None)
+                if g is not None:
+                    self._set_point(g, j, np.asarray(self._edit_pts(c)[d["i"]], dtype=float))
         d["moved"] = True
         try:
             self.link_ghosts()                       # the pieces made from it, live
@@ -2493,8 +2573,196 @@ class SketchPanel(QWidget):
         a, b = segs[k]
         return np.asarray(a, float), np.asarray(b, float), c, k
 
+    # ---- Cut at point: where, in the view ----------------------------------------------
+    def start_cut_pick(self) -> None:
+        self._axis_pick = None
+        self._cut_pick = {"hover": None}
+        self.panel._say(T("Cut: click the curve where to cut it (it snaps to its middle "
+                          "near it) — Enter: the middle of the chosen curve — Esc cancels"))
+        self.app.viewport.update()
+
+    @staticmethod
+    def _middle_hit(c):
+        """(segment, t, world point) halfway along the curve."""
+        segs = list(sketch.segments(c))
+        if not segs:
+            return None
+        L = np.array([float(np.linalg.norm(np.asarray(b, float) - np.asarray(a, float)))
+                      for a, b in segs])
+        half = L.sum() / 2.0
+        acc = 0.0
+        for k, (a, b) in enumerate(segs):
+            if acc + L[k] >= half - 1e-12:
+                t = 0.0 if L[k] < 1e-15 else (half - acc) / L[k]
+                a, b = np.asarray(a, float), np.asarray(b, float)
+                return k, float(t), a + (b - a) * t
+            acc += L[k]
+        return None
+
+    def _cut_target(self, x, y):
+        hit = self._hit_curve(x, y)
+        if hit is None:
+            return None
+        c, vtx, seg, t = hit
+        mid = self._middle_hit(c)
+        if mid is not None:                               # near the middle: the middle
+            px, py, fr = self.app.world_to_pixels(np.array([mid[2]]))
+            if bool(fr[0]) and math.hypot(float(px[0]) - x, float(py[0]) - y) <= 14.0:
+                return c["id"], mid[0], mid[1], mid[2], True
+        P = np.asarray(c["pts"], float)
+        if vtx is not None:
+            return c["id"], None, vtx, P[vtx], False
+        segs = list(sketch.segments(c))
+        a, b = np.asarray(segs[seg][0], float), np.asarray(segs[seg][1], float)
+        return c["id"], seg, t, a + (b - a) * t, False
+
+    def _cut_do(self, cid, seg, t) -> None:
+        c = next((x for x in self.curves if x["id"] == cid), None)
+        if c is None:
+            return
+        closed = c.get("closed", False)
+        if seg is None:                                    # at a point of the curve
+            parts = sketch.cut_at_vertices(c["pts"], closed, [int(t)])
+        else:
+            parts = sketch.split_at_hits(c["pts"], closed, [(int(seg), float(t))])
+        if len(parts) < 2 and not closed:
+            self.panel._say(T("Nothing to cut there (an end of the curve)"))
+            return
+        news = self._pieces(c, parts)
+        self._replace(c["id"], news)
+        first = next((x for x in self.curves if x["id"] == news[0]["id"]), None)
+        if first is not None and not first.get("closed"):   # the new point, ready to move
+            self._select(first["id"], len(self._edit_pts(first)) - 1)
+        self.panel._say(T("Cut: drag the new point, or its arrows to move it along X, Y or Z"))
+
+    def _cut_pick_event(self, ev, t) -> bool:
+        cp = self._cut_pick
+        if t == QEvent.MouseMove:
+            pos = ev.position()
+            cp["hover"] = self._cut_target(pos.x(), pos.y())
+            self.app.viewport.update()
+            return False
+        if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+            pos = ev.position()
+            tg = self._cut_target(pos.x(), pos.y())
+            if tg is None:
+                self.panel._say(T("No sketch curve there: click on a curve"))
+                return True
+            self._cut_pick = None
+            self._run(lambda: self._cut_do(tg[0], tg[1], tg[2]))
+            return True
+        if t == QEvent.MouseButtonRelease:
+            return True
+        if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            k = ev.key()
+            if k == Qt.Key_Escape:
+                if t == QEvent.KeyPress:
+                    self._cut_pick = None
+                    self.panel._say(T("Cancelled"))
+                    self.app.viewport.update()
+                ev.accept()
+                return True
+            if k in (Qt.Key_Return, Qt.Key_Enter):
+                if t == QEvent.KeyPress:
+                    c = self._sel() or (self._chosen() or [None])[0]
+                    mid = self._middle_hit(c) if c is not None else None
+                    if mid is None:
+                        self.panel._say(T("Select a curve first."))
+                    else:
+                        self._cut_pick = None
+                        self._run(lambda: self._cut_do(c["id"], mid[0], mid[1]))
+                ev.accept()
+                return True
+        return False
+
+    def _draw_cut_pick(self, painter) -> None:
+        cp = self._cut_pick
+        if cp is None or cp.get("hover") is None:
+            return
+        _cid, _s, _t, w, middle = cp["hover"]
+        px, py, fr = self.app.world_to_pixels(np.array([w], dtype=float))
+        if not bool(fr[0]):
+            return
+        from PySide6.QtCore import QPointF
+        x, y = float(px[0]), float(py[0])
+        painter.setPen(QPen(QColor(40, 40, 40), 1.2))
+        painter.setBrush(QColor(255, 200, 0))
+        painter.drawEllipse(QPointF(x, y), 6.0, 6.0)
+        if middle:
+            painter.setPen(QPen(QColor(40, 40, 40)))
+            painter.drawText(QPointF(x + 10, y - 8), T("Middle"))
+
+    # ---- arrows on the chosen point: move it along X, Y or Z ---------------------------
+    ARROW_PX = 55.0
+
+    def _point_arrows(self):
+        """(point world, {axis: (tip pixel, unit pixel dir)}, origin pixel) for the chosen
+        point of the chosen curve, or None."""
+        if self.sel is None or self.sel_pt is None or self.tool not in (None, "edit"):
+            return None
+        c = self._sel()
+        if c is None:
+            return None
+        E = self._edit_pts(c)
+        if not 0 <= self.sel_pt < len(E):
+            return None
+        p = np.asarray(E[self.sel_pt], dtype=float)
+        px, py, fr = self.app.world_to_pixels(p.reshape(1, 3))
+        if not bool(fr[0]):
+            return None
+        o = (float(px[0]), float(py[0]))
+        tips = {}
+        for k in range(3):
+            q = p.copy()
+            q[k] += 1e-3 * max(1e-3, float(np.linalg.norm(p)) + 1.0)
+            qx, qy, qf = self.app.world_to_pixels(q.reshape(1, 3))
+            dx, dy = float(qx[0]) - o[0], float(qy[0]) - o[1]
+            n = math.hypot(dx, dy)
+            if not bool(qf[0]) or n < 1e-9:
+                continue
+            tips[k] = ((o[0] + dx / n * self.ARROW_PX, o[1] + dy / n * self.ARROW_PX), (dx / n, dy / n))
+        return p, tips, o
+
+    def _arrow_under(self, x, y):
+        pa = self._point_arrows()
+        if pa is None:
+            return None
+        _p, tips, o = pa
+        best = None
+        for k, (tip, u) in tips.items():
+            vx, vy = x - o[0], y - o[1]
+            s = vx * u[0] + vy * u[1]
+            if 12.0 <= s <= self.ARROW_PX + 8.0:
+                d = abs(vx * u[1] - vy * u[0])
+                if d <= 7.0 and (best is None or d < best[0]):
+                    best = (d, k)
+        return None if best is None else best[1]
+
+    def _draw_point_arrows(self, painter) -> None:
+        pa = self._point_arrows()
+        if pa is None:
+            return
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QPolygonF
+        _p, tips, o = pa
+        cols = (QColor(220, 40, 40), QColor(40, 170, 60), QColor(40, 90, 230))
+        hot = getattr(self, "_drag", None)
+        for k, ((tx, ty), u) in tips.items():
+            if hot is not None and hot.get("axis") is not None and hot["axis"] != k:
+                continue
+            painter.setPen(QPen(cols[k], 2.4))
+            painter.drawLine(QPointF(o[0] + u[0] * 10, o[1] + u[1] * 10), QPointF(tx, ty))
+            nx, ny = -u[1], u[0]
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(cols[k])
+            painter.drawPolygon(QPolygonF([QPointF(tx + u[0] * 10, ty + u[1] * 10),
+                                           QPointF(tx + nx * 5, ty + ny * 5),
+                                           QPointF(tx - nx * 5, ty - ny * 5)]))
+
     def axis_pick_event(self, ev, t) -> bool:
         """Mouse and keys while an axis is being chosen."""
+        if self._cut_pick is not None:
+            return self._cut_pick_event(ev, t)
         ap = self._axis_pick
         if ap is None:
             return False
@@ -2650,6 +2918,8 @@ class SketchPanel(QWidget):
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRect(float(px[0]) - 5, float(py[0]) - 5, 10, 10)
         self._draw_axis_pick(painter)
+        self._draw_cut_pick(painter)
+        self._draw_point_arrows(painter)
         self._draw_readout(painter)
         painter.restore()
 

@@ -1005,4 +1005,11 @@ FR = {
     'Drawing on the SubD surface': 'Dessin sur la surface SubD',
     'Most of it is off the SubD surface: drawn on its plane': "L'essentiel sort de la surface SubD : dessiné sur son plan",
     'Sheet of {n} faces pulled into a closed volume': 'Feuille de {n} faces tirée en volume fermé',
+    'Cut: click the curve where to cut it (it snaps to its middle near it) — Enter: the middle of the chosen curve — Esc cancels': 'Couper : cliquez la courbe là où la couper (près de son milieu, elle se cale au milieu) — Entrée : le milieu de la courbe choisie — Échap annule',
+    'Nothing to cut there (an end of the curve)': 'Rien à couper ici (une extrémité de la courbe)',
+    'Cut: drag the new point, or its arrows to move it along X, Y or Z': 'Coupée : tirez le nouveau point, ou ses flèches pour le déplacer selon X, Y ou Z',
+    'No sketch curve there: click on a curve': "Pas de courbe d'esquisse ici : cliquez sur une courbe",
+    'Middle': 'Milieu',
+    'Moving the point along {v0}': 'Déplacement du point selon {v0}',
+    'Cut a curve in two where you click it (near its middle: the middle; Enter: the middle). The new point gets X, Y, Z arrows.': 'Coupe une courbe en deux là où vous la cliquez (près du milieu : au milieu ; Entrée : au milieu). Le nouveau point reçoit des flèches X, Y, Z.',
 }

@@ -1005,4 +1005,11 @@ ES = {
     'Drawing on the SubD surface': 'Dibujando sobre la superficie SubD',
     'Most of it is off the SubD surface: drawn on its plane': 'La mayor parte queda fuera de la superficie SubD: dibujado en su plano',
     'Sheet of {n} faces pulled into a closed volume': 'Lámina de {n} caras estirada en un volumen cerrado',
+    'Cut: click the curve where to cut it (it snaps to its middle near it) — Enter: the middle of the chosen curve — Esc cancels': 'Cortar: haga clic en la curva donde cortarla (cerca de su mitad, se ajusta a la mitad) — Intro: la mitad de la curva elegida — Esc cancela',
+    'Nothing to cut there (an end of the curve)': 'Nada que cortar aquí (un extremo de la curva)',
+    'Cut: drag the new point, or its arrows to move it along X, Y or Z': 'Cortada: arrastre el nuevo punto, o sus flechas para moverlo según X, Y o Z',
+    'No sketch curve there: click on a curve': 'No hay curva de boceto aquí: haga clic en una curva',
+    'Middle': 'Mitad',
+    'Moving the point along {v0}': 'Moviendo el punto según {v0}',
+    'Cut a curve in two where you click it (near its middle: the middle; Enter: the middle). The new point gets X, Y, Z arrows.': 'Corta una curva en dos donde la pulsa (cerca de la mitad: en la mitad; Intro: la mitad). El nuevo punto recibe flechas X, Y, Z.',
 }

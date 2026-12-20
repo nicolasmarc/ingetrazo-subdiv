@@ -1940,7 +1940,8 @@ class SubdPanel(QWidget):
             if self.handle_under(pos) or self.tag_hit(pos):
                 return False
             if (sk is not None and sk.curves and not ev.modifiers()
-                    and sk._hit_curve(pos.x(), pos.y()) is not None):
+                    and (sk._hit_curve(pos.x(), pos.y()) is not None
+                         or sk._arrow_under(pos.x(), pos.y()) is not None)):
                 return False                           # a sketch point or line: drag it
             mods = ev.modifiers()
             mode = ("remove" if mods & Qt.ControlModifier else
@@ -4680,6 +4681,8 @@ class SubdPanel(QWidget):
                 or self._sels() or self._mq is not None):
             return None
         d = self._drag
+        if sk.sel_pt is not None and not (d is not None and d.get("curves")):
+            return None                     # one point chosen: its own arrows instead
         if d is not None and d.get("curves"):
             ids = set(d["ids"])
             cs = [c for c in sk.curves if c["id"] in ids]
@@ -5669,6 +5672,10 @@ class _DragFilter(QObject):
                     return rp.drag_end()
             if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
                 pos = ev.position()
+                if (sk is not None and sk.curves and not ev.modifiers()
+                        and sk._arrow_under(pos.x(), pos.y()) is not None
+                        and sk.passive_press(ev)):
+                    return True                        # an arrow of the chosen sketch point
                 if (sk is not None and sk.curves and not ev.modifiers()
                         and not self.panel.handle_under(pos)):
                     hit = sk._hit_curve(pos.x(), pos.y())
