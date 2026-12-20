@@ -1022,10 +1022,15 @@ class SubdPanel(QWidget):
         model's usual menu stays for everything else, or when this is switched off)."""
         if __import__('time').monotonic() < self._no_menu_until:
             return True                   # the right-click that just validated an adjustment
-        if not self.menu_only.isChecked() or self.active_group() is None:
+        if not self.menu_only.isChecked():
             return False
         x, y = float(ev.pos().x()), float(ev.pos().y())
         if self.pick_item(None, x, y) is None:
+            if self._activate_under(x, y):       # another SubD piece: it becomes the active one
+                self.refresh()
+            elif not self._on_subd(x, y):        # not on a SubD body at all: the model's menu
+                return False
+        if self.active_group() is None:
             return False
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self.app.viewport)
@@ -1034,6 +1039,15 @@ class SubdPanel(QWidget):
             return False
         menu.exec(ev.globalPos())
         return True
+
+    def _on_subd(self, x, y) -> bool:
+        """Is a SubD body (any of its parts: tiles, the rest of a work zone) under the
+        pixel? Then the right-click gives the SubD menu even off the active piece's items."""
+        sk = getattr(self, "sketch_panel", None)
+        try:
+            return sk is not None and sk._skin_at_pixel(x, y) is not None
+        except Exception:                                        # noqa: BLE001
+            return False
 
     def _set_levels(self, n) -> None:
         """Smoothing from the right-click menu: 0 to 4, or Auto."""
@@ -3817,22 +3831,13 @@ class SubdPanel(QWidget):
         g = self.active_group()
         if self._hover is None or g is None or self._drag is not None or self._live is not None:
             return
-        h = self._hover
-        if h[0] == "f":                      # a face: tinted, with its outline drawn
-            cage0 = _state(g)[0]
-            if subdiv_ops.valid(cage0, h):
-                f = cage0.faces[h[1]]
-                ring = [("e", f[i], f[(i + 1) % len(f)]) for i in range(len(f))]
-                self._draw_skin_items(painter, g, ring, None, QColor(255, 255, 255),
-                                      None, 5.0, 0.0)
-                self._draw_skin_items(painter, g, ring, None, QColor(40, 130, 255),
-                                      None, 2.6, 0.0)
-        else:                                # a white halo under an edge or a point
-            self._draw_skin_items(painter, g, [h], QColor(0, 0, 0, 0), QColor(255, 255, 255),
-                                  QColor(255, 255, 255), 8.5, 10.5)
-        self._draw_skin_items(painter, g, [h], QColor(40, 130, 255, 90),
-                              QColor(40, 130, 255), QColor(40, 130, 255), 5.0, 8.0)
-        if h[0] in "fe" and not self.show_cage.isChecked():   # show the points you can grab
+        h = self._hover                      # a quiet highlight: what a click would take
+        if h in self._sels():
+            return                           # already shown as selected
+        self._draw_skin_items(painter, g, [h], QColor(40, 130, 255, 55),
+                              QColor(40, 130, 255, 200), QColor(40, 130, 255), 3.0, 6.0)
+        if (h[0] in "fe" and not self.show_cage.isChecked()     # the points you can grab,
+                and self._pick_only() is None):                  # unless a filter is on
             cage = _state(g)[0]
             if subdiv_ops.valid(cage, h):
                 ids = list(cage.faces[h[1]]) if h[0] == "f" else [h[1], h[2]]
