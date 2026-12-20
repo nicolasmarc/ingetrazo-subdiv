@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 
+import numpy as np
 from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QPolygonF, QVector3D
 from PySide6.QtWidgets import (
@@ -352,20 +353,69 @@ class RefPanel(QWidget):
         hole = None
         if self.behind.isChecked() and any(r.get("visible", True) for r in self.refs):
             try:
-                from .panel import _state
-                from . import group as subdiv_group
-                bodies = [g for g in self.app.scene.groups      # with their tiles and the
-                          if not getattr(g, "hidden", False)    # rest of a work zone
-                          and (_state(g) is not None or subdiv_group.part_owner(g) is not None)]
+                bodies = self._outlines()
                 hole = refimg.body_mask(self.app, bodies, viewport.width(), viewport.height(),
                                          getattr(self.app.scene, "version", None))
             except Exception:                                   # noqa: BLE001
                 hole = None
-        for r in self.refs:
-            refimg.draw_reference(self.app, painter, r,
-                                  selected=(r is cur and not r.get("locked")), hole=hole)
+        if hole is not None:                  # all pictures in one layer, cut once
+            from PySide6.QtGui import QImage, QPainter
+            layer = QImage(hole.width(), hole.height(), QImage.Format_ARGB32_Premultiplied)
+            layer.fill(0)
+            lp = QPainter(layer)
+            for r in self.refs:
+                refimg.draw_reference(self.app, lp, r, selected=False, hole=None)
+            lp.setOpacity(1.0)
+            lp.resetTransform()
+            lp.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+            lp.drawImage(0, 0, hole)
+            lp.end()
+            painter.save()
+            painter.resetTransform()
+            painter.drawImage(0, 0, layer)
+            painter.restore()
+            if cur is not None and not cur.get("locked") and cur.get("visible", True):
+                from PySide6.QtGui import QColor, QPen
+                px, py, front = self.app.world_to_pixels(refimg.corners(cur))
+                if bool(np.all(front)):
+                    painter.save()
+                    painter.setPen(QPen(QColor(232, 112, 42), 1.5))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawPolygon(QPolygonF([QPointF(float(x), float(y))
+                                                   for x, y in zip(px, py)]))
+                    painter.restore()
+        else:
+            for r in self.refs:
+                refimg.draw_reference(self.app, painter, r,
+                                      selected=(r is cur and not r.get("locked")), hole=None)
         if self._guides and cur is not None and self._d is not None:
             self._draw_guides(painter, cur)
+
+    _OUTLINES: dict = {}
+
+    def _outlines(self) -> list:
+        """What hides the pictures: each shown SubD body as its surface smoothed once
+        (light to draw at every move of the camera, the whole piece even when it is cut
+        into tiles or worked in a zone)."""
+        from .panel import _state
+        from . import ops as subdiv_ops
+        out, keep = [], {}
+        for g in self.app.scene.groups:
+            st = _state(g)
+            if st is None or getattr(g, "hidden", False):
+                continue
+            cage = st[0]
+            key = (g.uid, len(cage.verts), len(cage.faces),
+                   hash(tuple(cage.verts)), hash(tuple(map(tuple, cage.faces))))
+            hit = self._OUTLINES.get(g.uid)
+            if hit is None or hit[0] != key:
+                sk = subdiv_ops.build_skin(cage, 1 if len(cage.faces) <= 20000 else 0)
+                hit = (key, np.asarray(sk.verts, dtype=float),
+                       [list(map(int, t)) for t in sk.tris])
+            keep[g.uid] = hit
+            out.append(hit)
+        type(self)._OUTLINES = keep
+        return out
 
     def _draw_guides(self, painter, ref) -> None:
         """Dashed lines where the dragged picture has snapped (through its whole plane)."""

@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Pictures behind the SubD bodies: the cut-out follows the body smoothed once (not every facet of the finished surface) and all pictures are cut in one go: the view turns smoothly again (0.5 s to 0.01 s per frame on a 70,000-facet body).
 - Pictures behind the SubD bodies: the whole body stays in front again when it is cut into tiles or in a work zone (only its own group was cut out of the pictures).
 - Hide the others hides the rest of the work zone too again (the zone stays alone); Show all brings it back.
 - Close the volume along a guide: a sketch curve (or curves welded end to end, as after a cut) whose two ends lie on two points of an opening's border cuts it into two lids that meet along it; its inner points become points of the cage. With several curves, the chosen ones are used.

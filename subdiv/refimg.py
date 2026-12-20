@@ -152,9 +152,11 @@ def body_mask(app, groups, width, height, version=None):
     Built once per camera and model state: every corner is projected in one call."""
     from PySide6.QtCore import QPointF
     from PySide6.QtGui import QColor, QImage, QPainter, QPolygonF
-    key = (_view_key(app, width, height), version,
-           tuple((id(getattr(g, "mesh", None)), len(getattr(getattr(g, "mesh", None), "faces", ())))
-                 for g in groups))
+    def _ident(g):
+        if isinstance(g, tuple):                 # (key, points, loops): a ready outline
+            return g[0]
+        return (id(getattr(g, "mesh", None)), len(getattr(getattr(g, "mesh", None), "faces", ())))
+    key = (_view_key(app, width, height), version, tuple(_ident(g) for g in groups))
     hit = _MASK_CACHE.get("last")
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -165,10 +167,13 @@ def body_mask(app, groups, width, height, version=None):
     qp.setBrush(QColor(0, 0, 0, 255))
     drew = False
     for g in groups:
-        mesh = getattr(g, "mesh", None)
-        if mesh is None or not getattr(mesh, "faces", None):
-            continue
-        P, loops = _mesh_arrays(mesh)
+        if isinstance(g, tuple):
+            _k, P, loops = g
+        else:
+            mesh = getattr(g, "mesh", None)
+            if mesh is None or not getattr(mesh, "faces", None):
+                continue
+            P, loops = _mesh_arrays(mesh)
         if not len(P):
             continue
         px, py, front = app.world_to_pixels(P)
