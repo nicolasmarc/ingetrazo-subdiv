@@ -995,4 +995,6 @@ FR = {
     'Select closed curves on at least two of the Top, Side and Front planes (Ctrl-click in the list).': 'Sélectionnez des courbes fermées sur au moins deux des plans Dessus, Côté et Face (Ctrl+clic dans la liste).',
     '{n} curve(s) deleted': '{n} courbe(s) supprimée(s)',
     'Type the value; Tab goes to the next one (size, points, sides), Enter applies, Esc cancels': 'Tapez la valeur ; Tab passe à la suivante (taille, points, côtés), Entrée applique, Échap annule',
+    'Paint over what to pick. Its size: Ctrl + mouse wheel, or + / - (also [ and ]).': "Peignez sur ce qu'il faut prendre. Sa taille : Ctrl + molette, ou + / - (aussi [ et ]).",
+    'Brush size: {n} px (Ctrl + wheel, + / - or [ ] to change it)': 'Taille du pinceau : {n} px (Ctrl + molette, + / - ou [ ] pour la changer)',
 }

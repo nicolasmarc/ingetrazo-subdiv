@@ -1824,7 +1824,8 @@ class SubdPanel(QWidget):
                     "Drag left to right: what lies wholly inside. Right to left: what it "
                     "touches too."),
                    ("lasso", "shape_lasso", "Lasso", "Draw a loop round what to pick."),
-                   ("brush", "shape_brush", "Brush", "Paint over what to pick."))
+                   ("brush", "shape_brush", "Brush", "Paint over what to pick. Its size: "
+                    "Ctrl + mouse wheel, or + / - (also [ and ])."))
 
     def _make_pick_buttons(self) -> list:
         """Filter and shape of the selection: what a box, a lasso or the brush picks.
@@ -1951,9 +1952,21 @@ class SubdPanel(QWidget):
             if t == QEvent.MouseMove and self.pick_shape == "brush" and not ev.buttons():
                 self._brush_hover = (ev.position().x(), ev.position().y())   # the brush circle
                 vp.update()
-            if (t == QEvent.KeyPress and self.pick_shape == "brush"
-                    and ev.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight)):
-                self._brush_resize(-1 if ev.key() == Qt.Key_BracketLeft else 1)
+            sk = getattr(self, "sketch_panel", None)
+            if (t in (QEvent.KeyPress, QEvent.ShortcutOverride) and self.pick_shape == "brush"
+                    and not (sk is not None and sk.active)
+                    and ev.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Plus,
+                                     Qt.Key_Minus, Qt.Key_Equal)):
+                if t == QEvent.KeyPress:                     # [ ] or + -: the brush size
+                    self._brush_resize(-1 if ev.key() in (Qt.Key_BracketLeft, Qt.Key_Minus)
+                                       else 1)
+                ev.accept()
+                return True
+            if (t == QEvent.Wheel and self.pick_shape == "brush"
+                    and ev.modifiers() & Qt.ControlModifier):
+                dy = ev.angleDelta().y()                      # Ctrl + wheel: the brush size
+                if dy:
+                    self._brush_resize(1 if dy > 0 else -1)
                 return True
             return False
         if t == QEvent.MouseMove:
@@ -2013,7 +2026,7 @@ class SubdPanel(QWidget):
     def _brush_resize(self, step: int) -> None:
         r = max(4.0, min(120.0, self.brush_px * (1.25 if step > 0 else 0.8)))
         QSettings().setValue("subdiv/pick/brush_px", r)
-        self._say(T("Brush size: {n} px ([ and ] to change it)", n=int(round(r))))
+        self._say(T("Brush size: {n} px (Ctrl + wheel, + / - or [ ] to change it)", n=int(round(r))))
         self.app.viewport.update()
 
     def _brush_start(self, m) -> None:
@@ -5489,7 +5502,8 @@ class _DragFilter(QObject):
                         return True
             pn0 = self.panel
             if t in (QEvent.MouseButtonPress, QEvent.MouseMove, QEvent.MouseButtonRelease,
-                     QEvent.KeyPress, QEvent.ShortcutOverride) and pn0.marquee_event(ev, t):
+                     QEvent.KeyPress, QEvent.ShortcutOverride, QEvent.Wheel) \
+                    and pn0.marquee_event(ev, t):
                 return True
             if (t in (QEvent.ShortcutOverride, QEvent.KeyPress) and pn0._live is None
                     and pn0._box_dlg is None and pn0.tag_wants_key(ev)):

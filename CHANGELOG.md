@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Brush size: Ctrl + mouse wheel, or + / - (the [ ] keys are awkward on an AZERTY keyboard; they still work), and the brush's tooltip says so.
 - Sketch: the blue box shows one field per value (width and height, radius and points, radius and sides); Tab goes to the next one (Shift+Tab back), the field it is on is blue, and a plain number typed goes in it (no more "24p" / "8s", which still work); Tab inside the typed field keeps the value and goes on, Enter applies them all.
 - Shift while dragging a sketch point keeps it on one axis of its plane (it did that for a whole curve only); Shift while dragging cage points freely keeps them on one axis of the handles.
 - Delete removes the chosen sketch curves (one clicked, or several chosen with Ctrl / Shift) with any tool, not only Move points; Ctrl+Z brings them back. The Delete curve icon is gone from the sketch palette (still in the right-click menu).
