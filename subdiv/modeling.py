@@ -1312,3 +1312,123 @@ def close_volume(cage: Cage, tol: float = 0.04, edges=None) -> tuple[int, int]:
     if lids and not cage.is_consistent():
         cage.orient()
     return lids, left
+
+
+def guide_chains(curves, tol: float = 1e-7) -> list:
+    """The sketch curves (dicts with ``pts``, ``closed``) joined end to end where their
+    ends meet (as after a cut): a list of point arrays, one per chain of open curves."""
+    import numpy as np
+    open_c = [np.asarray(c["pts"], dtype=float).reshape(-1, 3) for c in curves
+              if not c.get("closed") and len(c.get("pts") or ()) >= 2]
+    used = [False] * len(open_c)
+    out = []
+    for s in range(len(open_c)):
+        if used[s]:
+            continue
+        used[s] = True
+        cur = open_c[s]
+        grown = True
+        while grown:
+            grown = False
+            for k, q in enumerate(open_c):
+                if used[k]:
+                    continue
+                for qq in (q, q[::-1]):
+                    if np.linalg.norm(cur[-1] - qq[0]) <= tol:
+                        cur = np.vstack([cur, qq[1:]])
+                    elif np.linalg.norm(cur[0] - qq[-1]) <= tol:
+                        cur = np.vstack([qq[:-1], cur])
+                    else:
+                        continue
+                    used[k] = grown = True
+                    break
+        out.append(cur)
+    return out
+
+
+def _guide_points(P, spacing):
+    """The inner points a guide gives the cage: its own points, or, for a dense curve
+    (laid on a surface), its corners and evenly spaced points between them."""
+    import numpy as np
+    inner = P[1:-1]
+    seg = np.linalg.norm(np.diff(P, axis=0), axis=1)
+    L = float(seg.sum())
+    want = max(1, int(round(L / max(spacing, 1e-9))))
+    if len(inner) <= max(8, 2 * want):
+        return [tuple(map(float, p)) for p in inner]
+    keep = [0]
+    for i in range(1, len(P) - 1):                       # corners stay
+        a, b = P[i] - P[i - 1], P[i + 1] - P[i]
+        na, nb = np.linalg.norm(a), np.linalg.norm(b)
+        if na > 1e-12 and nb > 1e-12 and float(a @ b) / (na * nb) < math.cos(math.radians(25)):
+            keep.append(i)
+    keep.append(len(P) - 1)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    out = []
+    for a, b in zip(keep, keep[1:]):
+        span = s[b] - s[a]
+        n = max(1, int(round(span / max(spacing, 1e-9))))
+        for k in range(1, n):
+            t = s[a] + span * k / n
+            i = int(np.searchsorted(s, t)) - 1
+            i = min(max(i, 0), len(P) - 2)
+            u = 0.0 if seg[i] < 1e-15 else (t - s[i]) / seg[i]
+            out.append(tuple(map(float, P[i] + (P[i + 1] - P[i]) * u)))
+        if b != len(P) - 1:
+            out.append(tuple(map(float, P[b])))
+    return out
+
+
+def close_with_guides(cage: Cage, chains, skin_pts=None, tol_share: float = 0.35) -> tuple[int, list]:
+    """Close openings along guide curves: a chain whose two ends lie on two points of
+    one opening's border cuts that opening in two lids that meet along it (its inner
+    points become points of the cage). ``skin_pts``: where each cage point shows on the
+    smooth surface (snapped ends are there). Returns (lids made, chains not used)."""
+    import numpy as np
+    V = np.asarray(cage.verts, dtype=float)
+    S = np.asarray(skin_pts, dtype=float)[:len(V)] if skin_pts is not None else V
+    lids, unused = 0, []
+    for P in chains:
+        P = np.asarray(P, dtype=float)
+        done = False
+        for loop in cage.boundary_loops():
+            loop = list(loop)
+            if len(loop) < 3:
+                continue
+            Lp = V[loop]
+            edge = float(np.mean(np.linalg.norm(Lp - np.roll(Lp, -1, axis=0), axis=1)))
+            tol = edge * tol_share
+
+            def end_at(q):
+                d = np.minimum(np.linalg.norm(V[loop] - q, axis=1),
+                               np.linalg.norm(S[loop] - q, axis=1))
+                k = int(np.argmin(d))
+                return k if d[k] <= tol else None
+            i, j = end_at(P[0]), end_at(P[-1])
+            if i is None or j is None or i == j:
+                continue
+            n = len(loop)
+            inner = _guide_points(P, edge)
+            if (j - i) % n == 1 and not inner or (i - j) % n == 1 and not inner:
+                continue                                  # along the border: nothing to cut
+            ids = []
+            for p in inner:
+                ids.append(len(cage.verts))
+                cage.verts.append(tuple(p))
+            a_side = [loop[(i + k) % n] for k in range((j - i) % n + 1)]     # i .. j
+            b_side = [loop[(j + k) % n] for k in range((i - j) % n + 1)]     # j .. i
+            p1 = a_side + list(reversed(ids))            # back from j to i along the guide
+            p2 = b_side + ids                            # from i to j along the guide
+            if len(p1) < 3 or len(p2) < 3:
+                del cage.verts[len(cage.verts) - len(ids):]
+                continue
+            cage.close_hole(p1)
+            cage.close_hole(p2)
+            lids += 2
+            done = True
+            break
+        if not done:
+            unused.append(P)
+    if lids and not cage.is_consistent():
+        cage.orient()
+    return lids, unused

@@ -1012,4 +1012,5 @@ FR = {
     'Middle': 'Milieu',
     'Moving the point along {v0}': 'Déplacement du point selon {v0}',
     'Cut a curve in two where you click it (near its middle: the middle; Enter: the middle). The new point gets X, Y, Z arrows.': 'Coupe une courbe en deux là où vous la cliquez (près du milieu : au milieu ; Entrée : au milieu). Le nouveau point reçoit des flèches X, Y, Z.',
+    '{n} lids put along the guide curve': '{n} couvercles posés le long de la courbe guide',
 }

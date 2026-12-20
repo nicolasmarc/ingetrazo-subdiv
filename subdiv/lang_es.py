@@ -1012,4 +1012,5 @@ ES = {
     'Middle': 'Mitad',
     'Moving the point along {v0}': 'Moviendo el punto según {v0}',
     'Cut a curve in two where you click it (near its middle: the middle; Enter: the middle). The new point gets X, Y, Z arrows.': 'Corta una curva en dos donde la pulsa (cerca de la mitad: en la mitad; Intro: la mitad). El nuevo punto recibe flechas X, Y, Z.',
+    '{n} lids put along the guide curve': '{n} tapas puestas a lo largo de la curva guía',
 }

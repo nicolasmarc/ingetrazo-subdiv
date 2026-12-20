@@ -3286,6 +3286,24 @@ class SubdPanel(QWidget):
             return
         cage, levels, lines = _state(g)
         cage = cage.copy()
+        sk = getattr(self, "sketch_panel", None)
+        if sk is not None and sk.curves:              # sketch guides across an opening
+            chosen = sk._chosen() or sk.curves
+            try:
+                skin = self._skin_of(g).verts
+            except Exception:                                    # noqa: BLE001
+                skin = None
+            chains = modeling.guide_chains(chosen)
+            lids, _rest = modeling.close_with_guides(cage, chains, skin)
+            if lids:
+                self._commit(g, cage, levels, lines)
+                self._clear_sel()
+                msg = T("{n} lids put along the guide curve", n=lids)
+                if cage.is_closed():
+                    msg += " — " + T("the piece is a closed volume")
+                self._say(msg)
+                self._sync()
+                return
         ef = cage.edge_faces()
         picked = [(x[1], x[2]) for x in self._sels()
                   if x and x[0] == "e" and len(ef.get(ekey(x[1], x[2]), ())) == 1]

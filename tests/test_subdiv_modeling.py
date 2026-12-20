@@ -643,3 +643,21 @@ def test_close_volume_two_boxes_pulled_out_of_one_wall():
     c.smooth_detailed(2)
     c = base.copy()
     assert close_volume(c, edges=[(4, 5)]) == (1, 0)
+
+
+def test_close_an_opening_along_a_guide_curve():
+    import numpy as np
+    from subdiv import modeling
+    from subdiv.edit import Cage
+    # an open box (no top): its rim is the square z = 1
+    V = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+    F = [(0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    c = Cage(V, F)
+    # a guide from one rim corner to the opposite one, cut in two, its middle pulled down
+    curves = [{"pts": [[0, 0, 1], [0.5, 0.5, 0.6]]}, {"pts": [[0.5, 0.5, 0.6], [1, 1, 1]]}]
+    chains = modeling.guide_chains(curves)
+    assert len(chains) == 1 and len(chains[0]) == 3
+    lids, rest = modeling.close_with_guides(c, chains)
+    assert lids == 2 and not rest
+    assert c.is_closed() and c.is_consistent()
+    assert len(c.verts) == 9 and np.allclose(c.verts[8], (0.5, 0.5, 0.6))
