@@ -355,7 +355,7 @@ class SketchPanel(QWidget):
         self.taper.setValue(100)
         self.taper.setToolTip(T("100 keeps the shape; less narrows it towards the far end."))
         self.caps = QCheckBox(T("Close the ends"))
-        self.caps.setChecked(True)
+        self.caps.setChecked(False)          # a curve pulled gives a surface; Fill then pull: a volume
         self.rev_axis = QComboBox()
         for k, lab in enumerate(("Around X", "Around Y", "Around Z")):
             self.rev_axis.addItem(T(lab), k)
