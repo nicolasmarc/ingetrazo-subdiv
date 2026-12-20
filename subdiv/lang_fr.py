@@ -1021,4 +1021,8 @@ FR = {
     'Select edges (double-click: a loop) or faces first': "Sélectionnez d'abord des arêtes (double-clic : une boucle) ou des faces",
     'SubD curve': 'Courbe SubD',
     '{n} sketch curves taken from the piece (chosen)': "{n} courbes d'esquisse tirées de la pièce (choisies)",
+    'A closed curve has no end to weld.': "Une courbe fermée n'a pas d'extrémité à souder.",
+    '{n} curves welded into one': '{n} courbes soudées en une seule',
+    'closed': 'fermée',
+    'Join the selected curve to the curves whose ends are within this distance of its own. With several curves chosen: those are joined end to end (small gaps closed).': 'Joint la courbe choisie aux courbes dont les extrémités sont à moins de cette distance des siennes. Avec plusieurs courbes choisies : celles-ci sont jointes bout à bout (petits écarts refermés).',
 }

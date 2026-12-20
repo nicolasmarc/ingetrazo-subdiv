@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- The SubD right-click menu opens again on IngeTrazo 0.6.6+ (it opens its menu on the right button's release, which the extension did not catch).
+- Weld: with several curves chosen, those are joined end to end (gaps up to 2 % of their size closed); a closed curve says it has no end to weld.
 - Extract the curves (sketch), right-click menu: the selected edges, or the outline of the selected faces, become sketch curves lying on the smooth surface (one per chain, closed for a loop), to cut, move, use as a profile, path or guide.
 - Right-click anywhere on a SubD body (another piece, a tile, the rest of a work zone) opens the SubD menu directly (that piece becomes the active one); the model's menu stays for everything else. The highlight under the mouse is quiet again: no halo, nothing over what is already selected, no corner dots while a filter is on.
 - Selected faces are drawn as one outline each on the surface (not every small triangle of it): a loop of faces on a fine body no longer slows the view (64 ms to 2 ms per frame).

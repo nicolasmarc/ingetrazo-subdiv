@@ -429,7 +429,8 @@ class SketchPanel(QWidget):
             ("cut_cross", "Cut at crossings", "Cut the selected curve and the curves it "
              "crosses, on the same plane, at the crossing points.", self.op_cut_cross, None),
             ("weld", "Weld", "Join the selected curve to the curves whose ends are within "
-             "this distance of its own.", self.op_weld, ("Distance", "weld_tol")),
+             "this distance of its own. With several curves chosen: those are joined end to "
+             "end (small gaps closed).", self.op_weld, ("Distance", "weld_tol")),
             ("project", "Project onto the plane", "Copy of the selected curve flattened onto "
              "the working plane chosen above.", self.op_project, None),
             ("import", "Import sketches", "Add the sketch curves saved in another IngeTrazo "
@@ -1324,7 +1325,19 @@ class SketchPanel(QWidget):
         c = self._need()
         if c is None:
             return
-        res = sketch.weld_chain(self.curves, c["id"], self._metres(self.weld_tol))
+        tol = max(self._metres(self.weld_tol), 1e-7)
+        pool = self.curves
+        chosen = [x for x in self._chosen() if not x.get("closed")]
+        if len(chosen) > 1:                  # several curves chosen: join those, their
+            pool = chosen                    # ends a little apart (2 % of their size) too
+            P = np.vstack([np.asarray(x["pts"], float).reshape(-1, 3) for x in chosen])
+            tol = max(tol, 0.02 * float(np.linalg.norm(P.max(axis=0) - P.min(axis=0))))
+            if c.get("closed") or c not in chosen:
+                c = chosen[0]
+        if c.get("closed"):
+            self.panel.status.setText(T("A closed curve has no end to weld."))
+            return
+        res = sketch.weld_chain(pool, c["id"], tol)
         if res is None:
             self.panel.status.setText(T("Nothing to weld within that distance."))
             return
@@ -1341,8 +1354,11 @@ class SketchPanel(QWidget):
                 out.append(cu)
         self.curves = out
         self.sel, self.sel_pt = new["id"], None
+        self.picked = [new["id"]]
         self._fill_list()
         self._save()
+        self.panel._say(T("{n} curves welded into one", n=len(used)) +
+                        (" — " + T("closed") if closed else ""))
         self.app.viewport.update()
 
     def op_project(self) -> None:

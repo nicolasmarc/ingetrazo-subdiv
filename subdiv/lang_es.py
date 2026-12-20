@@ -1021,4 +1021,8 @@ ES = {
     'Select edges (double-click: a loop) or faces first': 'Seleccione primero aristas (doble clic: un bucle) o caras',
     'SubD curve': 'Curva SubD',
     '{n} sketch curves taken from the piece (chosen)': '{n} curvas de boceto sacadas de la pieza (elegidas)',
+    'A closed curve has no end to weld.': 'Una curva cerrada no tiene extremo que soldar.',
+    '{n} curves welded into one': '{n} curvas soldadas en una sola',
+    'closed': 'cerrada',
+    'Join the selected curve to the curves whose ends are within this distance of its own. With several curves chosen: those are joined end to end (small gaps closed).': 'Une la curva elegida con las curvas cuyos extremos están a menos de esta distancia de los suyos. Con varias curvas elegidas: se unen extremo con extremo (se cierran pequeños huecos).',
 }

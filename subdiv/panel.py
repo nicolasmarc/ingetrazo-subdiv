@@ -5926,6 +5926,24 @@ class _DragFilter(QObject):
                 if sk is not None and sk.context_curve(ev):
                     return True
                 return bool(self.panel.context_event(ev))
+            if (t == QEvent.MouseButtonRelease and ev.button() == Qt.RightButton
+                    and hasattr(obj, "_right_drag_start")):
+                # IngeTrazo 0.6.6+ opens its menu here, on a right click (not a drag)
+                start = getattr(obj, "_right_drag_start", None)
+                if start is not None and not getattr(obj, "_right_drag_active", False):
+                    try:
+                        far = obj._right_drag_exceeds_threshold(ev.position())
+                    except Exception:                            # noqa: BLE001
+                        far = False
+                    if not far:
+                        cev = _ClickMenuEvent(ev.position().toPoint(),
+                                              ev.globalPosition().toPoint())
+                        self.panel.clear_hover()
+                        used = ((sk is not None and sk.context_curve(cev))
+                                or self.panel.context_event(cev))
+                        if used:
+                            obj._right_drag_start = None
+                            return True
             if t == QEvent.MouseMove:
                 if not ev.buttons():
                     self.panel.hover_move(ev)
@@ -6004,6 +6022,19 @@ def _icon(key: str):
     return icons.tool_icon(key)
 
 
+
+
+class _ClickMenuEvent:
+    """A right click seen as a context-menu event (``pos`` / ``globalPos``)."""
+
+    def __init__(self, pos, global_pos) -> None:
+        self._pos, self._global = pos, global_pos
+
+    def pos(self):
+        return self._pos
+
+    def globalPos(self):                                        # noqa: N802
+        return self._global
 
 def _edge_chains(edges):
     """Cage edges (a, b) joined into chains: [(points in order, closed)]. A point where
