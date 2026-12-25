@@ -1577,6 +1577,7 @@ class SketchPanel(QWidget):
             from . import group as subdiv_group
             from .panel import _state
             g.ext[subdiv_group.KEY]["link"] = self._link_of(_state(g)[0], recipe)
+            self._mirror_piece(g, recipe)
         pn._clear_sel()
         pn._say(T("SubD made from the curve — click a point, edge or face of the cage"))
         pn._sync()
@@ -1867,6 +1868,19 @@ class SketchPanel(QWidget):
             new.ext[subdiv_group.KEY]["link"] = self._link_of(cage, link)
             olds.append(g)
             news.append(new)
+        for new in list(news):                    # a kept mirror piece follows it
+            tie = new.ext[subdiv_group.KEY].get("mirror")
+            other = next((x for x in self.app.scene.groups
+                          if tie and x.uid == tie.get("uid")), None)
+            if other is None or other in olds or _state(other) is None:
+                continue
+            _c, levels, lines = _state(other)
+            m = subdiv_group.mirror_cage(_state(new)[0], tie["point"], tie["normal"])
+            twin = subdiv_group.build_group(m, levels, Group, Mesh, QVector3D,
+                                            name=other.name, lines=lines)
+            subdiv_group.carry_over(other, twin)
+            olds.append(other)
+            news.append(twin)
         if not news:
             return
         stack = getattr(vp.history, "undo_stack", [])
@@ -1879,6 +1893,54 @@ class SketchPanel(QWidget):
         if callable(notify):
             notify()
         vp.update()
+
+    def _sym_plane(self, ids):
+        """The mirror plane shared by the curves ``ids`` when every one of them is tied
+        to a mirror curve that is not itself among them, else None."""
+        plane = None
+        for i in ids:
+            c = next((x for x in self.curves if x["id"] == i), None)
+            if c is None:
+                return None
+            tie = c.get("sym")
+            if tie:
+                other = tie.get("of")
+            else:
+                o = next((x for x in self.curves if (x.get("sym") or {}).get("of") == i), None)
+                tie, other = (o.get("sym") if o else None), (o["id"] if o else None)
+            if not tie or other in ids:
+                return None
+            here = (tuple(map(float, tie["point"])), tuple(map(float, tie["normal"])))
+            if plane is None:
+                plane = here
+            elif not (np.allclose(plane[0], here[0]) and np.allclose(plane[1], here[1])):
+                return None
+        return plane
+
+    def _mirror_piece(self, g, recipe) -> None:
+        """A piece made from curves kept in symmetry gets its mirror piece at once, in the
+        same undo step. The two stay mirrors: an edit of one is made on the other."""
+        from . import group as subdiv_group
+        from . import host as _host
+        from .panel import _state, _Swap, Group, Mesh
+        from PySide6.QtGui import QVector3D
+        plane = self._sym_plane(recipe.get("ids") or [])
+        st = _state(g)
+        if plane is None or st is None:
+            return
+        cage, levels, lines = st
+        m = subdiv_group.mirror_cage(cage, plane[0], plane[1])
+        new = subdiv_group.build_group(m, levels, Group, Mesh, QVector3D,
+                                       name=(g.name or "SubD") + " ⇋", lines=lines)
+        tie = {"point": list(plane[0]), "normal": list(plane[1])}
+        g.ext[subdiv_group.KEY]["mirror"] = dict(tie, uid=new.uid)
+        new.ext[subdiv_group.KEY]["mirror"] = dict(tie, uid=g.uid)
+        vp = self.app.viewport
+        stack = getattr(vp.history, "undo_stack", [])
+        top = stack[-1] if stack else None
+        cmd = _Swap(None, new)
+        if not (top is not None and _host.can_amend() and _host.amend_last(top, cmd)):
+            vp.history.execute(cmd)
 
     def _link_of(self, cage, link) -> dict:
         """What a piece made from curves remembers: how it was made, the curves as they

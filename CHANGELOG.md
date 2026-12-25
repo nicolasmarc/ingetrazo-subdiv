@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Kept symmetry goes on to the pieces: extruding (or lofting, sweeping…) a curve kept in symmetry also makes its mirror piece, in the same undo step. The two pieces stay mirrors (a cage edit of one is made on the other) until the symmetry is lifted from the right-click menu. / La symétrie conservée passe aux pièces : extruder une courbe liée crée aussi la pièce miroir, dans la même étape d'annulation ; les deux restent miroirs jusqu'à « Lever la symétrie ».
 - Kept symmetry: Mirror makes a copy that stays the mirror of its curve both ways (live while a point is dragged; the pieces made from either follow), marked ⇋ in the list, until Lift the symmetry (right-click). Option Keep the symmetry in Values, on by default.
 - The snap marker shows before the first click too (it was missing while the sketch had no curve).
 - Ctrl+C / Ctrl+V for curves: with SubD edges selected, Ctrl+C copies their curves and Ctrl+V pastes them as sketch curves; with sketch curves chosen, Ctrl+V pastes a copy. Faces still copy as faces.

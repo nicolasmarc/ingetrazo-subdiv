@@ -1220,6 +1220,8 @@ class SubdPanel(QWidget):
         self._add_visibility(menu)
         if any(x and x[0] in "ef" for x in sels):
             menu.addAction(T("Extract the curves (sketch)"), self.extract_curves)
+        if g is not None and ((g.ext or {}).get(subdiv_group.KEY) or {}).get("mirror"):
+            menu.addAction(T("Lift the symmetry"), self.lift_piece_symmetry)
         if any(x and x[0] == "f" for x in sels):
             menu.addAction(T("Copy faces"), self.copy_faces)
         if self._clip:
@@ -2773,7 +2775,59 @@ class SubdPanel(QWidget):
     HUGE_TRIS = 40000          # past this at level 1, edits show the cage until the pause
     REFINE_MS = 450            # the full surface is built after this long without an edit
 
+    _mirroring = False
+
     def _commit(self, old, cage: Cage, levels: int, lines: str, final: bool = False) -> None:
+        stack = getattr(self.app.viewport.history, "undo_stack", None)
+        before = stack[-1] if stack else None
+        self._commit_core(old, cage, levels, lines, final)
+        if self._mirroring or old is None:
+            return
+        stack = getattr(self.app.viewport.history, "undo_stack", None)
+        if stack is not None and (not stack or stack[-1] is before):
+            return                                # nothing was applied
+        g = self.active_group()
+        if g is not None and ((g.ext or {}).get(subdiv_group.KEY) or {}).get("mirror"):
+            self._mirroring = True
+            try:
+                self.mirror_partner(g)
+            finally:
+                self._mirroring = False
+                self.active_uid = g.uid
+
+    def mirror_partner(self, g, amend=True) -> None:
+        """``g`` changed: its kept mirror piece becomes its exact mirror again, in the same
+        undo step."""
+        tie = ((g.ext or {}).get(subdiv_group.KEY) or {}).get("mirror")
+        if not tie or _state(g) is None:
+            return
+        other = next((x for x in self.app.scene.groups if x.uid == tie.get("uid")), None)
+        if other is None or _state(other) is None:
+            g.ext[subdiv_group.KEY].pop("mirror", None)
+            return
+        m = subdiv_group.mirror_cage(_state(g)[0], tie["point"], tie["normal"])
+        _c, levels, lines = _state(other)
+        new = subdiv_group.build_group(m, levels, Group, Mesh, QVector3D, name=other.name,
+                                       lines=lines)
+        subdiv_group.carry_over(other, new)
+        vp = self.app.viewport
+        stack = getattr(vp.history, "undo_stack", [])
+        top = stack[-1] if stack else None
+        cmd = _Swap(other, new)
+        if not (amend and top is not None and _host.can_amend() and _host.amend_last(top, cmd)):
+            vp.history.execute(cmd)
+
+    def lift_piece_symmetry(self) -> None:
+        g = self.active_group()
+        tie = ((g.ext or {}).get(subdiv_group.KEY) or {}).get("mirror") if g is not None else None
+        if not tie:
+            return
+        for x in self.app.scene.groups:
+            if x is g or x.uid == tie.get("uid"):
+                ((x.ext or {}).get(subdiv_group.KEY) or {}).pop("mirror", None)
+        self._say(T("Symmetry lifted ({n})", n=1))
+
+    def _commit_core(self, old, cage: Cage, levels: int, lines: str, final: bool = False) -> None:
         vp = self.app.viewport
         prior = _state(old)[0] if old is not None and _state(old) is not None else None
         same_faces = prior is not None and len(prior.faces) == len(cage.faces) \
@@ -3246,7 +3300,7 @@ class SubdPanel(QWidget):
         vp = self.app.viewport
         ext = subdiv_group.make_ext(cage, levels, lines, g.mesh)
         for k, v in ((g.ext or {}).get(subdiv_group.KEY) or {}).items():
-            if k in ("zone", "tiles", "link"):        # the zone, the tiles, the curve link stay
+            if k in ("zone", "tiles", "link", "mirror"):   # zone, tiles, curve link, mirror stay
                 ext[subdiv_group.KEY][k] = v
         vp.history.execute(_SetExt(g, ext))
         notify = getattr(vp, "notify_scene_changed", None)

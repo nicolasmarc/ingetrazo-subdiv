@@ -743,6 +743,23 @@ def carry_over(old, new) -> None:
         n["zone"] = dict(o["zone"])
     if n is not None and "link" in o and "link" not in n:   # the curves it was made from
         n["link"] = o["link"]
+    if n is not None and "mirror" in o and "mirror" not in n:   # its kept mirror piece
+        n["mirror"] = dict(o["mirror"])
+
+
+def mirror_cage(cage, point, normal):
+    """The cage reflected through the plane (``point``, ``normal``): points mirrored, each
+    face turned the other way so it still faces out. Point i stays point i, so the two
+    pieces can follow each other point for point."""
+    import numpy as _np
+    c = cage.copy()
+    P = _np.asarray(c.verts, dtype=float)
+    n = _np.asarray(normal, dtype=float)
+    n = n / (_np.linalg.norm(n) or 1.0)
+    d = (P - _np.asarray(point, dtype=float)) @ n
+    c.verts = [tuple(map(float, q)) for q in (P - 2.0 * _np.outer(d, n))]
+    c.faces = [tuple(reversed(tuple(f))) for f in c.faces]
+    return c
 
 
 class StateCache:

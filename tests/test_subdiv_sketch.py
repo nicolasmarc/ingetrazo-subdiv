@@ -228,3 +228,14 @@ def test_kept_mirror_follows_both_ways():
     assert SketchPanel.sync_mirrors(f)
     assert np.allclose(src["pts"][0], [1.5, 0.5, 0.0])
     assert not SketchPanel.sync_mirrors(f)               # nothing changed: nothing copied
+
+
+def test_mirror_cage_keeps_point_order_and_turns_faces():
+    import numpy as np
+    from subdiv.edit import Cage
+    from subdiv.group import mirror_cage
+    c = Cage([(1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0)], [(0, 1, 2, 3)])
+    m = mirror_cage(c, (0, 0, 0), (1, 0, 0))
+    assert np.allclose(np.array(m.verts), np.array(c.verts) * [-1, 1, 1])
+    assert tuple(m.faces[0]) == (3, 2, 1, 0)
+    assert c.verts[0] == (1, 0, 0)                      # the original is untouched
