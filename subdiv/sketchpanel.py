@@ -351,9 +351,10 @@ class SketchPanel(QWidget):
         for k, lab in enumerate(("X =", "Y =", "Z =")):
             self.cut_axis.addItem(lab, k)
         self.seg = QSpinBox()
-        self.seg.setRange(8, 360)
-        self.seg.setValue(24)
-        self.seg.setToolTip(T("A circle is cut into this many straight segments."))
+        self.seg.setRange(3, 360)
+        self.seg.setValue(8)
+        self.seg.setToolTip(T("Circles, ellipses and arcs are smooth curves with this many "
+                              "control points for a full turn (light to make SubD from)."))
         self.sides = QSpinBox()
         self.sides.setRange(3, 64)
         self.sides.setValue(6)
@@ -392,7 +393,7 @@ class SketchPanel(QWidget):
             ("Points", self.npts), ("Offset", self.off_d), ("Fillet", self.fil_r),
             ("Weld", self.weld_tol), ("Mirror", self.mir_axis), ("", self.keep_sym),
             ("Cut at plane", self.cut_axis),
-            ("", self.cut_val), ("Segments in a circle", self.seg), ("Polygon sides", self.sides),
+            ("", self.cut_val), ("Control points in a circle", self.seg), ("Polygon sides", self.sides),
             ("Distance", self.ext_d), ("Segments", self.ext_n), ("Direction", self.ext_dir),
             ("Size at the end (%)", self.taper), ("", self.both), ("", self.caps),
             ("Revolve", self.rev_axis), ("", self.rev_angle), ("", self.rev_n),
@@ -917,8 +918,8 @@ class SketchPanel(QWidget):
         text = {k: h for k, _l, h in TOOLS}.get(key)
         self.hint.setText(T(text) if text else "")
         target = {"polygon": (self.sides, "Number of sides"),
-                  "circle": (self.seg, "Segments in a circle"),
-                  "ellipse": (self.seg, "Segments in a circle")}.get(key)
+                  "circle": (self.seg, "Control points in a circle"),
+                  "ellipse": (self.seg, "Control points in a circle")}.get(key)
         self._inline_target = None
         if target is not None:
             spin, label = target
@@ -2636,12 +2637,22 @@ class SketchPanel(QWidget):
         return False
 
     # ---- making curves -----------------------------------------------------------------
-    def _add(self, kind, uv, closed, **extra) -> None:
+    def _add_smooth(self, kind, ctrl_uv, closed) -> None:
+        """A circle, an ellipse or an arc: a smooth curve through its control points (few
+        points, so pieces made from it stay light and round)."""
+        self._add(kind, ctrl_uv, closed, _smooth=True)
+
+    def _add(self, kind, uv, closed, _smooth=False, **extra) -> None:
         view, off = self._plane()
         cid = sketch.next_id(self.curves)
         c = sketch.new_curve(cid, kind, view, off, sketch.to_world(view, off, uv), closed,
                              name=f"{T(NAMES[kind])} {cid}")
         c.update(extra)
+        if _smooth:
+            K = np.asarray(c["pts"], float)
+            c["ctrl"] = [[float(x) for x in q] for q in K]
+            c["pts"] = [[float(x) for x in q] for q in sketch.spline_pts(K, PER_SPAN, closed)]
+            c["kind"] = "spline"
         self._skin_finish(c)
         self.curves = list(self.curves) + [c]
         self.sel, self.sel_pt = cid, None
@@ -2811,7 +2822,7 @@ class SketchPanel(QWidget):
         elif t == "ellipse":
             if abs(p[0][0] - p[1][0]) < 1e-9 or abs(p[0][1] - p[1][1]) < 1e-9:
                 return
-            self._add("poly", sketch.ellipse_pts(p[0], p[1], self.seg.value()), True)
+            self._add_smooth("ellipse", sketch.ellipse_pts(p[0], p[1], self.seg.value()), True)
         elif t == "polygon":
             if math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]) < 1e-9:
                 return
@@ -2820,19 +2831,24 @@ class SketchPanel(QWidget):
             r = math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1])
             if r < 1e-9:
                 return
-            self._add("circle", sketch.circle_pts(p[0], r, self.seg.value()), True)
+            self._add_smooth("circle", sketch.circle_pts(p[0], r, self.seg.value()), True)
         elif t == "circle3":
             hit = sketch.circle_from_3(*p)
             if hit is None:
                 self.panel.status.setText(T("The three points line up: no circle."))
                 return
-            self._add("circle3", sketch.circle_pts(hit[0], hit[1], self.seg.value()), True)
+            self._add_smooth("circle3", sketch.circle_pts(hit[0], hit[1], self.seg.value()), True)
         elif t == "arc3":
             pts = sketch.arc_pts(*p)
             if pts is None:
                 self.panel.status.setText(T("The three points line up: no arc."))
                 return
-            self._add("arc3", pts, False)
+            P = np.asarray(pts, float)
+            turn = float(np.sum(np.linalg.norm(np.diff(P, axis=0), axis=1)))
+            c0, r0 = sketch.circle_from_3(*p) or (None, None)
+            frac = (turn / (2 * math.pi * r0)) if r0 else 0.25
+            k = max(3, int(round(self.seg.value() * frac)) + 1)
+            self._add_smooth("arc3", sketch.resample(P, k, False), False)
 
     # ---- editing -----------------------------------------------------------------------
     @staticmethod

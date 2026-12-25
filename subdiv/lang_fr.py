@@ -1043,4 +1043,6 @@ FR = {
     'Symmetry lifted ({n})': 'Symétrie levée ({n})',
     'No kept symmetry on these curves': 'Aucune symétrie gardée sur ces courbes',
     'Number of points of the selected curve, spread evenly along it (a control-point curve keeps its smooth shape).': 'Nombre de points de la courbe sélectionnée, répartis régulièrement (une courbe à points de contrôle reste lisse).',
+    'Control points in a circle': "Points de contrôle d'un cercle",
+    'Circles, ellipses and arcs are smooth curves with this many control points for a full turn (light to make SubD from).': 'Cercles, ellipses et arcs sont des courbes lisses avec ce nombre de points de contrôle pour un tour complet (légères pour en faire des SubD).',
 }
