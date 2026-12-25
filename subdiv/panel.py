@@ -1073,13 +1073,17 @@ class SubdPanel(QWidget):
             return
         from . import sketch as _sketch
         sk = self.sketch_panel
-        out = []
+        out, pairs = [], []
         for c in made:
             c = json.loads(json.dumps(c))
+            old_id = c.get("id")
             c["id"] = _sketch.next_id(sk.curves + out)
             c.pop("hidden", None)
             out.append(c)
+            if old_id is not None:
+                pairs.append((old_id, c))
         sk.curves = list(sk.curves) + out
+        sk.mirror_copies(pairs)                  # copies of symmetric curves stay so
         sk.picked = [c["id"] for c in out]
         sk.sel = out[-1]["id"]
         sk.sel_pt = None
@@ -5266,6 +5270,7 @@ class SubdPanel(QWidget):
                 d["copy_ids"] = [start + k for k in range(len(new))]
             for c, cid in zip(new, d["copy_ids"]):
                 c["id"] = cid
+                c.pop("sym", None)                  # tied again (to copies) at the end
             keep = [c for c in sk.curves if c["id"] not in d["copy_ids"]]
             sk.curves = keep + new
         else:
@@ -5387,6 +5392,9 @@ class SubdPanel(QWidget):
             if d["copy"] and d.get("copy_ids"):             # go on with the copies
                 sk.sel = d["copy_ids"][0]
                 sk.picked = list(d["copy_ids"])
+                by = {c["id"]: c for c in sk.curves}
+                sk.mirror_copies([(src["id"], by[cid]) for src, cid
+                                  in zip(d["source"], d["copy_ids"]) if cid in by])
             sk._save()
             sk._fill_list()
             what = {"move": T("{n} curves moved"), "rot": T("{n} curves turned"),

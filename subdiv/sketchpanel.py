@@ -8,6 +8,7 @@ a segment horizontal or vertical; Enter, a double click or a right click ends a 
 Esc cancels. Everything is saved in the document (see sketch.py and docstore.py)."""
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -1306,6 +1307,48 @@ class SketchPanel(QWidget):
         new["sym"] = {"of": src["id"], "point": [float(x) for x in point],
                       "normal": [float(x) for x in normal],
                       "a": self._sig(src), "b": self._sig(new)}
+
+    def _tie_of(self, cid):
+        """``(partner id, tie)`` of a curve kept in symmetry, or None."""
+        for c in self.curves:
+            if c["id"] == cid and c.get("sym"):
+                return c["sym"].get("of"), c["sym"]
+        for c in self.curves:
+            if (c.get("sym") or {}).get("of") == cid:
+                return c["id"], c["sym"]
+        return None
+
+    def mirror_copies(self, pairs) -> int:
+        """Copies of curves kept in symmetry keep it: ``pairs`` = (original id, copy dict,
+        already in ``self.curves``). A copy made with its mirror's copy is tied to it; a
+        copy made alone gets a mirror of its own. Returns how many mirrors were made."""
+        made = {o: c for o, c in pairs}
+        for _o, c in pairs:
+            c.pop("sym", None)                    # a copy is never tied to the originals
+        n = 0
+        for o, c in pairs:
+            info = self._tie_of(o)
+            if info is None:
+                continue
+            other, tie = info
+            P0, nrm = tie["point"], tie["normal"]
+            if other in made:
+                mine = next(x for x in self.curves if x["id"] == o)
+                if mine.get("sym"):               # this one is the mirror side: tie to the copy
+                    src = made[other]
+                    c["sym"] = {"of": src["id"], "point": list(P0), "normal": list(nrm),
+                                "a": self._sig(src), "b": self._sig(c)}
+                continue
+            m = json.loads(json.dumps(c))
+            m["id"] = sketch.next_id(self.curves)
+            m["name"] = f'{T("Mirror")} {c.get("name", "")}'.strip()
+            m.pop("hidden", None)
+            self._mirror_into(c, m, {"point": P0, "normal": nrm})
+            m["sym"] = {"of": c["id"], "point": list(P0), "normal": list(nrm),
+                        "a": self._sig(c), "b": self._sig(m)}
+            self.curves.append(m)
+            n += 1
+        return n
 
     def _mirror_into(self, frm, to, tie) -> None:
         P0, n = np.asarray(tie["point"], float), np.asarray(tie["normal"], float)
