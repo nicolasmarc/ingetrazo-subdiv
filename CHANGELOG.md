@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- A flipped piece made from curves stays flipped when its curves change (it was made again with the curve's own side out). / Une pièce retournée le reste quand ses courbes changent.
 - Lifting the symmetry of curves also frees the mirror pieces made from them: each piece then follows its own curves. Lifting it on a piece keeps the curves tied but stops mirroring cage edits. / Lever la symétrie des courbes libère aussi les pièces miroirs : chacune suit ses propres courbes.
 - Copies of curves kept in symmetry (move with Ctrl, Ctrl+C / Ctrl+V) keep it: a copy gets its own kept mirror, a curve copied with its mirror stays tied to that copy, and the originals are never moved by the copies. Lofting the sections of one side then makes the piece and its mirror. / Les copies de courbes symétriques gardent leur symétrie : chaque copie a son miroir, et un loft des sections d'un côté donne la pièce et son miroir.
 - Loft, sweep and revolve of control-point curves: one cage point per control point (8 control points give 8 points per curve, not one per drawn segment), and the strip's corners reach the curves' ends. / Loft, balayage et révolution de courbes à points de contrôle : un point de cage par point de contrôle.

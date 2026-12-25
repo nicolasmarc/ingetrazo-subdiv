@@ -1465,6 +1465,16 @@ class SketchPanel(QWidget):
         return n
 
     @staticmethod
+    def _keep_winding(new, old):
+        """``new`` with each face turned the way the same face of ``old`` is: a piece made
+        again from its curves keeps the side it shows (a flip is kept, a former mirror
+        piece stays outside out)."""
+        way = {frozenset(f): tuple(f) for f in old.faces}
+        c = new.copy()
+        c.faces = [way.get(frozenset(f), tuple(f)) for f in new.faces]
+        return c
+
+    @staticmethod
     def _match(want, got):
         """For each point of ``want`` the index of the same point in ``got``, or None."""
         if len(want) != len(got):
@@ -1969,7 +1979,8 @@ class SketchPanel(QWidget):
             new_made = {frozenset(f) for f in built.faces}
             if (mine == made and len(cage.verts) == len(gen)
                     and np.allclose(np.asarray(cage.verts, float), gen, atol=1e-9)):
-                out.append((g, built, self._link_of(built, link), cs))   # untouched: made again
+                made_again = self._keep_winding(built, cage)
+                out.append((g, made_again, self._link_of(built, link), cs))   # made again
             elif (new_made == made and len(built.verts) == len(gen)
                   and (mine == made or self._kept_shape(cage, link["faces"], len(gen)))):
                 res = cage.copy()                                # keep the piece's own edits
