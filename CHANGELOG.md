@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Loft, sweep and revolve of control-point curves: one cage point per control point (8 control points give 8 points per curve, not one per drawn segment), and the strip's corners reach the curves' ends. / Loft, balayage et révolution de courbes à points de contrôle : un point de cage par point de contrôle.
 - A piece made from curves keeps following them after an extrusion or other added faces: the new points move with the points they hang from, and the piece's own edits are kept across several curve moves. / Une pièce faite de courbes continue de les suivre après une extrusion : les nouveaux points suivent, et les retouches de la pièce sont gardées.
 - Kept symmetry goes on to the pieces: extruding (or lofting, sweeping…) a curve kept in symmetry also makes its mirror piece, in the same undo step. The two pieces stay mirrors (a cage edit of one is made on the other) until the symmetry is lifted from the right-click menu. / La symétrie conservée passe aux pièces : extruder une courbe liée crée aussi la pièce miroir, dans la même étape d'annulation ; les deux restent miroirs jusqu'à « Lever la symétrie ».
 - Kept symmetry: Mirror makes a copy that stays the mirror of its curve both ways (live while a point is dragged; the pieces made from either follow), marked ⇋ in the list, until Lift the symmetry (right-click). Option Keep the symmetry in Values, on by default.

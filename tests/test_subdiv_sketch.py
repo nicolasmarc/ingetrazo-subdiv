@@ -251,3 +251,12 @@ def test_points_added_since_move_with_their_made_points():
     assert SketchPanel._kept_shape(c, made, 4)
     d = SketchPanel._spread(c, np.array([[0.1, 0, 0]] * 4))
     assert d.shape == (len(c.verts), 3) and np.allclose(d, [0.1, 0, 0])
+
+
+def test_open_strip_keeps_equal_point_counts():
+    import numpy as np
+    from subdiv import sketch
+    a = np.array([[0, 0, 0], [0.1, 0, 0], [3, 0, 0]], float)
+    b = a + [0, 1, 0]
+    rs = sketch.open_strip_rings([a, b], 1)
+    assert np.allclose(rs[0], a) and np.allclose(rs[1], b)

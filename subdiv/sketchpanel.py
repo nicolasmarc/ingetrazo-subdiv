@@ -1669,22 +1669,37 @@ class SketchPanel(QWidget):
             return
         self._send(cage, {"op": "loft", "ids": [c["id"] for c in cs], "p": p})
 
+    @staticmethod
+    def _cage_src(c):
+        """The points a piece made from ``c`` is built on: one per control point for a
+        control-point curve (placed so the smoothed surface passes through them), else
+        the curve's own points."""
+        if c.get("ctrl"):
+            return sketch.through_points(np.asarray(c["ctrl"], float), [],
+                                         bool(c.get("closed", False)))
+        return np.asarray(c["pts"], float)
+
     def _build_loft(self, cs, p):
         from .edit import Cage
         from . import modeling
-        order = sketch.loft_order([c["pts"] for c in cs])
+        src = [self._cage_src(c) for c in cs]
+        order = sketch.loft_order(src)
         cs = [cs[i] for i in order]
+        src = [src[i] for i in order]
         seg = int(p["n"])
         if all(c.get("closed") for c in cs):
             cage, ids = Cage(), []
-            for c in cs:
-                ids.append([cage._new_vert(tuple(q)) for q in c["pts"]])
+            for P in src:
+                ids.append([cage._new_vert(tuple(map(float, q))) for q in P])
             modeling.loft(cage, ids, seg, p["caps"])
             cage.prune()
             return cage
         if not any(c.get("closed") for c in cs):
-            rings = sketch.open_strip_rings([c["pts"] for c in cs], seg)
-            return Cage(*sketch.faces_from_rings(rings, False, False, False))
+            rings = sketch.open_strip_rings(src, seg)
+            v, f = sketch.faces_from_rings(rings, False, False, False)
+            n = len(rings[0])                      # the strip's corners stay corners
+            last = (len(rings) - 1) * n
+            return Cage(v, f, vcreases={i: 10.0 for i in (0, n - 1, last, last + n - 1)})
         return T("Loft needs curves that are all closed or all open.")
 
     def make_sweep(self) -> None:
@@ -1706,8 +1721,8 @@ class SketchPanel(QWidget):
         from . import modeling
         prof, path = cs
         cage = Cage()
-        pid = [cage._new_vert(tuple(q)) for q in prof["pts"]]
-        qid = [cage._new_vert(tuple(q)) for q in path["pts"]]
+        pid = [cage._new_vert(tuple(map(float, q))) for q in self._cage_src(prof)]
+        qid = [cage._new_vert(tuple(map(float, q))) for q in self._cage_src(path)]
         modeling.sweep(cage, pid, qid, bool(path.get("closed")), p["caps"])
         cage.prune()
         return cage
@@ -1759,7 +1774,7 @@ class SketchPanel(QWidget):
         c = cs[0]
         ax = p["axis"]
         if ax[0] == "world":
-            rings, full = sketch.revolve_rings(c["pts"], int(ax[1]), p["angle"], p["n"])
+            rings, full = sketch.revolve_rings(self._cage_src(c), int(ax[1]), p["angle"], p["n"])
         else:
             if ax[0] == "curve":
                 line = next((x for x in self.curves if x["id"] == ax[1]), None)
@@ -1770,7 +1785,8 @@ class SketchPanel(QWidget):
             else:
                 a, b = ax[1], ax[2]
             a, b = np.asarray(a, float), np.asarray(b, float)
-            rings, full = sketch.revolve_rings_about(c["pts"], a, b - a, p["angle"], p["n"])
+            rings, full = sketch.revolve_rings_about(self._cage_src(c), a, b - a, p["angle"],
+                                                     p["n"])
         verts, faces = sketch.faces_from_rings(rings, bool(c.get("closed")), full,
                                                p["caps"] and not full)
         return Cage(verts, faces)

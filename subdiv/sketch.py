@@ -651,7 +651,10 @@ def open_strip_rings(curves_pts, segments=1):
     """Rings for a loft through open curves: resampled alike, turned to match, with
     ``segments`` linear steps between curves."""
     m = max(len(p) for p in curves_pts)
-    rs = [resample(p, m, False) for p in curves_pts]
+    if len({len(p) for p in curves_pts}) == 1:   # as many points each: kept as they are
+        rs = [np.asarray(p, dtype=float) for p in curves_pts]
+    else:
+        rs = [resample(p, m, False) for p in curves_pts]
     for k in range(1, len(rs)):
         if np.linalg.norm(rs[k][0] - rs[k - 1][0]) > np.linalg.norm(rs[k][-1] - rs[k - 1][0]):
             rs[k] = rs[k][::-1]
