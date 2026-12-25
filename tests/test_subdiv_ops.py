@@ -965,3 +965,15 @@ def test_edge_chains_for_extracted_curves():
     assert len(open_) == 1 and not open_[0][1] and set(open_[0][0]) == {4, 5, 6}
     two = _edge_chains([(0, 1), (1, 2), (2, 3), (3, 0), (7, 8)])
     assert sorted(c for _v, c in two) == [False, True]
+
+
+def test_symmetrize_pairs_nearly_mirrored_points():
+    from subdiv.edit import Cage
+    from subdiv import ops
+    c = Cage([(1, 0, 0), (-1.0, 0, 0.05), (0.004, 1, 0), (1, 1, 1), (-1, 1, 1)],
+             [(0, 2, 1), (3, 4, 2)])
+    sym = {"on": True, "point": (0, 0, 0), "normal": (1, 0, 0)}
+    assert len(ops.unpaired(c, sym)) == 3
+    new, moved, left = ops.symmetrize(c, sym, 1.0)
+    assert ops.unpaired(new, sym) == [] and left == 0 and moved == 2
+    assert new.verts[1] == (-1.0, 0.0, 0.0) and new.verts[0] == (1, 0, 0)

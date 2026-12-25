@@ -1426,6 +1426,55 @@ def mirror_partners(cage: Cage, sym: dict, tol: float | None = None) -> dict[int
     return out
 
 
+def unpaired(cage: Cage, sym: dict) -> list[int]:
+    """The points of the cage that have no mirror point (and are not on the plane)."""
+    have = mirror_partners(cage, sym)
+    return [i for i in range(len(cage.verts)) if i not in have]
+
+
+def symmetrize(cage: Cage, sym: dict, keep: float = 1.0, reach: float = 0.1):
+    """Make the cage exactly symmetric: each point without a mirror point on the kept
+    side (``keep`` = +1 or -1 along the plane's normal) moves its nearest unpaired point
+    on the other side to its mirror image; points close to the plane go onto it.
+    ``reach``: how far (as a share of the cage size) a point may be moved. Returns
+    ``(cage, moved, left)``."""
+    point, normal = _plane(sym)
+    c = cage.copy()
+    lo, hi = c.bounds()
+    size = math.dist(lo, hi) or 1.0
+    far = reach * size
+    have = mirror_partners(c, sym)
+    free = [i for i in range(len(c.verts)) if i not in have]
+    side = {i: _dot(_sub(c.verts[i], point), normal) for i in free}
+    on = [i for i in free if abs(side[i]) <= 0.01 * size]
+    mine = [i for i in free if i not in on and side[i] * keep > 0]
+    other = {i for i in free if i not in on and side[i] * keep < 0}
+    pairs = []
+    for i in mine:
+        q = reflect_point(c.verts[i], point, normal)
+        for j in other:
+            d = math.dist(c.verts[j], q)
+            if d <= far:
+                pairs.append((d, i, j))
+    pairs.sort()
+    used_i, used_j = set(), set()
+    moved = 0
+    for _d, i, j in pairs:
+        if i in used_i or j in used_j:
+            continue
+        used_i.add(i)
+        used_j.add(j)
+        c.verts[j] = tuple(reflect_point(c.verts[i], point, normal))
+        moved += 1
+    for i in on:                                  # onto the plane
+        p = c.verts[i]
+        d = _dot(_sub(p, point), normal)
+        c.verts[i] = (p[0] - d * normal[0], p[1] - d * normal[1], p[2] - d * normal[2])
+        moved += 1
+    left = len(mine) - len(used_i) + len(other) - len(used_j)
+    return c, moved, left
+
+
 def mirror_selection(cage: Cage, sel, partners: dict[int, int]):
     """The selection's mirror image, or None when the cage has no such element."""
     if not sel:

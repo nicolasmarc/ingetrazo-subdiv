@@ -1226,6 +1226,11 @@ class SubdPanel(QWidget):
             menu.addAction(T("Extract the curves (sketch)"), self.extract_curves)
         if g is not None and ((g.ext or {}).get(subdiv_group.KEY) or {}).get("mirror"):
             menu.addAction(T("Lift the symmetry"), self.lift_piece_symmetry)
+        if g is not None and _state(g) is not None:
+            sym = _state(g)[0].sym
+            if sym and sym.get("on") and subdiv_ops.unpaired(_state(g)[0], sym):
+                menu.addAction(T("Make symmetric (keep this side)"),
+                               lambda w=where: self.make_symmetric(w))
         if any(x and x[0] == "f" for x in sels):
             menu.addAction(T("Copy faces"), self.copy_faces)
         if self._clip:
@@ -3334,8 +3339,47 @@ class SubdPanel(QWidget):
             cage.sym = {"on": on, "point": point, "normal": normal}
         else:
             cage.sym["on"] = on
-        self._write_settings(g, cage, levels, lines,
-                             T("Symmetry on") if on else T("Symmetry off"))
+        note = T("Symmetry on") if on else T("Symmetry off")
+        if on:
+            n = len(subdiv_ops.unpaired(cage, cage.sym))
+            if n:
+                note = T("Symmetry on — {n} points have no mirror point and move alone: "
+                         "right-click ▸ Make symmetric", n=n)
+        self._write_settings(g, cage, levels, lines, note)
+
+    def make_symmetric(self, where=None) -> None:
+        """Make the active cage exactly symmetric, keeping the side that was clicked
+        (or the side of the selection): the points that had no mirror point get one."""
+        g = self.active_group()
+        if g is None or _state(g) is None:
+            return
+        cage, levels, lines = _state(g)
+        sym = cage.sym
+        if not sym:
+            return
+        point, normal = np.asarray(sym["point"], float), np.asarray(sym["normal"], float)
+        ref = None
+        vs = [x[1] for x in self._sels() if x and x[0] == "v"]
+        if vs:
+            ref = np.mean([cage.verts[i] for i in vs], axis=0)
+        elif where is not None:
+            o, ray = _host.pixel_ray(self.app.viewport, float(where[0]), float(where[1]))
+            if o is not None:
+                o, ray = np.asarray(self._xyz(o), float), np.asarray(self._xyz(ray), float)
+                P = np.asarray(cage.verts, float)       # the cage point nearest the click ray
+                t = np.clip((P - o) @ ray / max(ray @ ray, 1e-12), 0, None)
+                d = np.linalg.norm(P - (o + np.outer(t, ray)), axis=1)
+                ref = P[int(np.argmin(d))]
+        keep = 1.0 if ref is None or (ref - point) @ normal >= 0 else -1.0
+        new, moved, left = subdiv_ops.symmetrize(cage, sym, keep)
+        if not moved:
+            self._say(T("Nothing to make symmetric"))
+            return
+        self._commit(g, new, levels, lines, True)
+        msg = T("{n} points made symmetric", n=moved)
+        if left:
+            msg += " — " + T("{n} points too far from any mirror point were left", n=left)
+        self._say(msg)
 
     def _sym_centre(self) -> None:
         g = self.active_group()

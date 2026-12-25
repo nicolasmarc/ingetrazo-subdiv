@@ -1045,4 +1045,9 @@ FR = {
     'Number of points of the selected curve, spread evenly along it (a control-point curve keeps its smooth shape).': 'Nombre de points de la courbe sélectionnée, répartis régulièrement (une courbe à points de contrôle reste lisse).',
     'Control points in a circle': "Points de contrôle d'un cercle",
     'Circles, ellipses and arcs are smooth curves with this many control points for a full turn (light to make SubD from).': 'Cercles, ellipses et arcs sont des courbes lisses avec ce nombre de points de contrôle pour un tour complet (légères pour en faire des SubD).',
+    'Symmetry on — {n} points have no mirror point and move alone: right-click ▸ Make symmetric': "Symétrie activée — {n} points n'ont pas de point miroir et bougent seuls : clic droit ▸ Rendre symétrique",
+    'Make symmetric (keep this side)': 'Rendre symétrique (garder ce côté)',
+    'Nothing to make symmetric': 'Rien à rendre symétrique',
+    '{n} points made symmetric': '{n} points rendus symétriques',
+    '{n} points too far from any mirror point were left': '{n} points trop loin de tout point miroir ont été laissés',
 }
