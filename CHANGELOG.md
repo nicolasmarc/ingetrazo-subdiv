@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- A curve drawn on a SubD piece whose symmetry is on gets its mirror curve on the other side (kept in symmetry), and pulling or extruding a curve drawn on a piece goes straight out of the surface (along the surface normal under each point), with the yellow arrow pointing that way. / Une courbe dessinée sur une pièce symétrique a son miroir ; son extrusion sort de la surface.
 - Symmetry on a cage that is not quite symmetric (a piece made from curves, a turned curve…): turning it on says how many points have no mirror point, and right-click ▸ Make symmetric (keep this side) gives each one its exact mirror, so edits mirror again. / Symétrie sur une cage presque symétrique : le nombre de points sans miroir est indiqué, et « Rendre symétrique » les corrige.
 - Circles, ellipses and arcs are drawn as smooth control-point curves (8 control points for a full turn by default) instead of 24-segment polylines: a loft or an extrusion of circles gives a light, round cage. / Cercles, ellipses et arcs sont des courbes lisses à points de contrôle (8 par tour) au lieu de polylignes.
 - Sketch curves turn in 3D: a ring about each axis on the curve handles (Ctrl: steps of 15°, then type the exact angle). A curve turned out of its plane goes to the plane it now lies in, and Extrude follows its own tilted plane. / Les courbes d'esquisse tournent en 3D : un anneau par axe, angle exact à taper ; l'extrusion suit leur plan incliné.

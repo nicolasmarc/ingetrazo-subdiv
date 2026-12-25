@@ -5100,8 +5100,15 @@ class SubdPanel(QWidget):
             e[i] = 1.0
             unit[i] = e
         world = [c] + [c + unit[i] * reach for i in (iu, iv, inn)]
-        world += [c + unit[inn] * self._world_len(c, self.PULL_FROM_PX),
-                  c + unit[inn] * self._world_len(c, self.PULL_TO_PX)]
+        pull = unit[inn]                    # drawn on a SubD piece: out of its surface
+        try:
+            sn = self.sketch_panel.skin_curve_normal(cs)
+        except Exception:                                        # noqa: BLE001
+            sn = None
+        if sn is not None:
+            pull = np.asarray(sn, float)
+        world += [c + pull * self._world_len(c, self.PULL_FROM_PX),
+                  c + pull * self._world_len(c, self.PULL_TO_PX)]
         radius = self._world_len(c, self.RING_PX)
         ring = []
         order = (inn, iu, iv)                    # a ring about each axis: turn in 3D
@@ -5121,7 +5128,8 @@ class SubdPanel(QWidget):
         rings = {i: pts[6 + j * k:6 + (j + 1) * k] for j, i in enumerate(order)}
         return {"c": c, "unit": unit, "axes": (iu, iv, inn), "centre": pts[0],
                 "tips": {iu: pts[1], iv: pts[2], inn: pts[3]},
-                "pull": (pts[4], pts[5]), "ring": rings[inn], "rings": rings,
+                "pull": (pts[4], pts[5]), "pull_dir": pull, "ring": rings[inn],
+                "rings": rings,
                 "squares": squares}
 
     def _draw_curve_handles(self, painter) -> None:
@@ -5276,6 +5284,8 @@ class SubdPanel(QWidget):
             "rot": kind == "rot", "scale": skey, "centre_t": tuple(map(float, h["c"])),
             "rot_n": tuple(map(float, h["unit"][axis_i if kind == "rot" else inn])),
         }
+        if kind == "pull":                   # along the yellow arrow (out of a surface)
+            self._drag["dir"] = self._drag["normal"] = tuple(map(float, h["pull_dir"]))
         if kind == "scale":
             self._drag["copy"] = False
             self._drag["dir"] = (None if skey == "all"

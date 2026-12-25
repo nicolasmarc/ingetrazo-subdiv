@@ -1779,9 +1779,14 @@ class SketchPanel(QWidget):
             way = direction
             if way is None and distance != 0:
                 way = self._tilted_normal(c)      # a curve turned out of its sketch plane
-            v, f = sketch.cage_from_curve(src, c.get("closed", False), c["view"], distance,
-                                          int(p["n"]), p["caps"], way, p["both"],
-                                          p["taper"] / 100.0)
+            v = f = None
+            if direction is None and distance != 0 and c.get("skin"):
+                v, f = self._skin_strip(np.asarray(src, float), bool(c.get("closed")), p,
+                                        c["id"])
+            if v is None:
+                v, f = sketch.cage_from_curve(src, c.get("closed", False), c["view"],
+                                              distance, int(p["n"]), p["caps"], way,
+                                              p["both"], p["taper"] / 100.0)
             if distance == 0 and f:
                 # A flat fill follows its outline: the sketch's corners are corners of
                 # the surface (a hexagon stays a hexagon, not a disc inside it).
@@ -2654,7 +2659,7 @@ class SketchPanel(QWidget):
             c["pts"] = [[float(x) for x in q] for q in sketch.spline_pts(K, PER_SPAN, closed)]
             c["kind"] = "spline"
         self._skin_finish(c)
-        self.curves = list(self.curves) + [c]
+        self._append_drawn(c)
         self.sel, self.sel_pt = cid, None
         self._fill_list()
         self._save()
@@ -2765,7 +2770,7 @@ class SketchPanel(QWidget):
                                  name=f'{T(NAMES["poly"])} {cid}')
             if laid:
                 c["skin"] = {"how": {k: list(map(float, v)) for k, v in how.items()}}
-        self.curves = list(self.curves) + [c]
+        self._append_drawn(c)
         self.sel, self.sel_pt = cid, None
         self._fill_list()
         self._save()
@@ -2784,7 +2789,7 @@ class SketchPanel(QWidget):
                                      name=f'{T(NAMES["spline"])} {cid}')
                 c["ctrl"] = [[float(x) for x in p] for p in ctrl]
                 self._skin_finish(c)
-                self.curves = list(self.curves) + [c]
+                self._append_drawn(c)
                 self.sel, self.sel_pt = cid, None
                 self._fill_list()
                 self._save()
@@ -2794,6 +2799,112 @@ class SketchPanel(QWidget):
         self.wpts, self.wkinds = [], []
         self._skin_off, self._lay = None, False
         self.app.viewport.update()
+
+    def _append_drawn(self, c) -> None:
+        """A curve just drawn goes into the sketch; drawn on a SubD piece whose symmetry is
+        on, its mirror on the other side comes with it (kept in symmetry)."""
+        self.curves = list(self.curves) + [c]
+        if not c.get("skin") or not self.keep_sym.isChecked():
+            return
+        sym = self._skin_sym()
+        if sym is None:
+            return
+        P0 = np.asarray(sym["point"], float)
+        n = np.asarray(sym["normal"], float)
+        n = n / (np.linalg.norm(n) or 1.0)
+        P = np.asarray(c["pts"], float)
+        d = (P - P0) @ n
+        size = float(np.ptp(P, axis=0).max()) or 1.0
+        if np.all(np.abs(d) <= 1e-3 * size):
+            return                                    # it lies on the plane: its own mirror
+        m = json.loads(json.dumps(c))
+        m["id"] = sketch.next_id(self.curves)
+        m["name"] = f'{T("Mirror")} {c["name"]}'
+        self._mirror_into(c, m, {"point": P0, "normal": n})
+        m["skin"] = dict(c["skin"])
+        self._tie_mirror(c, m, P0, n)
+        self.curves.append(m)
+
+    def _skin_sym(self):
+        """The symmetry plane of the SubD piece being drawn on (the active one), when on."""
+        from .panel import _state
+        g = self.panel.active_group()
+        st = _state(g) if g is not None else None
+        sym = st[0].sym if st is not None else None
+        return sym if sym and sym.get("on") else None
+
+    def skin_normals(self, P, skip=()):
+        """The outward normal of the SubD surface nearest each point of ``P`` (rows of
+        NaN where there is no surface). ``skip``: curve ids; the pieces made from them
+        are not the surface (a fin made from the curve is not what it stands on)."""
+        from .panel import _state
+        from . import group as subdiv_group
+        skins = []
+        for g in self.app.scene.groups:
+            if _state(g) is None or getattr(g, "hidden", False):
+                continue
+            link = ((g.ext or {}).get(subdiv_group.KEY) or {}).get("link") or {}
+            if set(link.get("ids", ())) & set(skip):
+                continue
+            try:
+                skins.append(self.panel._skin_of(g))
+            except Exception:                                    # noqa: BLE001
+                pass
+        P = np.asarray(P, float).reshape(-1, 3)
+        out = np.full_like(P, np.nan)
+        best = np.full(len(P), np.inf)
+        for sk in skins:
+            V = np.asarray(sk.verts, float)
+            F = np.asarray(sk.tris, int)
+            if not len(V) or not len(F):
+                continue
+            fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+            vn = np.zeros_like(V)
+            for k in range(3):
+                np.add.at(vn, F[:, k], fn)
+            vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+            for i0 in range(0, len(P), 256):
+                Q = P[i0:i0 + 256]
+                d2 = ((Q[:, None, :] - V[None, :, :]) ** 2).sum(-1)
+                j = np.argmin(d2, axis=1)
+                dj = d2[np.arange(len(Q)), j]
+                take = dj < best[i0:i0 + 256]
+                best[i0:i0 + 256][take] = dj[take]
+                out[i0:i0 + 256][take] = vn[j[take]]
+        return out
+
+    def skin_curve_normal(self, cs):
+        """The mean outward surface normal under curves drawn on a SubD piece, or None."""
+        if not cs or not all(c.get("skin") for c in cs):
+            return None
+        key = (tuple(self._sig(c) for c in cs), getattr(self.app.scene, "version", 0))
+        hit = getattr(self, "_skin_n_cache", None)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        N = self.skin_normals(np.vstack([np.asarray(c["pts"], float) for c in cs]),
+                              skip=[c["id"] for c in cs])
+        N = N[~np.isnan(N).any(axis=1)]
+        if not len(N):
+            return None
+        m = N.mean(axis=0)
+        L = np.linalg.norm(m)
+        out = m / L if L > 1e-6 else None
+        self._skin_n_cache = (key, out)
+        return out
+
+    def _skin_strip(self, P, closed, p, cid=None):
+        """A curve drawn on a SubD piece, pulled straight out of the surface: each point
+        moves along the surface normal under it (a fin, a rim standing on the body).
+        ``(verts, faces)`` or ``(None, None)`` when the surface is not found."""
+        N = self.skin_normals(P, skip=() if cid is None else (cid,))
+        if np.isnan(N).any():
+            return None, None
+        seg = max(1, int(p["n"]))
+        dist = float(p["distance"])
+        start = -dist if p.get("both") else 0.0
+        span = dist * (2.0 if p.get("both") else 1.0)
+        rings = [P + N * (start + span * (k / seg)) for k in range(seg + 1)]
+        return sketch.faces_from_rings(rings, closed, False, False)
 
     def _skin_finish(self, c) -> None:
         if self._skin_off is None or not self._lay:
