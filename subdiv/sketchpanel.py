@@ -1815,17 +1815,63 @@ class SketchPanel(QWidget):
             new_made = {frozenset(f) for f in built.faces}
             if (mine == made and len(cage.verts) == len(gen)
                     and np.allclose(np.asarray(cage.verts, float), gen, atol=1e-9)):
-                out.append((g, built, link, cs))                 # untouched: made again
-            elif mine == made and new_made == made and len(built.verts) == len(gen):
+                out.append((g, built, self._link_of(built, link), cs))   # untouched: made again
+            elif (new_made == made and len(built.verts) == len(gen)
+                  and (mine == made or self._kept_shape(cage, link["faces"], len(gen)))):
                 res = cage.copy()                                # keep the piece's own edits
-                delta = np.asarray(built.verts, float) - gen
+                delta = self._spread(cage, np.asarray(built.verts, float) - gen)
                 for i, dv in enumerate(delta):
                     q = res.verts[i]
                     res.verts[i] = (q[0] + dv[0], q[1] + dv[1], q[2] + dv[2])
-                out.append((g, res, link, cs))
+                out.append((g, res, self._link_of(built, link), cs))
             else:
                 out.append((g, None, T("{name} no longer follows its curve: its faces were "
                                        "changed", name=g.name), None))
+        return out
+
+    @staticmethod
+    def _edges(faces):
+        return {(min(f[i], f[(i + 1) % len(f)]), max(f[i], f[(i + 1) % len(f)]))
+                for f in faces for i in range(len(f))}
+
+    @classmethod
+    def _kept_shape(cls, cage, made_faces, n) -> bool:
+        """Faces were added since the piece was made (an extrusion, a loop...): it still
+        follows its curves when its first ``n`` points are still the ones it was made with
+        (new points come after them) and most of the edges it was made with are there."""
+        if len(cage.verts) < n:
+            return False
+        made = cls._edges(made_faces)
+        if not made:
+            return False
+        have = cls._edges(cage.faces)
+        return len(made & have) >= 0.5 * len(made)
+
+    @classmethod
+    def _spread(cls, cage, delta):
+        """The move of each point of ``cage``: the made points move as their curve did, a
+        point added since moves with the made points it hangs from (nearest along edges)."""
+        n = len(delta)
+        total = len(cage.verts)
+        if total == n:
+            return delta
+        out = np.zeros((total, 3))
+        out[:n] = delta
+        nb = [[] for _ in range(total)]
+        for a, b in cls._edges(cage.faces):
+            nb[a].append(b)
+            nb[b].append(a)
+        done = np.zeros(total, bool)
+        done[:n] = True
+        front = list(range(n))
+        while front:
+            nxt = {j for i in front for j in nb[i] if not done[j]}
+            for j in nxt:
+                src = [k for k in nb[j] if done[k]]
+                out[j] = np.mean(out[src], axis=0)
+            for j in nxt:
+                done[j] = True
+            front = list(nxt)
         return out
 
     def link_ghosts(self) -> None:
@@ -1865,7 +1911,7 @@ class SketchPanel(QWidget):
             new = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D,
                                            name=g.name, lines=lines)
             subdiv_group.carry_over(g, new)
-            new.ext[subdiv_group.KEY]["link"] = self._link_of(cage, link)
+            new.ext[subdiv_group.KEY]["link"] = link     # what the curves make now
             olds.append(g)
             news.append(new)
         for new in list(news):                    # a kept mirror piece follows it

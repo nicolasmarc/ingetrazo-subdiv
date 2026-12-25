@@ -239,3 +239,15 @@ def test_mirror_cage_keeps_point_order_and_turns_faces():
     assert np.allclose(np.array(m.verts), np.array(c.verts) * [-1, 1, 1])
     assert tuple(m.faces[0]) == (3, 2, 1, 0)
     assert c.verts[0] == (1, 0, 0)                      # the original is untouched
+
+
+def test_points_added_since_move_with_their_made_points():
+    import numpy as np
+    from subdiv.edit import Cage
+    from subdiv.sketchpanel import SketchPanel
+    c = Cage([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2, 3)])
+    made = [list(f) for f in c.faces]
+    c.extrude_faces([0], 0.5)
+    assert SketchPanel._kept_shape(c, made, 4)
+    d = SketchPanel._spread(c, np.array([[0.1, 0, 0]] * 4))
+    assert d.shape == (len(c.verts), 3) and np.allclose(d, [0.1, 0, 0])
