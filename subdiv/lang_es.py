@@ -1037,4 +1037,9 @@ ES = {
     'Copied {n} curves of the piece: Ctrl+V pastes them as sketch curves': '{n} curvas de la pieza copiadas: Ctrl+V las pega como curvas de boceto',
     'Copied {n} sketch curves: Ctrl+V pastes a copy': '{n} curvas de boceto copiadas: Ctrl+V pega una copia',
     'Pasted {n} sketch curves (chosen)': '{n} curvas de boceto pegadas (elegidas)',
+    'Keep the symmetry': 'Mantener la simetría',
+    'Mirror: the copy stays the mirror of its curve, both ways, until you lift it (right-click on the curve).': 'Simetría: la copia sigue siendo el espejo de su curva, en ambos sentidos, hasta que levante el vínculo (clic derecho en la curva).',
+    'Lift the symmetry': 'Levantar la simetría',
+    'Symmetry lifted ({n})': 'Simetría levantada ({n})',
+    'No kept symmetry on these curves': 'Ninguna simetría mantenida en estas curvas',
 }

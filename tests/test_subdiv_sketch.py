@@ -205,3 +205,26 @@ def test_the_blue_box_has_one_field_per_value():
     assert parts[0].startswith("R ") and parts[1].endswith("12 pts")
     parts = sv.field_parts("rect", [(0, 0)], (0.3, 0.2), None, {"h": 0.5})
     assert len(parts) == 2
+
+
+def test_kept_mirror_follows_both_ways():
+    import numpy as np
+    from subdiv.sketchpanel import SketchPanel
+    src = {"id": 1, "pts": [[1.0, 0.0, 0.0], [2.0, 1.0, 0.0]], "closed": False, "view": "top", "offset": 0.0}
+    cp = {"id": 2, "pts": [[-1.0, 0.0, 0.0], [-2.0, 1.0, 0.0]], "closed": False, "view": "top", "offset": 0.0}
+    tie = {"of": 1, "point": [0, 0, 0], "normal": [1, 0, 0]}
+    tie["a"], tie["b"] = SketchPanel._sig(src), SketchPanel._sig(cp)
+    cp["sym"] = tie
+
+    class Fake:
+        curves = [src, cp]
+        _sig = staticmethod(SketchPanel._sig)
+        _mirror_into = SketchPanel._mirror_into
+    f = Fake()
+    src["pts"][1] = [3.0, 2.0, 0.0]                      # the source moves: the copy follows
+    assert SketchPanel.sync_mirrors(f)
+    assert np.allclose(cp["pts"][1], [-3.0, 2.0, 0.0])
+    cp["pts"][0] = [-1.5, 0.5, 0.0]                      # the copy moves: the source follows
+    assert SketchPanel.sync_mirrors(f)
+    assert np.allclose(src["pts"][0], [1.5, 0.5, 0.0])
+    assert not SketchPanel.sync_mirrors(f)               # nothing changed: nothing copied

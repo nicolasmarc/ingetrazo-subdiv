@@ -2,6 +2,8 @@
 
 ## 1.5 (trial)
 
+- Kept symmetry: Mirror makes a copy that stays the mirror of its curve both ways (live while a point is dragged; the pieces made from either follow), marked ⇋ in the list, until Lift the symmetry (right-click). Option Keep the symmetry in Values, on by default.
+- The snap marker shows before the first click too (it was missing while the sketch had no curve).
 - Ctrl+C / Ctrl+V for curves: with SubD edges selected, Ctrl+C copies their curves and Ctrl+V pastes them as sketch curves; with sketch curves chosen, Ctrl+V pastes a copy. Faces still copy as faces.
 - Fewer control points (sketch palette and curve right-click): the chosen curves become smooth curves through that many evenly spread control points, with a live preview while the number is typed; a curve taken from a piece is light to edit then.
 - Curves taken from a SubD piece get the Top, Side or Front plane they are flattest across, so Block from silhouettes, Fill and Extrude take them; the block also finds the plane of any 3D curve on its own.

@@ -338,6 +338,10 @@ class SketchPanel(QWidget):
         self.reduce_n.setValue(8)
         self.cut_val = self._len_spin(0.0, signed=True)
         self.ext_d = self._len_spin(0.5, signed=True)
+        self.keep_sym = QCheckBox(T("Keep the symmetry"))
+        self.keep_sym.setChecked(True)
+        self.keep_sym.setToolTip(T("Mirror: the copy stays the mirror of its curve, both ways, "
+                                   "until you lift it (right-click on the curve)."))
         self.mir_axis = QComboBox()
         for k, lab in enumerate(("X = 0", "Y = 0", "Z = 0")):
             self.mir_axis.addItem(lab, k)
@@ -385,7 +389,8 @@ class SketchPanel(QWidget):
             w.setToolTip(T("Block from silhouettes: number of quads along this axis."))
         cells = [
             ("Points", self.npts), ("Offset", self.off_d), ("Fillet", self.fil_r),
-            ("Weld", self.weld_tol), ("Mirror", self.mir_axis), ("Cut at plane", self.cut_axis),
+            ("Weld", self.weld_tol), ("Mirror", self.mir_axis), ("", self.keep_sym),
+            ("Cut at plane", self.cut_axis),
             ("", self.cut_val), ("Segments in a circle", self.seg), ("Polygon sides", self.sides),
             ("Distance", self.ext_d), ("Segments", self.ext_n), ("Direction", self.ext_dir),
             ("Size at the end (%)", self.taper), ("", self.both), ("", self.caps),
@@ -948,7 +953,7 @@ class SketchPanel(QWidget):
         self.list.blockSignals(True)
         self.list.clear()
         for c in self.curves:
-            self.list.addItem(c.get("name", "?"))
+            self.list.addItem(c.get("name", "?") + ("  ⇋" if self._has_sym(c) else ""))
         self.list.blockSignals(False)
         row = next((i for i, c in enumerate(self.curves) if c.get("id") == self.sel), -1)
         self.list.blockSignals(True)
@@ -1072,6 +1077,10 @@ class SketchPanel(QWidget):
         self.npts.blockSignals(False)
 
     def _save(self) -> None:
+        try:
+            self.sync_mirrors()
+        except Exception:                                        # noqa: BLE001
+            pass
         docstore.write_key(self.app, "curves", self.curves)
         try:
             self.follow_links()
@@ -1267,6 +1276,7 @@ class SketchPanel(QWidget):
             if c.get("ctrl"):
                 new["ctrl"] = sketch.mirror_about(c["ctrl"], a, n).tolist()
                 new["kind"] = "spline"
+            self._tie_mirror(c, new, a, n)
             self._replace_keep(c, [new])
             return
         if axis is not None:
@@ -1279,7 +1289,79 @@ class SketchPanel(QWidget):
         if c.get("ctrl"):
             new["ctrl"] = sketch.mirror_pts(c["ctrl"], axis).tolist()
             new["kind"] = "spline"
+        self._tie_mirror(c, new, np.zeros(3), np.eye(3)[axis])
         self._replace_keep(c, [new])
+
+    # ---- symmetry kept between a curve and its mirror ----------------------------------
+    @staticmethod
+    def _sig(c):
+        P = np.round(np.asarray(c.get("ctrl") or c["pts"], float), 9)
+        return hash((P.tobytes(), bool(c.get("closed"))))
+
+    def _tie_mirror(self, src, new, point, normal) -> None:
+        """The mirror copy stays the mirror of ``src`` (both ways) until the tie is
+        lifted: ``new["sym"]`` = the source id, the mirror plane and both shapes' marks."""
+        if not self.keep_sym.isChecked():
+            return
+        new["sym"] = {"of": src["id"], "point": [float(x) for x in point],
+                      "normal": [float(x) for x in normal],
+                      "a": self._sig(src), "b": self._sig(new)}
+
+    def _mirror_into(self, frm, to, tie) -> None:
+        P0, n = np.asarray(tie["point"], float), np.asarray(tie["normal"], float)
+        to["pts"] = sketch.mirror_about(frm["pts"], P0, n).tolist()
+        if frm.get("ctrl"):
+            to["ctrl"] = sketch.mirror_about(frm["ctrl"], P0, n).tolist()
+            to["kind"] = "spline"
+        else:
+            to.pop("ctrl", None)
+        to["closed"] = bool(frm.get("closed"))
+        inn = sketch.plane_axes(to["view"])[2]
+        if len(to["pts"]):
+            to["offset"] = float(np.asarray(to["pts"], float)[0][inn])
+
+    def sync_mirrors(self) -> bool:
+        """Copy the change of one side of each kept symmetry onto the other side.
+        Returns True when something was copied."""
+        byid = {c["id"]: c for c in self.curves}
+        done = False
+        for c in self.curves:
+            tie = c.get("sym")
+            if not tie:
+                continue
+            src = byid.get(tie.get("of"))
+            if src is None:                      # its source is gone: the tie with it
+                c.pop("sym", None)
+                continue
+            a, b = self._sig(src), self._sig(c)
+            if a != tie.get("a"):                # the source changed: the copy follows
+                self._mirror_into(src, c, tie)
+                done = True
+            elif b != tie.get("b"):              # the copy changed: the source follows
+                self._mirror_into(c, src, tie)
+                done = True
+            tie["a"], tie["b"] = self._sig(src), self._sig(c)
+        return done
+
+    def lift_symmetry(self) -> None:
+        """Lift the kept symmetry of the chosen curves (and of their mirrors)."""
+        ids = {c["id"] for c in self._chosen()} or ({self.sel} if self.sel else set())
+        n = 0
+        for c in self.curves:
+            tie = c.get("sym")
+            if tie and (c["id"] in ids or tie.get("of") in ids):
+                c.pop("sym", None)
+                n += 1
+        if n:
+            self._save()
+            self._fill_list()
+        self.panel._say(T("Symmetry lifted ({n})", n=n) if n else T("No kept symmetry on these curves"))
+        self.app.viewport.update()
+
+    def _has_sym(self, c) -> bool:
+        if c.get("sym"):
+            return True
+        return any((o.get("sym") or {}).get("of") == c["id"] for o in self.curves)
 
     def _corners(self, c, r, chamfer) -> None:
         closed = c.get("closed", False)
@@ -2566,6 +2648,7 @@ class SketchPanel(QWidget):
                     self._set_point(g, j, w)
             d["moved"] = True
             try:
+                self.sync_mirrors()
                 self.link_ghosts()
             except Exception:                                    # noqa: BLE001
                 self._ghosts = []
@@ -2624,6 +2707,10 @@ class SketchPanel(QWidget):
                 if g is not None:
                     self._set_point(g, j, np.asarray(self._edit_pts(c)[d["i"]], dtype=float))
         d["moved"] = True
+        try:
+            self.sync_mirrors()                      # its kept mirror, live
+        except Exception:                                        # noqa: BLE001
+            pass
         try:
             self.link_ghosts()                       # the pieces made from it, live
         except Exception:                                        # noqa: BLE001
@@ -3003,6 +3090,10 @@ class SketchPanel(QWidget):
         self._act(menu, "sweep")
         self._sub(menu, "revolve", "Revolve", ("Around X", "Around Y", "Around Z"), self.rev_axis)
         menu.addSeparator()
+        c0 = self._sel()
+        if c0 is not None and self._has_sym(c0):
+            menu.addAction(T("Lift the symmetry"),
+                           lambda: QTimer.singleShot(0, self.lift_symmetry))
         menu.addAction(T("Hide the other curves"),
                        lambda: QTimer.singleShot(0, self.hide_other_curves))
         menu.addAction(T("Hide these curves"),
@@ -3055,7 +3146,7 @@ class SketchPanel(QWidget):
 
     # ---- drawing -------------------------------------------------------------------------
     def draw(self, viewport, painter) -> None:
-        if not self.curves and not self.pts:
+        if not self.curves and not self.pts and not (self.tool is not None and self.snapped):
             self._draw_readout(painter)
             return
         painter.save()

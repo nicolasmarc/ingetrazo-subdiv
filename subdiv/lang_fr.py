@@ -1037,4 +1037,9 @@ FR = {
     'Copied {n} curves of the piece: Ctrl+V pastes them as sketch curves': "{n} courbes de la pièce copiées : Ctrl+V les colle en courbes d'esquisse",
     'Copied {n} sketch curves: Ctrl+V pastes a copy': "{n} courbes d'esquisse copiées : Ctrl+V en colle une copie",
     'Pasted {n} sketch curves (chosen)': "{n} courbes d'esquisse collées (choisies)",
+    'Keep the symmetry': 'Garder la symétrie',
+    'Mirror: the copy stays the mirror of its curve, both ways, until you lift it (right-click on the curve).': "Symétrie : la copie reste le miroir de sa courbe, dans les deux sens, jusqu'à ce que vous leviez le lien (clic droit sur la courbe).",
+    'Lift the symmetry': 'Lever la symétrie',
+    'Symmetry lifted ({n})': 'Symétrie levée ({n})',
+    'No kept symmetry on these curves': 'Aucune symétrie gardée sur ces courbes',
 }
