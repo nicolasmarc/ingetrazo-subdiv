@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Sketch curves turn in 3D: a ring about each axis on the curve handles (Ctrl: steps of 15°, then type the exact angle). A curve turned out of its plane goes to the plane it now lies in, and Extrude follows its own tilted plane. / Les courbes d'esquisse tournent en 3D : un anneau par axe, angle exact à taper ; l'extrusion suit leur plan incliné.
 - The Points box on a control-point curve sets its number of control points and keeps it smooth (as Fewer control points does), instead of turning it into a polyline; a polyline keeps its kept mirror. / Le champ Points d'une courbe à points de contrôle règle leur nombre et la garde lisse.
 - A flipped piece made from curves stays flipped when its curves change (it was made again with the curve's own side out). / Une pièce retournée le reste quand ses courbes changent.
 - Lifting the symmetry of curves also frees the mirror pieces made from them: each piece then follows its own curves. Lifting it on a piece keeps the curves tied but stops mirroring cage edits. / Lever la symétrie des courbes libère aussi les pièces miroirs : chacune suit ses propres courbes.

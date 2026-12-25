@@ -5059,9 +5059,12 @@ class SubdPanel(QWidget):
         world += [c + unit[inn] * self._world_len(c, self.PULL_FROM_PX),
                   c + unit[inn] * self._world_len(c, self.PULL_TO_PX)]
         radius = self._world_len(c, self.RING_PX)
-        u, v = unit[iu], unit[iv]
-        ring = [c + (u * math.cos(t) + v * math.sin(t)) * radius
-                for t in np.linspace(0, 2 * math.pi, self.RING_STEPS + 1)]
+        ring = []
+        order = (inn, iu, iv)                    # a ring about each axis: turn in 3D
+        for i in order:
+            a, b = [unit[k] for k in (iu, iv, inn) if k != i]
+            ring += [c + (a * math.cos(t) + b * math.sin(t)) * radius
+                     for t in np.linspace(0, 2 * math.pi, self.RING_STEPS + 1)]
         xs, ys, _f = self.app.world_to_pixels(np.array(world + ring, dtype=float))
         pts = [QPointF(float(x), float(y)) for x, y in zip(xs, ys)]
         squares = {"all": pts[0]}                # scale: in the sketch plane only
@@ -5070,9 +5073,12 @@ class SubdPanel(QWidget):
             if math.hypot(tip.x() - pts[0].x(), tip.y() - pts[0].y()) >= 20.0:
                 squares[i] = QPointF(pts[0].x() + (tip.x() - pts[0].x()) * self.SCALE_AT,
                                      pts[0].y() + (tip.y() - pts[0].y()) * self.SCALE_AT)
+        k = self.RING_STEPS + 1
+        rings = {i: pts[6 + j * k:6 + (j + 1) * k] for j, i in enumerate(order)}
         return {"c": c, "unit": unit, "axes": (iu, iv, inn), "centre": pts[0],
                 "tips": {iu: pts[1], iv: pts[2], inn: pts[3]},
-                "pull": (pts[4], pts[5]), "ring": pts[6:], "squares": squares}
+                "pull": (pts[4], pts[5]), "ring": rings[inn], "rings": rings,
+                "squares": squares}
 
     def _draw_curve_handles(self, painter) -> None:
         h = self._curve_handles()
@@ -5085,9 +5091,13 @@ class SubdPanel(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         iu, iv, inn = h["axes"]
         if busy in (None, "rot"):
-            painter.setPen(QPen(AXIS_COLOR[names[inn]], 3.2 if busy else 2.4))
             painter.setBrush(Qt.NoBrush)
-            painter.drawPolyline(QPolygonF(h["ring"]))
+            for i, ring in h["rings"].items():
+                if busy and d.get("axis_i") != i:
+                    continue
+                painter.setPen(QPen(AXIS_COLOR[names[i]], 3.2 if busy else
+                                    (2.4 if i == inn else 1.8)))
+                painter.drawPolyline(QPolygonF(ring))
         if busy in (None, "move"):
             for i, tip in h["tips"].items():
                 if busy and d.get("axis_i") != i:
@@ -5194,15 +5204,18 @@ class SubdPanel(QWidget):
                     or math.hypot(pos.x() - (a.x() + t * dx), pos.y() - (a.y() + t * dy)) <= 7.0):
                 kind = "pull"
         if kind is None:
-            ring = h["ring"]
-            for p, q in zip(ring, ring[1:]):
-                dx, dy = q.x() - p.x(), q.y() - p.y()
-                L2 = dx * dx + dy * dy
-                t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, ((pos.x() - p.x()) * dx
-                                                             + (pos.y() - p.y()) * dy) / L2))
-                if math.hypot(pos.x() - (p.x() + t * dx), pos.y() - (p.y() + t * dy)) <= 9.0:
-                    kind = "rot"
-                    break
+            near = None
+            for i, ring in h["rings"].items():
+                for p, q in zip(ring, ring[1:]):
+                    dx, dy = q.x() - p.x(), q.y() - p.y()
+                    L2 = dx * dx + dy * dy
+                    t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, ((pos.x() - p.x()) * dx
+                                                                 + (pos.y() - p.y()) * dy) / L2))
+                    dd = math.hypot(pos.x() - (p.x() + t * dx), pos.y() - (p.y() + t * dy))
+                    if dd <= 9.0 and (near is None or dd < near[0]):
+                        near = (dd, i)
+            if near is not None:
+                kind, axis_i = "rot", near[1]
         if kind is None:
             return False
         sk = self.sketch_panel
@@ -5217,6 +5230,7 @@ class SubdPanel(QWidget):
                 ev.modifiers() & Qt.ControlModifier),
             "source": [json.loads(json.dumps(c)) for c in cs],
             "rot": kind == "rot", "scale": skey, "centre_t": tuple(map(float, h["c"])),
+            "rot_n": tuple(map(float, h["unit"][axis_i if kind == "rot" else inn])),
         }
         if kind == "scale":
             self._drag["copy"] = False
@@ -5249,7 +5263,7 @@ class SubdPanel(QWidget):
             _iu, _iv, inn = sketch.plane_axes(c["view"])
             c["offset"] = float(c.get("offset", 0.0)) + float(delta[inn])
         else:
-            n = np.asarray(d["normal"], float)
+            n = np.asarray(d.get("rot_n") or d["normal"], float)
             piv = np.asarray(d["pivot_t"], float)
             co, si = math.cos(value), math.sin(value)
 
@@ -5260,6 +5274,12 @@ class SubdPanel(QWidget):
         c["pts"] = f(c["pts"])
         if c.get("ctrl"):
             c["ctrl"] = f(c["ctrl"])
+        if d["ckind"] == "rot":                  # turned out of its plane: the plane it is in now
+            view = sketch.view_of_points(c["pts"], c["view"])
+            if view != c["view"]:
+                c["view"] = view
+            inn2 = sketch.plane_axes(c["view"])[2]
+            c["offset"] = float(np.mean(np.asarray(c["pts"], float)[:, inn2]))
         return c
 
     def _curve_show(self, d, value) -> None:
@@ -5295,7 +5315,7 @@ class SubdPanel(QWidget):
             if d["ckind"] == "scale":
                 return self._curve_scale_start(ev, d)
             if d["ckind"] == "rot":
-                d["s0"] = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d["normal"])
+                d["s0"] = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d.get("rot_n") or d["normal"])
                 d["total"] = 0.0
                 if d["s0"] is None:
                     return True
@@ -5316,7 +5336,7 @@ class SubdPanel(QWidget):
                 fct = max(0.05, round(fct / 0.05) * 0.05)    # Ctrl: steps of 5 %
             d["value"] = fct
         elif d["ckind"] == "rot":
-            a = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d["normal"])
+            a = subdiv_ops.angle_in_plane(o, ray, d["pivot_t"], d.get("rot_n") or d["normal"])
             if a is None:
                 return True
             d["total"] += (a - d["last"] + math.pi) % (2.0 * math.pi) - math.pi
@@ -5566,7 +5586,8 @@ class SubdPanel(QWidget):
         if any(max(abs(pos.x() - q.x()), abs(pos.y() - q.y())) <= 7.0
                for q in h["squares"].values()):
             return True
-        return any(math.hypot(pos.x() - q.x(), pos.y() - q.y()) <= 7.0 for q in h["ring"])
+        return any(math.hypot(pos.x() - q.x(), pos.y() - q.y()) <= 7.0
+                   for ring in h["rings"].values() for q in ring)
 
     def handle_under(self, pos) -> bool:
         """A move arrow, a turning ring or the yellow Pull arrow under ``pos``."""

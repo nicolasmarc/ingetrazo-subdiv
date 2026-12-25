@@ -1775,8 +1775,11 @@ class SketchPanel(QWidget):
                 src = np.asarray(c["ctrl"], dtype=float)
                 if distance != 0:
                     src = sketch.through_points(src, [], c.get("closed", False))
+            way = direction
+            if way is None and distance != 0:
+                way = self._tilted_normal(c)      # a curve turned out of its sketch plane
             v, f = sketch.cage_from_curve(src, c.get("closed", False), c["view"], distance,
-                                          int(p["n"]), p["caps"], direction, p["both"],
+                                          int(p["n"]), p["caps"], way, p["both"],
                                           p["taper"] / 100.0)
             if distance == 0 and f:
                 # A flat fill follows its outline: the sketch's corners are corners of
@@ -1828,6 +1831,23 @@ class SketchPanel(QWidget):
             self.panel.status.setText(cage)
             return
         self._send(cage, {"op": "loft", "ids": [c["id"] for c in cs], "p": p})
+
+    @staticmethod
+    def _tilted_normal(c):
+        """The normal of the plane a curve lies in when it is no longer flat in its
+        sketch plane (turned in 3D), on the side of that plane's normal; else None."""
+        P = np.asarray(c.get("ctrl") or c["pts"], float).reshape(-1, 3)
+        if len(P) < 3:
+            return None
+        inn = sketch.plane_axes(c["view"])[2]
+        size = float(np.ptp(P, axis=0).max()) or 1.0
+        if float(np.ptp(P[:, inn])) <= 1e-6 * size:
+            return None
+        _u, sv, vt = np.linalg.svd(P - P.mean(axis=0))
+        if sv[-1] > 0.05 * sv[0]:                # not flat at all: the sketch plane's normal
+            return None
+        n = vt[-1]
+        return n if n[inn] >= 0 else -n
 
     @staticmethod
     def _cage_src(c):
