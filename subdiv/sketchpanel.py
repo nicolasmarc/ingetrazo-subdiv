@@ -1390,6 +1390,12 @@ class SketchPanel(QWidget):
         """Lift the kept symmetry of the chosen curves (and of their mirrors)."""
         ids = {c["id"] for c in self._chosen()} or ({self.sel} if self.sel else set())
         n = 0
+        tied = set(ids)
+        for c in self.curves:
+            tie = c.get("sym")
+            if tie and (c["id"] in ids or tie.get("of") in ids):
+                tied |= {c["id"], tie.get("of")}
+        self.split_pieces(tied)                   # their mirror pieces go free too
         for c in self.curves:
             tie = c.get("sym")
             if tie and (c["id"] in ids or tie.get("of") in ids):
@@ -1400,6 +1406,89 @@ class SketchPanel(QWidget):
             self._fill_list()
         self.panel._say(T("Symmetry lifted ({n})", n=n) if n else T("No kept symmetry on these curves"))
         self.app.viewport.update()
+
+    def split_pieces(self, curve_ids=None, groups=None) -> int:
+        """Lift the kept mirror between pieces: those made from ``curve_ids``, or the
+        pieces ``groups``. Each one then follows its own curves (the mirror piece gets a
+        link to the mirror curves). Call it while the curves are still tied."""
+        from . import group as subdiv_group
+        from .panel import _state
+        K = subdiv_group.KEY
+        scene = self.app.scene.groups
+        todo = []
+        for g in scene:
+            e = (getattr(g, "ext", None) or {}).get(K) or {}
+            if not e.get("mirror"):
+                continue
+            if groups is not None and g not in groups:
+                continue
+            if curve_ids is not None:
+                link = e.get("link") or {}
+                if not set(link.get("ids", ())) & set(curve_ids):
+                    continue
+            todo.append(g)
+        n = 0
+        for g in todo:
+            e = g.ext[K]
+            tie = e.pop("mirror", None)
+            twin = next((x for x in scene if tie and x.uid == tie.get("uid")), None)
+            if twin is None:
+                continue
+            te = (twin.ext or {}).get(K) or {}
+            te.pop("mirror", None)
+            n += 1
+            link = e.get("link")
+            if not link or te.get("link") or _state(twin) is None:
+                continue
+            mates = []
+            for i in link["ids"]:
+                info = self._tie_of(i)
+                mates.append(info[0] if info else None)
+            cs = [next((c for c in self.curves if c["id"] == i), None) for i in mates]
+            if any(c is None for c in cs):
+                continue
+            try:
+                built = self._build(link["op"], cs[:1] if link["op"] == "revolve" else cs,
+                                    link["p"])
+            except Exception:                                    # noqa: BLE001
+                continue
+            if isinstance(built, str):
+                continue
+            want = subdiv_group.mirror_cage(
+                type(built)(link["gen"], link["faces"]), tie["point"], tie["normal"])
+            perm = self._match(np.asarray(want.verts, float), np.asarray(built.verts, float))
+            if perm is None:
+                continue
+            nl = {"op": link["op"], "ids": [c["id"] for c in cs], "p": link["p"],
+                  "perm": perm}
+            te["link"] = self._link_of(self._permute(built, perm), nl)
+        return n
+
+    @staticmethod
+    def _match(want, got):
+        """For each point of ``want`` the index of the same point in ``got``, or None."""
+        if len(want) != len(got):
+            return None
+        size = float(np.ptp(np.vstack([want, got]), axis=0).max()) or 1.0
+        perm = []
+        for q in want:
+            d = np.linalg.norm(got - q, axis=1)
+            j = int(np.argmin(d))
+            if d[j] > 1e-6 * size + 1e-9:
+                return None
+            perm.append(j)
+        return perm if len(set(perm)) == len(perm) else None
+
+    @staticmethod
+    def _permute(cage, perm):
+        """``cage`` with its points in the order ``perm`` (new point i = old point perm[i])."""
+        from .edit import Cage
+        inv = {j: i for i, j in enumerate(perm)}
+        return Cage([cage.verts[j] for j in perm],
+                    [tuple(inv[v] for v in f) for f in cage.faces],
+                    {(min(inv[a], inv[b]), max(inv[a], inv[b])): s
+                     for (a, b), s in cage.creases.items()},
+                    None, None, {inv[v]: s for v, s in (cage.vcreases or {}).items()})
 
     def _has_sym(self, c) -> bool:
         if c.get("sym"):
@@ -1867,6 +1956,12 @@ class SketchPanel(QWidget):
                 continue
             if isinstance(built, str):
                 continue
+            if link.get("perm") is not None:              # a former mirror piece
+                if len(link["perm"]) != len(built.verts):
+                    out.append((g, None, T("{name} no longer follows its curve: its faces "
+                                           "were changed", name=g.name), None))
+                    continue
+                built = self._permute(built, link["perm"])
             cage = st[0]
             gen = np.asarray(link["gen"], float)
             mine = {frozenset(f) for f in cage.faces}
@@ -2050,7 +2145,8 @@ class SketchPanel(QWidget):
     def _link_of(self, cage, link) -> dict:
         """What a piece made from curves remembers: how it was made, the curves as they
         were, and the cage it was given then (its points and faces)."""
-        return {"op": link["op"], "ids": list(link["ids"]), "p": link["p"],
+        extra = {"perm": list(link["perm"])} if link.get("perm") is not None else {}
+        return {**extra, "op": link["op"], "ids": list(link["ids"]), "p": link["p"],
                 "src": {str(c["id"]): [list(map(float, q)) for q in c["pts"]]
                         for c in self.curves if c["id"] in link["ids"]},
                 "gen": [list(map(float, q)) for q in cage.verts],

@@ -2826,9 +2826,11 @@ class SubdPanel(QWidget):
         tie = ((g.ext or {}).get(subdiv_group.KEY) or {}).get("mirror") if g is not None else None
         if not tie:
             return
-        for x in self.app.scene.groups:
-            if x is g or x.uid == tie.get("uid"):
-                ((x.ext or {}).get(subdiv_group.KEY) or {}).pop("mirror", None)
+        other = [x for x in self.app.scene.groups if x.uid == tie.get("uid")]
+        src = g if ((g.ext or {}).get(subdiv_group.KEY) or {}).get("link") else (other or [g])[0]
+        self.sketch_panel.split_pieces(groups=[src])
+        for x in [g] + other:                     # whatever is left of the tie
+            ((x.ext or {}).get(subdiv_group.KEY) or {}).pop("mirror", None)
         self._say(T("Symmetry lifted ({n})", n=1))
 
     def _commit_core(self, old, cage: Cage, levels: int, lines: str, final: bool = False) -> None:
