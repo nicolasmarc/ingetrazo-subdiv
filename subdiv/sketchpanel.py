@@ -327,8 +327,8 @@ class SketchPanel(QWidget):
         self.npts = QSpinBox()
         self.npts.setRange(2, 2000)
         self.npts.setKeyboardTracking(False)
-        self.npts.setToolTip(T("Number of points of the selected curve: they are spread evenly "
-                               "along it."))
+        self.npts.setToolTip(T("Number of points of the selected curve, spread evenly along it "
+                               "(a control-point curve keeps its smooth shape)."))
         self.npts.valueChanged.connect(self._points_changed)
         self.off_d = self._len_spin(0.05, signed=True)
         self.fil_r = self._len_spin(0.05)
@@ -1231,10 +1231,28 @@ class SketchPanel(QWidget):
             return
         closed = c.get("closed", False)
         n = max(3 if closed else 2, int(n))
+        if c.get("ctrl"):
+            # a smooth curve stays smooth: as many control points as asked, spread
+            # evenly along it (the same as Fewer control points)
+            r = self._reduced(c, n)
+            if r is None:
+                return
+            c["ctrl"] = [[float(x) for x in q] for q in r[0]]
+            c["pts"] = [[float(x) for x in q] for q in r[1]]
+            c.pop("skin", None)
+            self.sel_pt = None
+            self._fill_list()
+            self._save()
+            self.panel._say(T("{n} curves now have {k} control points", n=1, k=n))
+            self.app.viewport.update()
+            self._sync_ui()
+            return
         pts = sketch.resample(c["pts"], n, closed)
         new = self._new(c, pts, closed, c.get("name"))
         new["id"] = c["id"]
         new["kind"] = "poly"
+        if c.get("sym"):                          # its kept mirror stays
+            new["sym"] = c["sym"]
         self._tmp_id = max(self._tmp_id, c["id"])
         self._replace(c["id"], [new])
         self.sel = c["id"]

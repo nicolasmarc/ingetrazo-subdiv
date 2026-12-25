@@ -1042,4 +1042,5 @@ FR = {
     'Lift the symmetry': 'Lever la symétrie',
     'Symmetry lifted ({n})': 'Symétrie levée ({n})',
     'No kept symmetry on these curves': 'Aucune symétrie gardée sur ces courbes',
+    'Number of points of the selected curve, spread evenly along it (a control-point curve keeps its smooth shape).': 'Nombre de points de la courbe sélectionnée, répartis régulièrement (une courbe à points de contrôle reste lisse).',
 }
