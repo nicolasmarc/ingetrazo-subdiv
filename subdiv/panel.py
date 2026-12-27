@@ -118,6 +118,10 @@ class _SwapManyBase:
         for old, new in self.pairs:
             if old is None:
                 scene.groups.append(new)
+            elif new is None:                     # taken away (a boolean's tool piece)
+                self._at = getattr(self, "_at", {})
+                self._at[id(old)] = scene.groups.index(old)
+                scene.groups.remove(old)
             else:
                 scene.groups[scene.groups.index(old)] = new
         scene.version += 1
@@ -126,6 +130,9 @@ class _SwapManyBase:
         for old, new in reversed(self.pairs):
             if old is None:
                 scene.groups.remove(new)
+            elif new is None:
+                at = getattr(self, "_at", {}).get(id(old), len(scene.groups))
+                scene.groups.insert(min(at, len(scene.groups)), old)
             else:
                 scene.groups[scene.groups.index(new)] = old
         scene.version += 1
@@ -1025,8 +1032,10 @@ class SubdPanel(QWidget):
         if not self.menu_only.isChecked():
             return False
         x, y = float(ev.pos().x()), float(ev.pos().y())
+        before = self.active_uid
         if self.pick_item(None, x, y) is None:
             if self._activate_under(x, y):       # another SubD piece: it becomes the active one
+                self._bool_other = before         # the one it can be combined with
                 self.refresh()
             elif not self._on_subd(x, y):        # not on a SubD body at all: the model's menu
                 return False
@@ -1212,6 +1221,11 @@ class SubdPanel(QWidget):
             act = menu.addAction(_icon(spec.icon), T(spec.label) + ("…" if self._takes_input(key) else ""))
             act.setToolTip(self._tip(spec))
             act.triggered.connect(lambda _c=False, k=key: QTimer.singleShot(0, lambda: self._run_tool(k)))
+        if g is not None:
+            try:
+                self._cut_menu(menu, g)
+            except Exception:                                    # noqa: BLE001
+                log.exception("cut menu")
         if g is not None:
             menu.addSeparator()
             menu.addAction(T("Select all faces"), self.select_all_faces)
@@ -1892,6 +1906,8 @@ class SubdPanel(QWidget):
             if not hit and self.skin_pick.isChecked():          # its skin works too
                 hit = self._pick_on_skin(other, px, py) is not None
             if hit:
+                if self.active_uid and self.active_uid != other.uid:
+                    self._bool_other = self.active_uid   # for a boolean with the next one
                 self.active_uid = other.uid
                 self._clear_sel()
                 self.pending = None
@@ -3346,6 +3362,219 @@ class SubdPanel(QWidget):
                 note = T("Symmetry on — {n} points have no mirror point and move alone: "
                          "right-click ▸ Make symmetric", n=n)
         self._write_settings(g, cage, levels, lines, note)
+
+    # ---- cutting and booleans ---------------------------------------------------------
+    _bool_other = None
+
+    def _cut_opt(self, key, default):
+        v = QSettings().value("subdiv/" + key, default)
+        if isinstance(default, bool):
+            return v in (True, "true", "1", 1)
+        if isinstance(default, int):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return default
+        return str(v)
+
+    def _set_cut_opt(self, key, value) -> None:
+        QSettings().setValue("subdiv/" + key, value)
+
+    def _cut_menu(self, menu, g) -> None:
+        """Right-click ▸ Cut and booleans: cut the active piece with the sketch plane or
+        the plane of a selected face; combine it with the piece that was active before."""
+        sub = menu.addMenu(T("Cut and booleans"))
+        sub.addAction(T("Cut with the sketch plane"), lambda: self.cut_with_plane("sketch"))
+        if any(x and x[0] == "f" for x in self._sels()):
+            sub.addAction(T("Cut with the plane of the selected face"),
+                          lambda: self.cut_with_plane("face"))
+        other = next((x for x in self.app.scene.groups
+                      if x.uid == self._bool_other and x is not g and _state(x) is not None),
+                     None)
+        if other is not None:
+            sub.addSeparator()
+            a, b = other.name or "SubD", g.name or "SubD"
+            sub.addAction(T("Union of «{a}» and «{b}»", a=a, b=b),
+                          lambda: self.boolean_with(other, g, "union"))
+            sub.addAction(T("«{a}» minus «{b}»", a=a, b=b),
+                          lambda: self.boolean_with(other, g, "subtract"))
+            sub.addAction(T("«{a}» minus «{b}»", a=b, b=a),
+                          lambda: self.boolean_with(g, other, "subtract"))
+            sub.addAction(T("Intersection of «{a}» and «{b}»", a=a, b=b),
+                          lambda: self.boolean_with(other, g, "intersect"))
+            sub.addAction(T("Cut «{a}» with «{b}»", a=a, b=b),
+                          lambda: self.boolean_with(other, g, "split"))
+        else:
+            sub.addSeparator()
+            hint = sub.addAction(T("Booleans: make the first piece active, then right-click "
+                                   "the second one"))
+            hint.setEnabled(False)
+        sub.addSeparator()
+        opts = sub.addMenu(T("Options"))
+        grp_keep = [("both", T("Keep both sides")), ("front", T("Keep the front side")),
+                    ("back", T("Keep the back side"))]
+        cur = self._cut_opt("cut_keep", "both")
+        for key, label in grp_keep:
+            act = opts.addAction(label, lambda k=key: self._set_cut_opt("cut_keep", k))
+            act.setCheckable(True)
+            act.setChecked(cur == key)
+        opts.addSeparator()
+        act = opts.addAction(T("Close the cut"),
+                             lambda: self._set_cut_opt("cut_cap",
+                                                       not self._cut_opt("cut_cap", True)))
+        act.setCheckable(True)
+        act.setChecked(self._cut_opt("cut_cap", True))
+        opts.addSeparator()
+        cur = self._cut_opt("cut_seam", "sharp")
+        for key, label in (("sharp", T("Sharp seam")), ("soft", T("Softened seam")),
+                           ("none", T("Smooth seam"))):
+            act = opts.addAction(label, lambda k=key: self._set_cut_opt("cut_seam", k))
+            act.setCheckable(True)
+            act.setChecked(cur == key)
+        opts.addSeparator()
+        cur = self._cut_opt("bool_refine", -1)
+        act = opts.addAction(T("Booleans: refine the cages when light (auto)"),
+                             lambda: self._set_cut_opt("bool_refine", -1))
+        act.setCheckable(True)
+        act.setChecked(cur < 0)
+        for n in (0, 1, 2):
+            act = opts.addAction(T("Booleans: refine the cages {n}×", n=n),
+                                 lambda k=n: self._set_cut_opt("bool_refine", k))
+            act.setCheckable(True)
+            act.setChecked(cur == n)
+        act = opts.addAction(T("Keep the second piece"),
+                             lambda: self._set_cut_opt("bool_keep",
+                                                       not self._cut_opt("bool_keep", False)))
+        act.setCheckable(True)
+        act.setChecked(self._cut_opt("bool_keep", False))
+
+    def _plane_for_cut(self, how, g):
+        cage = _state(g)[0]
+        if how == "face":
+            fs = [x[1] for x in self._sels() if x and x[0] == "f"]
+            if not fs:
+                return None
+            f = cage.faces[fs[0]]
+            P = np.asarray([cage.verts[i] for i in f], float)
+            n = np.zeros(3)
+            for k in range(len(P)):                      # Newell's normal
+                a, b = P[k], P[(k + 1) % len(P)]
+                n += np.array([(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]),
+                               (a[0] - b[0]) * (a[1] + b[1])])
+            L = np.linalg.norm(n)
+            return (P.mean(axis=0), n / L) if L > 0 else None
+        view, off = self.sketch_panel._plane()
+        inn = sketch.plane_axes(view)[2]
+        point = np.zeros(3)
+        point[inn] = off
+        n = np.zeros(3)
+        n[inn] = 1.0
+        return point, n
+
+    def _result_group(self, src, cage, name=None):
+        _c, levels, lines = _state(src)
+        new = subdiv_group.build_group(cage, levels, Group, Mesh, QVector3D,
+                                       name=name or src.name, lines=lines)
+        return new
+
+    def cut_with_plane(self, how="sketch") -> None:
+        """Cut the active piece with a plane: the sketch plane, or the plane of the
+        selected face. One undo step; the pieces keep the piece's settings."""
+        from . import boolean as subdiv_bool
+        g = self.active_group()
+        if g is None or _state(g) is None:
+            return
+        pl = self._plane_for_cut(how, g)
+        if pl is None:
+            self._say(T("Select a face first"))
+            return
+        cage = _state(g)[0]
+        keep = self._cut_opt("cut_keep", "both")
+        try:
+            pieces, info = subdiv_bool.cut_plane(
+                cage, pl[0], pl[1], keep, self._cut_opt("cut_cap", True),
+                self._cut_opt("cut_seam", "sharp"), 0, True)
+        except Exception:                                        # noqa: BLE001
+            log.exception("cut")
+            self._say(T("The cut failed"))
+            return
+        if not info.get("cut") or not pieces:
+            self._say(T("The plane does not cross the piece"))
+            return
+        pairs = []
+        for n, c in enumerate(pieces):
+            c.sym = cage.sym
+            new = self._result_group(g, c, None if n == 0 else f"{g.name} ({n + 1})")
+            if n == 0:
+                subdiv_group.carry_over(g, new)
+                self._unlink(new)
+                pairs.append((g, new))
+            else:
+                pairs.append((None, new))
+        self.app.viewport.history.execute(_SwapMany(pairs))
+        self.active_uid = pairs[0][1].uid
+        self._clear_sel()
+        self.refresh()
+        self._say(T("Cut: {n} pieces", n=len(pieces)) if len(pieces) > 1
+                  else T("Cut: one side kept"))
+
+    def _unlink(self, g) -> None:
+        """A piece changed by a cut or a boolean no longer follows its curves."""
+        e = (g.ext or {}).get(subdiv_group.KEY) or {}
+        e.pop("link", None)
+        e.pop("mirror", None)
+
+    def boolean_with(self, a_group, b_group, op) -> None:
+        """Union / subtraction / intersection of two SubD pieces, or ``a`` cut by ``b``
+        ("split"): one undo step. The second piece goes away unless asked to keep it."""
+        from . import boolean as subdiv_bool
+        if _state(a_group) is None or _state(b_group) is None:
+            return
+        A, B = _state(a_group)[0], _state(b_group)[0]
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            refine = self._cut_opt("bool_refine", -1)
+            if refine < 0:                       # auto: a denser cage follows the surface
+                refine = 1 if len(A.faces) + len(B.faces) <= 2500 else 0   # closer
+            pieces, info = subdiv_bool.boolean(A, B, op, self._cut_opt("cut_seam", "sharp"),
+                                               refine, True)
+        except Exception:                                        # noqa: BLE001
+            log.exception("boolean")
+            pieces, info = None, {"cut": False, "error": True}
+        finally:
+            QApplication.restoreOverrideCursor()
+        if info.get("error"):
+            self._say(T("The boolean failed"))
+            return
+        if not pieces:
+            self._say(T("The two pieces do not cross") if op != "split" else
+                      T("«{b}» does not go right through «{a}»", a=a_group.name, b=b_group.name))
+            return
+        pairs = []
+        for n, c in enumerate(pieces):
+            c.sym = None
+            new = self._result_group(a_group, c, None if n == 0 else f"{a_group.name} ({n + 1})")
+            if n == 0:
+                subdiv_group.carry_over(a_group, new)
+                self._unlink(new)
+                pairs.append((a_group, new))
+            else:
+                pairs.append((None, new))
+        if op != "split" and not self._cut_opt("bool_keep", False):
+            pairs.append((b_group, None))
+        self.app.viewport.history.execute(_SwapMany(pairs))
+        self.active_uid = pairs[0][1].uid
+        self._bool_other = None
+        self._clear_sel()
+        self.refresh()
+        msg = {"union": T("Union done"), "subtract": T("Subtraction done"),
+               "intersect": T("Intersection done"), "split": T("Cut: {n} pieces",
+                                                                n=len(pieces))}[op]
+        if info.get("lost"):
+            msg += " — " + T("{n} small crossings could not be cut", n=info["lost"])
+        if any(info.get("open", ())):
+            msg += " — " + T("the result is not closed")
+        self._say(msg)
 
     def make_symmetric(self, where=None) -> None:
         """Make the active cage exactly symmetric, keeping the side that was clicked

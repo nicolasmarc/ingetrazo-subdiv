@@ -1,0 +1,932 @@
+"""Cutting and boolean operations on SubD cages (own code, numpy only).
+
+How it works, in short:
+
+* The cages (refined ``refine`` times first, when asked: the surface stays the same, the
+  cage gets denser so the cut follows the surface closer) are kept as polygons.
+* Every face of one cage that meets a triangle of the other is split by that triangle's
+  plane (a plane cut: by the plane). The cut edges remember the triangle that made them,
+  so the edges that really lie on the other surface (the seam) are known.
+* The points where the two surfaces cross are welded and put on every edge they lie on,
+  so both sides of the seam share the very same points and the result is one closed cage.
+* The pieces between seams are sorted inside / outside the other body (winding number of
+  one point per region), then kept or dropped as the operation asks.
+* The seam is made a crease (sharp, or softened), and its points are moved onto where the
+  smooth surfaces really cross, so the finished surface meets the cut where it should.
+"""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+
+import numpy as np
+
+from .edit import Cage, ekey
+
+SHARP = 10.0          # crease of a sharp seam (in subdivision levels: never smoothed)
+SOFT = 1.5            # crease of a softened seam
+
+
+# ---- small geometry -----------------------------------------------------------------
+def _tris_of(P, faces):
+    """Fan triangles of the polygons: (T, 3) point ids and the face of each."""
+    tri, own = [], []
+    for fi, f in enumerate(faces):
+        for k in range(1, len(f) - 1):
+            tri.append((f[0], f[k], f[k + 1]))
+            own.append(fi)
+    return np.asarray(tri, dtype=np.int64).reshape(-1, 3), np.asarray(own, dtype=np.int64)
+
+
+def _tri_tri(a, b):
+    """The segment where triangles ``a`` and ``b`` (3x3 arrays) cross, or None (also for
+    triangles lying in the same plane)."""
+    def plane(t):
+        n = np.cross(t[1] - t[0], t[2] - t[0])
+        L = np.linalg.norm(n)
+        if L < 1e-300:
+            return None, None
+        n = n / L
+        return n, float(n @ t[0])
+
+    na, da = plane(a)
+    nb, db = plane(b)
+    if na is None or nb is None:
+        return None
+    sa = b @ na - da                       # b's corners against a's plane
+    sb = a @ nb - db
+    scale = max(np.ptp(a, axis=0).max(), np.ptp(b, axis=0).max(), 1e-300)
+    eps = 1e-12 * scale
+    sa = np.where(np.abs(sa) < eps, 0.0, sa)
+    sb = np.where(np.abs(sb) < eps, 0.0, sb)
+    if (sa > 0).all() or (sa < 0).all() or (sb > 0).all() or (sb < 0).all():
+        return None
+    if not sa.any() or not sb.any():
+        return None                        # same plane: left alone
+    d = np.cross(na, nb)
+    if np.linalg.norm(d) < 1e-14:
+        return None
+
+    def span(t, s):
+        """The part of the line (along d) where triangle t crosses the other plane."""
+        pts = []
+        for i in range(3):
+            j = (i + 1) % 3
+            if s[i] == 0.0:
+                pts.append(t[i])
+            if s[i] * s[j] < 0:
+                w = s[i] / (s[i] - s[j])
+                pts.append(t[i] + w * (t[j] - t[i]))
+        if len(pts) < 2:
+            return None
+        pts = np.asarray(pts)
+        tt = pts @ d
+        return pts[np.argmin(tt)], pts[np.argmax(tt)], tt.min(), tt.max()
+
+    ra = span(a, sb)
+    rb = span(b, sa)
+    if ra is None or rb is None:
+        return None
+    lo = max(ra[2], rb[2])
+    hi = min(ra[3], rb[3])
+    if hi - lo <= eps:
+        return None
+    p = ra[0] if ra[2] >= rb[2] else rb[0]
+    q = ra[1] if ra[3] <= rb[3] else rb[1]
+    return p, q
+
+
+def _winding(p, V, T):
+    """Generalised winding number of the point about the triangles (1 inside a closed
+    outward body, 0 outside; about ±0.5 next to an open sheet)."""
+    a = V[T[:, 0]] - p
+    b = V[T[:, 1]] - p
+    c = V[T[:, 2]] - p
+    la, lb, lc = (np.linalg.norm(x, axis=1) for x in (a, b, c))
+    det = np.einsum("ij,ij->i", a, np.cross(b, c))
+    div = (la * lb * lc + np.einsum("ij,ij->i", a, b) * lc
+           + np.einsum("ij,ij->i", b, c) * la + np.einsum("ij,ij->i", c, a) * lb)
+    return float(np.sum(np.arctan2(det, div)) / (2.0 * math.pi))
+
+
+def _closed(faces) -> bool:
+    count = defaultdict(int)
+    for f in faces:
+        for i in range(len(f)):
+            count[ekey(f[i], f[(i + 1) % len(f)])] += 1
+    return bool(count) and all(n == 2 for n in count.values())
+
+
+# ---- polygons with remembered edges ---------------------------------------------------
+class _Poly:
+    """A face being cut: its point ids, and for each edge (i -> i+1) where it comes from:
+    ("o", (a, b)) a piece of the original cage edge a-b, ("c", ref) made by a cut."""
+    __slots__ = ("ids", "tags", "src")
+
+    def __init__(self, ids, tags, src):
+        self.ids, self.tags, self.src = list(ids), list(tags), src
+
+
+class _Points:
+    """The growing table of points, with the crossing points of an edge and a plane made
+    once (so two faces cut by the same plane share them)."""
+
+    def __init__(self, V):
+        self.P = [tuple(map(float, v)) for v in V]
+        self.cross = {}
+
+    def add(self, p) -> int:
+        self.P.append(tuple(map(float, p)))
+        return len(self.P) - 1
+
+    def on_edge(self, a, b, plane_key, w) -> int:
+        k = (min(a, b), max(a, b), plane_key)
+        got = self.cross.get(k)
+        if got is None:
+            pa, pb = np.asarray(self.P[a]), np.asarray(self.P[b])
+            got = self.cross[k] = self.add(pa + w * (pb - pa))
+        return got
+
+
+def _split(poly, pts, n, d0, ref, eps):
+    """Split a polygon by the plane n.x = d0: the pieces, each a _Poly (the new edge
+    along the plane tagged ("c", ref)). A face crossed more than twice (not convex) is
+    split as its fan triangles."""
+    P = np.asarray([pts.P[i] for i in poly.ids])
+    s = P @ n - d0
+    s = np.where(np.abs(s) < eps, 0.0, s)
+    if (s >= 0).all() or (s <= 0).all():
+        return [poly]
+    m = len(poly.ids)
+    key = (round(float(d0), 12), tuple(np.round(n, 12)))
+    ring, tags, side = [], [], []
+    for i in range(m):
+        j = (i + 1) % m
+        ring.append(poly.ids[i])
+        side.append(s[i])
+        tags.append(poly.tags[i])
+        if s[i] * s[j] < 0:
+            w = s[i] / (s[i] - s[j])
+            ring.append(pts.on_edge(poly.ids[i], poly.ids[j], key, w))
+            side.append(0.0)
+            tags.append(poly.tags[i])
+    L = len(ring)
+    zeros = [k for k in range(L) if side[k] == 0.0]
+    # a zero is a real cut point only where the sides change across it
+    cuts = []
+    for k in zeros:
+        a = next(side[(k - t) % L] for t in range(1, L) if side[(k - t) % L] != 0.0)
+        b = next(side[(k + t) % L] for t in range(1, L) if side[(k + t) % L] != 0.0)
+        if a * b < 0:
+            cuts.append(k)
+    if len(cuts) < 2:
+        return [poly]
+    if len(cuts) > 2:
+        if m <= 3:
+            return [poly]
+        out = []
+        for k in range(1, m - 1):               # not convex: its triangles one by one
+            ids = [poly.ids[0], poly.ids[k], poly.ids[k + 1]]
+            tg = [poly.tags[0] if k == 1 else ("x", None), poly.tags[k],
+                  poly.tags[k + 1] if k + 1 == m - 1 else ("x", None)]
+            out.extend(_split(_Poly(ids, tg, poly.src), pts, n, d0, ref, eps))
+        return out
+    z1, z2 = cuts
+    if (z2 - z1) % L in (1, L - 1):
+        return [poly]
+
+    def run(u, v):
+        ids, tg = [], []
+        k = u
+        while True:
+            ids.append(ring[k])
+            if k == v:
+                break
+            tg.append(tags[k])
+            k = (k + 1) % L
+        tg.append(("c", ref))                   # back along the plane
+        return _Poly(ids, tg, poly.src)
+
+    first, second = run(z1, z2), run(z2, z1)
+    return [q for q in (first, second) if len(set(q.ids)) >= 3]
+
+
+# ---- preparing a cage -----------------------------------------------------------------
+def refined(cage: Cage, levels: int) -> Cage:
+    """The same surface with a denser cage (Catmull-Clark steps, creases carried)."""
+    from .subdivide import _step
+    c = cage
+    for _ in range(max(0, int(levels))):
+        v, f, cr, _eidx, parents, vc = _step(c.verts, c.faces, c.creases, c.vcreases)
+        cols = [c.colors[p] if p is not None and p < len(c.colors) else None
+                for p in parents] if any(x is not None for x in c.colors) else None
+        c = Cage(v, f, cr, cols, c.sym, vc)
+    return c
+
+
+def _polys(cage: Cage, base: int, src_tag: str):
+    out = []
+    for fi, f in enumerate(cage.faces):
+        ids = [base + i for i in f]
+        tags = [("o", (src_tag, ekey(f[i], f[(i + 1) % len(f)]))) for i in range(len(f))]
+        out.append(_Poly(ids, tags, (src_tag, fi)))
+    return out
+
+
+# ---- welding and making the pieces meet -----------------------------------------------
+def _weld(pts, polys_lists, tol):
+    P = np.asarray(pts.P)
+    cell = max(tol * 4.0, 1e-300)
+    grid = {}
+    rep = np.arange(len(P))
+    for i, p in enumerate(P):
+        key = tuple(np.floor(p / cell).astype(np.int64))
+        found = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for j in grid.get((key[0] + dx, key[1] + dy, key[2] + dz), ()):
+                        if np.linalg.norm(P[j] - p) <= tol:
+                            found = j
+                            break
+                    if found is not None:
+                        break
+                if found is not None:
+                    break
+            if found is not None:
+                break
+        if found is None:
+            grid.setdefault(key, []).append(i)
+        else:
+            rep[i] = found
+    for polys in polys_lists:
+        for q in polys:
+            ids, tags = [], []
+            for k, i in enumerate(q.ids):
+                r = int(rep[i])
+                if ids and ids[-1] == r:
+                    continue
+                ids.append(r)
+                tags.append(q.tags[k])
+            while len(ids) > 1 and ids[0] == ids[-1]:
+                ids.pop()
+                tags.pop()
+            q.ids, q.tags = ids, tags
+    return rep
+
+
+def _insert_on_edges(pts, polys_lists, cand, tol):
+    """Put each candidate point on every polygon edge it lies on (inside the edge), so
+    neighbouring faces share it: no cracks."""
+    if not cand:
+        return
+    P = np.asarray(pts.P)
+    C = np.asarray(sorted(set(cand)), dtype=np.int64)
+    CP = P[C]
+    cell = None
+    lens = []
+    for polys in polys_lists:
+        for q in polys:
+            for k in range(len(q.ids)):
+                a, b = q.ids[k], q.ids[(k + 1) % len(q.ids)]
+                lens.append(np.linalg.norm(P[a] - P[b]))
+    cell = max(float(np.median(lens)) if lens else 1.0, tol * 10)
+    grid = defaultdict(list)
+    for n, p in enumerate(CP):
+        grid[tuple(np.floor(p / cell).astype(np.int64))].append(n)
+    for polys in polys_lists:
+        for q in polys:
+            new_ids, new_tags = [], []
+            m = len(q.ids)
+            for k in range(m):
+                a, b = q.ids[k], q.ids[(k + 1) % m]
+                new_ids.append(a)
+                new_tags.append(q.tags[k])
+                pa, pb = P[a], P[b]
+                lo = np.floor(np.minimum(pa, pb) / cell).astype(np.int64) - 1
+                hi = np.floor(np.maximum(pa, pb) / cell).astype(np.int64) + 1
+                if np.prod(hi - lo + 1) > 4096:
+                    near = range(len(C))
+                else:
+                    near = []
+                    for x in range(lo[0], hi[0] + 1):
+                        for y in range(lo[1], hi[1] + 1):
+                            for z in range(lo[2], hi[2] + 1):
+                                near.extend(grid.get((x, y, z), ()))
+                e = pb - pa
+                L2 = float(e @ e)
+                if L2 <= tol * tol:
+                    continue
+                on = []
+                for n in near:
+                    i = int(C[n])
+                    if i == a or i == b:
+                        continue
+                    t = float((CP[n] - pa) @ e) / L2
+                    if t <= 1e-9 or t >= 1 - 1e-9:
+                        continue
+                    if np.linalg.norm(pa + t * e - CP[n]) <= tol:
+                        on.append((t, i))
+                for _t, i in sorted(set(on)):
+                    new_ids.append(i)
+                    new_tags.append(q.tags[k])
+            q.ids, q.tags = new_ids, new_tags
+
+
+# ---- sorting the pieces ---------------------------------------------------------------
+def _regions(polys, is_seam):
+    """Groups of polygons joined by edges that are not seam edges."""
+    by_edge = defaultdict(list)
+    for n, q in enumerate(polys):
+        m = len(q.ids)
+        for k in range(m):
+            by_edge[ekey(q.ids[k], q.ids[(k + 1) % m])].append((n, k))
+    reg = [-1] * len(polys)
+    r = 0
+    for s in range(len(polys)):
+        if reg[s] >= 0:
+            continue
+        stack = [s]
+        reg[s] = r
+        while stack:
+            n = stack.pop()
+            q = polys[n]
+            m = len(q.ids)
+            for k in range(m):
+                if is_seam(q, k):
+                    continue
+                for (o, _k2) in by_edge[ekey(q.ids[k], q.ids[(k + 1) % m])]:
+                    if reg[o] < 0:
+                        reg[o] = r
+                        stack.append(o)
+        r += 1
+    return reg, r
+
+
+def _inner_point(P, q):
+    """A point inside the polygon (centre of its largest fan triangle)."""
+    best, out = -1.0, None
+    for k in range(1, len(q.ids) - 1):
+        a, b, c = P[q.ids[0]], P[q.ids[k]], P[q.ids[k + 1]]
+        area = np.linalg.norm(np.cross(b - a, c - a))
+        if area > best:
+            best, out = area, (a + b + c) / 3.0
+    return out if out is not None else P[q.ids[0]]
+
+
+# ---- the result -----------------------------------------------------------------------
+def _assemble(pts, parts, cages, seam_s, tol):
+    """``parts``: list of (polys, flip). Returns a Cage, with the seam creased."""
+    P = np.asarray(pts.P)
+    used = {}
+    faces, cols, seam_edges, crease = [], [], set(), {}
+    vcre = {}
+    for polys, flip in parts:
+        for q in polys:
+            ids = list(q.ids)
+            tags = list(q.tags)
+            if len(set(ids)) < 3:
+                continue
+            if flip:
+                ids = ids[::-1]
+                tags = [tags[(len(tags) - 2 - k) % len(tags)] for k in range(len(tags))]
+            f = []
+            for i in ids:
+                if i not in used:
+                    used[i] = len(used)
+                f.append(used[i])
+            faces.append(tuple(f))
+            src_tag, fi = q.src
+            cg = cages[src_tag]
+            cols.append(cg["cage"].colors[fi] if fi < len(cg["cage"].colors) else None)
+            for k in range(len(f)):
+                e = ekey(f[k], f[(k + 1) % len(f)])
+                t = tags[k]
+                if t[0] == "c" and t[1] is not None:
+                    seam_edges.add(e)
+                elif t[0] == "o":
+                    s = cg["cage"].creases.get(t[1][1], 0.0)
+                    if s > 0:
+                        crease[e] = max(crease.get(e, 0.0), s)
+    V = [None] * len(used)
+    for i, j in used.items():
+        V[j] = tuple(map(float, P[i]))
+    for tag, cg in cages.items():
+        base = cg["base"]
+        for v, s in cg["cage"].vcreases.items():
+            j = used.get(base + v)
+            if j is not None:
+                vcre[j] = s
+    for e in seam_edges:
+        crease[e] = max(crease.get(e, 0.0), seam_s) if seam_s > 0 else crease.get(e, 0.0)
+    crease = {e: s for e, s in crease.items() if s > 0}
+    out = Cage(V, faces, crease, cols, None, vcre)
+    return out, seam_edges
+
+
+def _clean(cage: Cage, tol) -> Cage:
+    """Drop faces that collapsed (fewer than 3 distinct points or no area)."""
+    P = np.asarray(cage.verts)
+    keep = []
+    for n, f in enumerate(cage.faces):
+        if len(set(f)) < 3:
+            continue
+        keep.append(n)
+    if len(keep) == len(cage.faces):
+        return cage
+    c = Cage(cage.verts, [cage.faces[n] for n in keep], cage.creases,
+             [cage.colors[n] for n in keep], cage.sym, cage.vcreases)
+    c.prune()
+    return c
+
+
+def _size(*Ps):
+    allp = np.vstack([np.asarray(p, float).reshape(-1, 3) for p in Ps])
+    return float(np.linalg.norm(np.ptp(allp, axis=0))) or 1.0
+
+
+# ---- moving the seam onto the real crossing of the smooth surfaces ----------------------
+def _nearest_on_segments(Q, S0, S1):
+    """For each point of Q the nearest point on the segments S0-S1."""
+    out = np.empty_like(Q)
+    E = S1 - S0
+    L2 = np.maximum(np.einsum("ij,ij->i", E, E), 1e-300)
+    for n, q in enumerate(Q):
+        t = np.clip(np.einsum("ij,j->i", E, q) - np.einsum("ij,ij->i", E, S0), 0, None) / L2
+        t = np.clip(t, 0.0, 1.0)
+        C = S0 + E * t[:, None]
+        d = np.einsum("ij,ij->i", C - q, C - q)
+        out[n] = C[int(np.argmin(d))]
+    return out
+
+
+def _snap_seam(cage: Cage, seam_edges, S0, S1, reach):
+    """Move the seam points onto the crossing of the smooth surfaces (segments S0-S1),
+    each by at most ``reach``."""
+    if not seam_edges or len(S0) == 0:
+        return cage, 0
+    ids = sorted({i for e in seam_edges for i in e})
+    P = np.asarray(cage.verts, float)
+    Q = P[ids]
+    N = _nearest_on_segments(Q, np.asarray(S0), np.asarray(S1))
+    moved = 0
+    c = cage.copy()
+    for i, q, n in zip(ids, Q, N):
+        if np.linalg.norm(n - q) <= reach:
+            c.verts[i] = tuple(map(float, n))
+            moved += 1
+    return c, moved
+
+
+def _skin_tris(cage: Cage, levels: int):
+    from .ops import build_skin
+    sk = build_skin(cage, levels)
+    return np.asarray(sk.verts, float), np.asarray(sk.tris, np.int64)
+
+
+def _plane_section(V, T, n, d0):
+    """Segments where the triangles cross the plane."""
+    s = V @ n - d0
+    S0, S1 = [], []
+    for t in T:
+        st = s[t]
+        if (st > 0).all() or (st < 0).all():
+            continue
+        pts = []
+        for i in range(3):
+            j = (i + 1) % 3
+            if st[i] == 0:
+                pts.append(V[t[i]])
+            elif st[i] * st[j] < 0:
+                w = st[i] / (st[i] - st[j])
+                pts.append(V[t[i]] + w * (V[t[j]] - V[t[i]]))
+        if len(pts) >= 2:
+            S0.append(pts[0])
+            S1.append(pts[1])
+    return np.asarray(S0).reshape(-1, 3), np.asarray(S1).reshape(-1, 3)
+
+
+def _pairs(VA, TA, VB, TB):
+    """Triangle pairs whose boxes overlap (grid over the smaller set)."""
+    def boxes(V, T):
+        X = V[T]
+        return X.min(axis=1), X.max(axis=1)
+    alo, ahi = boxes(VA, TA)
+    blo, bhi = boxes(VB, TB)
+    lo = np.maximum(alo.min(axis=0), blo.min(axis=0))
+    hi = np.minimum(ahi.max(axis=0), bhi.max(axis=0))
+    if (hi < lo).any():
+        return []
+    sizes = np.concatenate([ahi - alo, bhi - blo]).max(axis=1)
+    cell = max(float(np.median(sizes)) * 1.5, 1e-12)
+    grid = defaultdict(list)
+    for j in range(len(TB)):
+        if (bhi[j] < lo).any() or (blo[j] > hi).any():
+            continue
+        g0 = np.floor(blo[j] / cell).astype(np.int64)
+        g1 = np.floor(bhi[j] / cell).astype(np.int64)
+        for x in range(g0[0], g1[0] + 1):
+            for y in range(g0[1], g1[1] + 1):
+                for z in range(g0[2], g1[2] + 1):
+                    grid[(x, y, z)].append(j)
+    out = set()
+    for i in range(len(TA)):
+        if (ahi[i] < lo).any() or (alo[i] > hi).any():
+            continue
+        g0 = np.floor(alo[i] / cell).astype(np.int64)
+        g1 = np.floor(ahi[i] / cell).astype(np.int64)
+        cand = set()
+        for x in range(g0[0], g1[0] + 1):
+            for y in range(g0[1], g1[1] + 1):
+                for z in range(g0[2], g1[2] + 1):
+                    cand.update(grid.get((x, y, z), ()))
+        for j in cand:
+            if (ahi[i] >= blo[j]).all() and (bhi[j] >= alo[i]).all():
+                out.add((i, j))
+    return sorted(out)
+
+
+def _crossing(VA, TA, VB, TB):
+    S0, S1 = [], []
+    for i, j in _pairs(VA, TA, VB, TB):
+        seg = _tri_tri(VA[TA[i]], VB[TB[j]])
+        if seg is not None:
+            S0.append(seg[0])
+            S1.append(seg[1])
+    return np.asarray(S0).reshape(-1, 3), np.asarray(S1).reshape(-1, 3)
+
+
+# ---- public: cut by a plane -----------------------------------------------------------
+def cut_plane(cage: Cage, point, normal, keep="both", cap=True, seam="sharp",
+              refine=0, snap=True):
+    """Cut the cage by the plane. ``keep``: "both", "front" (the side the normal points
+    to) or "back". ``cap``: close each cut with a flat face. ``seam``: "sharp", "soft"
+    or "none". Returns ``(pieces, info)``: a list of Cages (front first) and a dict with
+    what was done (``cut`` False when the plane misses the cage)."""
+    n = np.asarray(normal, float)
+    n = n / (np.linalg.norm(n) or 1.0)
+    d0 = float(n @ np.asarray(point, float))
+    src = refined(cage, refine)
+    P0 = np.asarray(src.verts, float)
+    size = _size(P0)
+    tol = 1e-7 * size
+    eps = 1e-9 * size
+    s = P0 @ n - d0
+    if (s >= -eps).all() or (s <= eps).all():
+        return [cage], {"cut": False}
+    pts = _Points(src.verts)
+    polys = []
+    for q in _polys(src, 0, "A"):
+        polys.extend(_split(q, pts, n, d0, "P", eps))
+    _weld(pts, [polys], tol)
+    P = np.asarray(pts.P)
+    seam_s = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
+    cages = {"A": {"cage": src, "base": 0}}
+    out, info = [], {"cut": True, "snapped": 0}
+    if snap:
+        VS, TS = _skin_tris(cage, 3 if len(cage.faces) <= 1000 else 2)
+        S0, S1 = _plane_section(VS, TS, n, d0)
+    for side in (("front", 1.0), ("back", -1.0)):
+        if keep not in ("both", side[0]):
+            continue
+        mine = [q for q in polys if float(_inner_point(P, q) @ n - d0) * side[1] > 0]
+        if not mine:
+            continue
+        c, seam_edges = _assemble(pts, [(mine, False)], cages, seam_s, tol)
+        if cap:
+            c, capped = _cap(c, seam_edges, n, d0, tol, seam_s)
+            info["caps"] = info.get("caps", 0) + capped
+        c = _clean(c, tol)
+        if snap and len(S0):
+            seam_edges = {e for e in _edges(c) if _on_plane(c, e, n, d0, tol * 10)}
+            reach = 0.25 * _mean_edge(c, seam_edges)
+            c, moved = _snap_seam(c, seam_edges, S0, S1, reach)
+            info["snapped"] += moved
+        out.append(c)
+    info["pieces"] = len(out)
+    return out, info
+
+
+def _edges(c):
+    return {ekey(f[k], f[(k + 1) % len(f)]) for f in c.faces for k in range(len(f))}
+
+
+def _on_plane(c, e, n, d0, tol):
+    return all(abs(float(np.asarray(c.verts[i]) @ n - d0)) <= tol for i in e)
+
+
+def _mean_edge(c, edges):
+    P = np.asarray(c.verts, float)
+    if not edges:
+        return 0.0
+    return float(np.mean([np.linalg.norm(P[a] - P[b]) for a, b in edges]))
+
+
+def _cap(c: Cage, seam_edges, n, d0, tol, seam_s):
+    """Close the openings left on the plane with one flat face each."""
+    count = defaultdict(int)
+    for f in c.faces:
+        for k in range(len(f)):
+            count[ekey(f[k], f[(k + 1) % len(f)])] += 1
+    nxt = {}
+    for f in c.faces:
+        for k in range(len(f)):
+            a, b = f[k], f[(k + 1) % len(f)]
+            if count[ekey(a, b)] == 1 and _on_plane(c, (a, b), n, d0, tol * 10):
+                nxt[b] = a                      # the cap goes the other way round
+    added = 0
+    seen = set()
+    faces = list(c.faces)
+    cols = list(c.colors)
+    for s in list(nxt):
+        if s in seen:
+            continue
+        loop, v = [], s
+        while v not in seen and v in nxt:
+            seen.add(v)
+            loop.append(v)
+            v = nxt[v]
+        if len(loop) >= 3 and v == s:
+            faces.append(tuple(loop))
+            cols.append(None)
+            added += 1
+    if not added:
+        return c, 0
+    cr = dict(c.creases)
+    for f in faces[len(c.faces):]:
+        for k in range(len(f)):
+            e = ekey(f[k], f[(k + 1) % len(f)])
+            if seam_s > 0:
+                cr[e] = max(cr.get(e, 0.0), seam_s)
+    return Cage(c.verts, faces, cr, cols, c.sym, c.vcreases), added
+
+
+# ---- public: booleans and cutting with a surface ----------------------------------------
+class _Index:
+    """Points, with a new point within ``tol`` of one already there taken as that one."""
+
+    def __init__(self, V, tol):
+        self.P = [tuple(map(float, v)) for v in V]
+        self.tol = tol
+        self.cell = max(tol * 4.0, 1e-300)
+        self.grid = defaultdict(list)
+        self.first_new = len(self.P)
+
+    def _key(self, p):
+        return tuple(int(math.floor(c / self.cell)) for c in p)
+
+    def add(self, p) -> int:
+        p = tuple(map(float, p))
+        k = self._key(p)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for j in self.grid.get((k[0] + dx, k[1] + dy, k[2] + dz), ()):
+                        if math.dist(self.P[j], p) <= self.tol:
+                            return j
+        self.P.append(p)
+        self.grid[k].append(len(self.P) - 1)
+        return len(self.P) - 1
+
+
+def _chains(segs):
+    """Join segments (pairs of point ids) into chains: lists of ids, open or closed."""
+    nb = defaultdict(list)
+    for a, b in segs:
+        if a != b and b not in nb[a]:
+            nb[a].append(b)
+            nb[b].append(a)
+    seen_e = set()
+    out = []
+    starts = [v for v in nb if len(nb[v]) != 2] + list(nb)
+    for s in starts:
+        for t in nb[s]:
+            if ekey(s, t) in seen_e:
+                continue
+            chain = [s]
+            prev, cur = s, t
+            seen_e.add(ekey(s, t))
+            while True:
+                chain.append(cur)
+                if len(nb[cur]) != 2 or cur == s:
+                    break
+                nxt = nb[cur][0] if nb[cur][0] != prev else nb[cur][1]
+                if ekey(cur, nxt) in seen_e:
+                    break
+                seen_e.add(ekey(cur, nxt))
+                prev, cur = cur, nxt
+            out.append(chain)
+    return out
+
+
+def _put_on_ring(q, pid, P, tol) -> int | None:
+    """Position of point ``pid`` on the polygon's ring, put onto the edge it lies on if
+    it is not a corner yet; None when it is not on the outline."""
+    if pid in q.ids:
+        return q.ids.index(pid)
+    p = P[pid]
+    best = None
+    m = len(q.ids)
+    for k in range(m):
+        a, b = P[q.ids[k]], P[q.ids[(k + 1) % m]]
+        e = b - a
+        L2 = float(e @ e)
+        if L2 <= 0:
+            continue
+        t = float((p - a) @ e) / L2
+        if t <= 0 or t >= 1:
+            continue
+        d = float(np.linalg.norm(a + t * e - p))
+        if d <= tol and (best is None or d < best[0]):
+            best = (d, k)
+    if best is None:
+        return None
+    k = best[1]
+    q.ids.insert(k + 1, pid)
+    q.tags.insert(k + 1, q.tags[k])
+    return k + 1
+
+
+def _split_by_chain(pieces, chain, P, tol):
+    """Cut the piece whose outline holds both ends of ``chain`` along it."""
+    e1, e2 = chain[0], chain[-1]
+    inner = chain[1:-1]
+    for n, q in enumerate(pieces):
+        if any(v in q.ids for v in inner):
+            continue
+        save = (list(q.ids), list(q.tags))
+        k1 = _put_on_ring(q, e1, P, tol)
+        k2 = _put_on_ring(q, e2, P, tol) if k1 is not None else None
+        if k1 is None or k2 is None:
+            q.ids, q.tags = save
+            continue
+        k1 = q.ids.index(e1)
+        k2 = q.ids.index(e2)
+        m = len(q.ids)
+        if not inner:
+            if (k2 - k1) % m == 1:
+                q.tags[k1] = ("c", "s")            # the seam runs along this edge
+                return True
+            if (k1 - k2) % m == 1:
+                q.tags[k2] = ("c", "s")
+                return True
+
+        def run(u, v, middle):
+            ids, tg = [], []
+            k = u
+            while True:
+                ids.append(q.ids[k])
+                if k == v:
+                    break
+                tg.append(q.tags[k])
+                k = (k + 1) % m
+            for x in middle:
+                ids.append(x)
+                tg.append(("c", "s"))
+            tg.append(("c", "s"))
+            return _Poly(ids, tg, q.src)
+
+        one = run(k1, k2, inner[::-1])
+        two = run(k2, k1, inner)
+        pieces[n:n + 1] = [x for x in (one, two) if len(set(x.ids)) >= 3]
+        return True
+    return False
+
+
+def boolean(a: Cage, b: Cage, op: str, seam="sharp", refine=1, snap=True):
+    """``op``: "union", "subtract" (a minus b), "intersect", or "split" (a cut by the
+    surface b, closed or open: two pieces, each closed with the part of b inside a when b
+    goes right through). Returns ``(pieces, info)``; ``pieces`` is None when the two do
+    not cross."""
+    A = refined(a, refine)
+    B = refined(b, refine)
+    VA0, VB0 = np.asarray(A.verts, float), np.asarray(B.verts, float)
+    size = _size(VA0, VB0)
+    tol = 1e-9 * size
+    tol_on = 1e-7 * size
+    nA = len(A.verts)
+    pts = _Index(list(A.verts) + list(B.verts), tol)
+    pa = _polys(A, 0, "A")
+    pb = _polys(B, nA, "B")
+    V = np.asarray(pts.P)
+    TA, oa = _tris_of(V, [q.ids for q in pa])
+    TB, ob = _tris_of(V, [q.ids for q in pb])
+    segs_a, segs_b = defaultdict(list), defaultdict(list)
+    for i, j in _pairs(V, TA, V, TB):
+        seg = _tri_tri(V[TA[i]], V[TB[j]])
+        if seg is None:
+            continue
+        p, q = pts.add(seg[0]), pts.add(seg[1])
+        if p != q:
+            segs_a[i].append((p, q))
+            segs_b[j].append((p, q))
+    if not segs_a:
+        return None, {"cut": False}
+    P = np.asarray(pts.P)
+    lost = 0
+
+    def cut_side(polys, T, own, segs):
+        nonlocal lost
+        out = []
+        first = {}
+        for k, f in enumerate(own):
+            first.setdefault(int(f), k)
+        for fi, q in enumerate(polys):
+            m = len(q.ids)
+            t0 = first.get(fi)
+            hit = t0 is not None and any(segs.get(t0 + k) for k in range(m - 2))
+            if not hit:
+                out.append(q)
+                continue
+            for k in range(1, m - 1):              # the face as its fan triangles
+                ids = [q.ids[0], q.ids[k], q.ids[k + 1]]
+                tg = [q.tags[0] if k == 1 else ("x", None), q.tags[k],
+                      q.tags[m - 1] if k + 1 == m - 1 else ("x", None)]
+                pieces = [_Poly(ids, tg, q.src)]
+                for chain in _chains(segs.get(t0 + k - 1, ())):
+                    if chain[0] == chain[-1]:
+                        lost += 1                   # a ring inside one triangle
+                        continue
+                    if not _split_by_chain(pieces, chain, P, tol_on):
+                        lost += 1
+                out.extend(pieces)
+        return out
+
+    qa = cut_side(pa, TA, oa, segs_a)
+    qb = cut_side(pb, TB, ob, segs_b)
+    cand = list(range(pts.first_new, len(pts.P)))
+    _insert_on_edges(pts, [qa, qb], cand, tol_on)
+    P = np.asarray(pts.P)
+    seam_any = lambda q, k: q.tags[k][0] == "c"   # noqa: E731
+    ra, na = _regions(qa, seam_any)
+    rb, nb = _regions(qb, seam_any)
+    TBw, _ = _tris_of(P, [q.ids for q in qb])
+    TAw, _ = _tris_of(P, [q.ids for q in qa])
+    closed_a, closed_b = _closed(a.faces), _closed(b.faces)
+
+    def inside(p, T, closed):
+        w = _winding(p, P, T)
+        return w > 0.5 if closed else w > 0.0
+
+    in_a, in_b = {}, {}
+    for n, r in enumerate(ra):
+        if r not in in_a:
+            in_a[r] = inside(_inner_point(P, qa[n]), TBw, closed_b)
+    for n, r in enumerate(rb):
+        if r not in in_b:
+            in_b[r] = inside(_inner_point(P, qb[n]), TAw, closed_a)
+    A_in = [q for n, q in enumerate(qa) if in_a[ra[n]]]
+    A_out = [q for n, q in enumerate(qa) if not in_a[ra[n]]]
+    B_in = [q for n, q in enumerate(qb) if in_b[rb[n]]]
+    seam_s = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
+    cages = {"A": {"cage": A, "base": 0}, "B": {"cage": B, "base": nA}}
+    B_out = [q for n, q in enumerate(qb) if not in_b[rb[n]]]
+    if op == "union":
+        plans = [[(A_out, False), (B_out, False)]]
+    elif op == "subtract":
+        plans = [[(A_out, False), (B_in, True)]]
+    elif op == "intersect":
+        plans = [[(A_in, False), (B_in, False)]]
+    elif op == "split":
+        if not A_in or not A_out:
+            return None, {"cut": False}
+        plans = [[(A_out, False), (B_in, True)], [(A_in, False), (B_in, False)]]
+    else:
+        raise ValueError(op)
+    info = {"cut": True, "regions": (na, nb), "snapped": 0, "lost": lost}
+    S0 = S1 = None
+    if snap and refine > 0:
+        VSa, TSa = _skin_tris(a, 2)
+        VSb, TSb = _skin_tris(b, 2)
+        S0, S1 = _crossing(VSa, TSa, VSb, TSb)
+    out = []
+    for plan in plans:
+        if not any(p for p, _f in plan):
+            continue
+        c, seam_edges = _assemble(pts, plan, cages, seam_s, tol)
+        if S0 is not None and len(S0):
+            reach = 0.5 * _mean_edge(c, seam_edges)
+            c, moved = _snap_seam(c, seam_edges, S0, S1, reach)
+            info["snapped"] += moved
+        out.append(_clean(c, tol))
+    info["pieces"] = len(out)
+    info["open"] = [not _closed(c.faces) for c in out]
+    return out, info
+
+
+def _in_tri(p, tri, tol):
+    """Is p on the triangle (within tol of its plane, inside its edges)?"""
+    a, b, c = tri
+    n = np.cross(b - a, c - a)
+    L = np.linalg.norm(n)
+    if L < 1e-300:
+        return False
+    n = n / L
+    if abs(float((p - a) @ n)) > tol:
+        return False
+    for u, v in ((a, b), (b, c), (c, a)):
+        e = v - u
+        side = float(np.cross(e, p - u) @ n)
+        if side < -tol * np.linalg.norm(e):
+            return False
+    return True
