@@ -536,6 +536,106 @@ def _pick_through(p, ink):
     p.restore()
 
 
+def _blob(p, cx, cy, r, ink, fill=None, width=2.4, style=Qt.SolidLine):
+    p.save()
+    p.setPen(_pen(ink, width, style))
+    p.setBrush(QBrush(fill) if fill is not None else Qt.NoBrush)
+    p.drawEllipse(QPointF(cx, cy), r, r)
+    p.restore()
+
+
+def _cut_plane(p, ink):
+    """Cut by a plane: a cube split in two, the top half lifted, the cut face orange."""
+    lift = -7
+    top = [(x, y + lift) for x, y in _TOP]
+    mid = ((12, 26), (24, 33), (36, 26), (24, 19))          # the cut, seen from above
+    midl = [(x, y + lift) for x, y in mid]
+    _tint(p, mid, 170)
+    _outline(p, mid, ink, 2.0)
+    # bottom half
+    for a, b in (((12, 26), (12, 33)), ((24, 33), (24, 40)), ((36, 26), (36, 33)),
+                 ((12, 33), (24, 40)), ((24, 40), (36, 33))):
+        _seg(p, a, b, ink, 2.4)
+    # top half (lifted)
+    _outline(p, top, ink, 2.4)
+    for a, b in ((top[3], midl[0]), (top[2], midl[1]), (top[1], midl[2])):
+        _seg(p, a, b, ink, 2.4)
+    _seg(p, midl[0], midl[1], ink, 2.4)
+    _seg(p, midl[1], midl[2], ink, 2.4)
+    _seg(p, (4, 23), (44, 23), _acc(), 1.6, Qt.DashLine)
+
+
+def _bool_union(p, ink):
+    """Union: two overlapping bodies, both kept (one outline)."""
+    path = QPainterPath()
+    path.addEllipse(QPointF(18, 26), 12, 12)
+    other = QPainterPath()
+    other.addEllipse(QPointF(31, 22), 11, 11)
+    u = path.united(other)
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.setBrush(QBrush(_acc(150)))
+    p.drawPath(u)
+    p.restore()
+
+
+def _bool_subtract(p, ink):
+    """Subtraction: the first body with a bite where the second one was (dashed)."""
+    a = QPainterPath()
+    a.addEllipse(QPointF(18, 26), 13, 13)
+    b = QPainterPath()
+    b.addEllipse(QPointF(32, 20), 10, 10)
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.setBrush(QBrush(_acc(150)))
+    p.drawPath(a.subtracted(b))
+    p.restore()
+    _blob(p, 32, 20, 10, ink, None, 1.6, Qt.DashLine)
+
+
+def _bool_intersect(p, ink):
+    """Intersection: only the common part of the two bodies is kept."""
+    a = QPainterPath()
+    a.addEllipse(QPointF(19, 26), 12, 12)
+    b = QPainterPath()
+    b.addEllipse(QPointF(30, 22), 12, 12)
+    _blob(p, 19, 26, 12, ink, None, 1.6, Qt.DashLine)
+    _blob(p, 30, 22, 12, ink, None, 1.6, Qt.DashLine)
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.setBrush(QBrush(_acc(170)))
+    p.drawPath(a.intersected(b))
+    p.restore()
+
+
+def _bool_split(p, ink):
+    """Cut with a piece: a body split in two by a wavy surface, the halves apart."""
+    up = QPainterPath()
+    up.addEllipse(QPointF(24, 24), 15, 15)
+    cut = QPainterPath(QPointF(4, 26))
+    cut.cubicTo(QPointF(16, 14), QPointF(30, 36), QPointF(44, 22))
+    cut.lineTo(44, 2)
+    cut.lineTo(4, 2)
+    cut.closeSubpath()
+    top = up.intersected(cut)
+    bottom = up.subtracted(cut)
+    p.save()
+    p.setPen(_pen(ink, 2.4))
+    p.setBrush(QBrush(_acc(150)))
+    p.translate(-2, -3)
+    p.drawPath(top)
+    p.translate(4, 6)
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(bottom)
+    p.restore()
+    p.save()
+    p.setPen(_pen(_acc(), 1.8, Qt.DashLine))
+    wave = QPainterPath(QPointF(2, 27))
+    wave.cubicTo(QPointF(16, 15), QPointF(30, 37), QPointF(46, 23))
+    p.drawPath(wave)
+    p.restore()
+
+
 #: ``tool_icon`` key -> draw function(painter, ink).
 SUBD_ICONS = {
     "subd_create": _create,
@@ -580,6 +680,11 @@ SUBD_ICONS = {
     "shape_lasso": _shape_lasso,
     "shape_brush": _shape_brush,
     "pick_through": _pick_through,
+    "bool_cut_plane": _cut_plane,
+    "bool_union": _bool_union,
+    "bool_subtract": _bool_subtract,
+    "bool_intersect": _bool_intersect,
+    "bool_split": _bool_split,
 }
 
 

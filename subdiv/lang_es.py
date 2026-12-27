@@ -1082,4 +1082,11 @@ ES = {
     '«{a}» minus «{b}»': '«{a}» menos «{b}»',
     '«{b}» does not go right through «{a}»': '«{b}» no atraviesa del todo «{a}»',
     'Booleans: refine the cages when light (auto)': 'Booleanas: refinar las jaulas ligeras (auto)',
+    'First click the piece to keep, then the second piece.': 'Haz clic primero en la pieza que se conserva y luego en la segunda.',
+    'Cut the active piece with the sketch plane (the plane of the selected face if a face is selected). Options on the arrow.': 'Cortar la pieza activa con el plano de boceto (el plano de la cara seleccionada si hay una cara seleccionada). Opciones en la flecha.',
+    'Union of the two pieces': 'Unión de las dos piezas',
+    'Subtraction: the first piece minus the second': 'Resta: la primera pieza menos la segunda',
+    'Intersection: only what the two pieces share': 'Intersección: solo lo que comparten las dos piezas',
+    'Cut the first piece with the second one (a piece or an open surface): two pieces': 'Cortar la primera pieza con la segunda (una pieza o una superficie abierta): dos piezas',
+    'Booleans: click the first piece, then the second one': 'Booleanas: haz clic en la primera pieza y luego en la segunda',
 }

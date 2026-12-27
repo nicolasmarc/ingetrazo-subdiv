@@ -1927,9 +1927,11 @@ class SubdPanel(QWidget):
             if b is not None:
                 b.setVisible(False)
         extra = self._make_palette_extra()
+        bools = self._make_bool_buttons()
         picks = self._make_pick_buttons()
         self.ribbons = [
-            Ribbon(win, "tools", T("SubD tools"), [tools, extra, picks], lines=1, order=0),
+            Ribbon(win, "tools", T("SubD tools"), [tools, bools, extra, picks], lines=1,
+                   order=0),
             Ribbon(win, "sketch", T("SubD sketch"),
                    [list(sp.btns.values()), sp.edit_buttons, sp.make_buttons], lines=1, order=1),
         ]
@@ -2427,6 +2429,55 @@ class SubdPanel(QWidget):
                 self._draw_brush_circle(painter, *path[-1])
                 return
         painter.restore()
+
+    def _make_bool_buttons(self) -> list:
+        """Cut and booleans in the palette. The booleans combine the piece that was active
+        before with the active one (click the first piece, then the second)."""
+        def button(icon, tip, run):
+            b = QToolButton()
+            b.setIcon(_icon(icon))
+            b.setIconSize(QSize(26, 26))
+            b.setFixedSize(34, 34)
+            b.setAutoRaise(True)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _c=False: QTimer.singleShot(0, run))
+            return b
+        how = T("First click the piece to keep, then the second piece.")
+        cut = button("bool_cut_plane", T("Cut the active piece with the sketch plane (the "
+                                         "plane of the selected face if a face is selected). "
+                                         "Options on the arrow."), self._cut_button)
+        from PySide6.QtWidgets import QMenu
+        opts = QMenu(cut)
+        opts.aboutToShow.connect(lambda m=opts: (m.clear(), self._cut_options(m)))
+        cut.setMenu(opts)
+        cut.setPopupMode(QToolButton.MenuButtonPopup)
+        cut.setFixedSize(44, 34)
+        out = [cut]
+        for icon, op, tip in (("bool_union", "union", T("Union of the two pieces")),
+                              ("bool_subtract", "subtract",
+                               T("Subtraction: the first piece minus the second")),
+                              ("bool_intersect", "intersect",
+                               T("Intersection: only what the two pieces share")),
+                              ("bool_split", "split",
+                               T("Cut the first piece with the second one (a piece or an "
+                                 "open surface): two pieces"))):
+            out.append(button(icon, tip + ". " + how, lambda o=op: self._bool_button(o)))
+        self._bool_buttons = out
+        return out
+
+    def _cut_button(self) -> None:
+        has_face = any(x and x[0] == "f" for x in self._sels())
+        self.cut_with_plane("face" if has_face else "sketch")
+
+    def _bool_button(self, op) -> None:
+        g = self.active_group()
+        other = next((x for x in self.app.scene.groups
+                      if x.uid == self._bool_other and x is not g and _state(x) is not None),
+                     None)
+        if g is None or other is None:
+            self._say(T("Booleans: click the first piece, then the second one"))
+            return
+        self.boolean_with(other, g, op)
 
     def _make_palette_extra(self) -> list:
         """The palette's last buttons: cage on / off, the sketch palette, More, Finish."""
@@ -3410,7 +3461,9 @@ class SubdPanel(QWidget):
                                    "the second one"))
             hint.setEnabled(False)
         sub.addSeparator()
-        opts = sub.addMenu(T("Options"))
+        self._cut_options(sub.addMenu(T("Options")))
+
+    def _cut_options(self, opts) -> None:
         grp_keep = [("both", T("Keep both sides")), ("front", T("Keep the front side")),
                     ("back", T("Keep the back side"))]
         cur = self._cut_opt("cut_keep", "both")
