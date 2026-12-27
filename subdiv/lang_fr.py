@@ -1089,4 +1089,11 @@ FR = {
     'Intersection: only what the two pieces share': 'Intersection : seulement ce que les deux pièces ont en commun',
     'Cut the first piece with the second one (a piece or an open surface): two pieces': 'Couper la première pièce avec la seconde (une pièce ou une surface ouverte) : deux pièces',
     'Booleans: click the first piece, then the second one': 'Booléennes : clique la première pièce, puis la seconde',
+    'Click the icon, then the pieces: the active piece (or the first one clicked) is kept, the next one clicked is the second. Esc cancels.': "Clique l'icône, puis les pièces : la pièce active (ou la première cliquée) est gardée, la suivante cliquée est la seconde. Échap annule.",
+    '{op}: click the first piece (the one kept) — Esc cancels': '{op} : clique la première pièce (celle qui est gardée) — Échap annule',
+    '{op}: «{a}» is the first piece — click the second piece (Esc cancels)': '{op} : «{a}» est la première pièce — clique la seconde pièce (Échap annule)',
+    'Union': 'Union',
+    'Subtraction': 'Soustraction',
+    'Intersection': 'Intersection',
+    'Cut with a piece': 'Couper avec une pièce',
 }

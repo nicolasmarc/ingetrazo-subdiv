@@ -117,7 +117,7 @@ class _HoverAim(QObject):
     def eventFilter(self, obj, ev) -> bool:                       # noqa: N802
         t = ev.type()
         if t == QEvent.Enter:
-            self.panel._aim_bool(True)
+            self.panel._aim_bool("icon")
         elif t in (QEvent.Leave, QEvent.Hide):
             self.panel._aim_bool(False)
         return False
@@ -2460,7 +2460,8 @@ class SubdPanel(QWidget):
             b.setToolTip(tip)
             b.clicked.connect(lambda _c=False: QTimer.singleShot(0, run))
             return b
-        how = T("First click the piece to keep, then the second piece.")
+        how = T("Click the icon, then the pieces: the active piece (or the first one "
+                "clicked) is kept, the next one clicked is the second. Esc cancels.")
         cut = button("bool_cut_plane", T("Cut the active piece with the sketch plane (the "
                                          "plane of the selected face if a face is selected). "
                                          "Options on the arrow."), self._cut_button)
@@ -2551,7 +2552,9 @@ class SubdPanel(QWidget):
     FLASH_S = 0.9
 
     def _aim_bool(self, on) -> None:
-        self._bool_aim = bool(on)
+        """``on``: "icon" (the mouse is on a boolean icon), True (the menu is open), or
+        False."""
+        self._bool_aim = on
         self.app.viewport.update()
 
     def _flash_tick(self) -> None:
@@ -2578,6 +2581,19 @@ class SubdPanel(QWidget):
             if not first_time:
                 self._flash_until = now + self.FLASH_S
                 QTimer.singleShot(60, self._flash_tick)
+        m = self._bool_mode
+        if m is not None:                         # picking: 1 = first, 2 = under the mouse
+            first = self._group_by_uid(m["first"])
+            if first is not None:
+                self._draw_piece_outline(painter, first, self._BOOL_FIRST, "1")
+            hov = self._group_by_uid(self._bool_hover_uid)
+            if hov is not None and hov is not first:
+                self._draw_piece_outline(painter, hov, self._BOOL_ACTIVE,
+                                         "2" if first is not None else "1")
+            return
+        if self._bool_aim == "icon":              # the icon will take the active piece first
+            self._draw_piece_outline(painter, g, self._BOOL_FIRST, "1")
+            return
         if self._bool_aim:
             first = next((x for x in self.app.scene.groups
                           if x.uid == self._bool_other and x is not g
@@ -2598,15 +2614,88 @@ class SubdPanel(QWidget):
         has_face = any(x and x[0] == "f" for x in self._sels())
         self.cut_with_plane("face" if has_face else "sketch")
 
+    _bool_mode = None                # {"op", "first"}: the pieces of a boolean are picked
+    _bool_hover_uid = None
+    _BOOL_NAMES = {"union": "Union", "subtract": "Subtraction", "intersect": "Intersection",
+                   "split": "Cut with a piece"}
+
     def _bool_button(self, op) -> None:
+        """A boolean icon: pick the pieces with two clicks, then it runs. A piece already
+        active is taken as the first one: one click on the second piece is enough."""
         g = self.active_group()
-        other = next((x for x in self.app.scene.groups
-                      if x.uid == self._bool_other and x is not g and _state(x) is not None),
-                     None)
-        if g is None or other is None:
-            self._say(T("Booleans: click the first piece, then the second one"))
-            return
-        self.boolean_with(other, g, op)
+        first = g.uid if g is not None and _state(g) is not None else None
+        self._bool_mode = {"op": op, "first": first}
+        self._bool_hover_uid = None
+        self._clear_sel()
+        self._bool_say()
+        self.app.viewport.update()
+
+    def _bool_say(self) -> None:
+        m = self._bool_mode
+        name = T(self._BOOL_NAMES[m["op"]])
+        first = self._group_by_uid(m["first"])
+        if first is None:
+            self._say(T("{op}: click the first piece (the one kept) — Esc cancels", op=name))
+        else:
+            self._say(T("{op}: «{a}» is the first piece — click the second piece "
+                        "(Esc cancels)", op=name, a=first.name))
+
+    def _group_by_uid(self, uid):
+        return next((x for x in self.app.scene.groups
+                     if uid is not None and x.uid == uid and _state(x) is not None), None)
+
+    def _piece_at(self, pos):
+        """The SubD piece whose surface is in front under the pixel, or None."""
+        o, d = _host.pixel_ray(self.app.viewport, float(pos.x()), float(pos.y()))
+        if o is None or d is None:
+            return None
+        o = np.array([o.x(), o.y(), o.z()], float)
+        d = np.array([d.x(), d.y(), d.z()], float)
+        best = None
+        for g in self.app.scene.groups:
+            if _state(g) is None or getattr(g, "hidden", False):
+                continue
+            try:
+                t = subdiv_ops.skin_ray_t(self._skin_of(g), (o, d))
+            except Exception:                                    # noqa: BLE001
+                t = None
+            if t is not None and (best is None or t < best[0]):
+                best = (t, g)
+        return best[1] if best else None
+
+    def bool_hover(self, pos) -> None:
+        g = self._piece_at(pos)
+        uid = g.uid if g is not None else None
+        if uid != self._bool_hover_uid:
+            self._bool_hover_uid = uid
+            self.app.viewport.update()
+
+    def bool_click(self, pos) -> bool:
+        m = self._bool_mode
+        g = self._piece_at(pos)
+        if g is None:
+            return True                                   # a click in the void: nothing
+        first = self._group_by_uid(m["first"])
+        if first is None:
+            m["first"] = g.uid
+            self.active_uid = g.uid
+            self._bool_say()
+            self.app.viewport.update()
+            return True
+        if g is first:
+            return True
+        op = m["op"]
+        self._bool_mode = None
+        self._bool_hover_uid = None
+        self.boolean_with(first, g, op)
+        self.app.viewport.update()
+        return True
+
+    def bool_cancel(self) -> None:
+        self._bool_mode = None
+        self._bool_hover_uid = None
+        self._say(T("Cancelled — nothing made"))
+        self.app.viewport.update()
 
     def _make_palette_extra(self) -> list:
         """The palette's last buttons: cage on / off, the sketch palette, More, Finish."""
@@ -6512,6 +6601,21 @@ class _DragFilter(QObject):
                             pn.live_key(ev.key())
                         ev.accept()
                         return True
+            if self.panel._bool_mode is not None:        # picking the pieces of a boolean
+                pn = self.panel
+                if t == QEvent.MouseMove and not ev.buttons():
+                    pn.bool_hover(ev.position())
+                    return False                          # orbit / pan still work
+                if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                    return pn.bool_click(ev.position())
+                if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+                    return True
+                if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
+                        ev.key() == Qt.Key_Escape:
+                    if t == QEvent.KeyPress:
+                        pn.bool_cancel()
+                    ev.accept()
+                    return True
             rp = getattr(self.panel, "ref_panel", None)
             if rp is not None and rp.dragging:           # a picture follows the mouse
                 if t == QEvent.MouseMove:
