@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5 (trial)
+- Pieces selected whole and sketch curves chosen together move, turn and scale as one, with one gizmo and one undo step (a typed value moves both too); the selection box says how many curves it took.
 
 - "Cut a piece in two" takes a sketch curve as the cutter too (click the piece, then the curve). Cutting along a curve now parts the cage along new knife edges and closes each side with one face: clean pieces, no heap of triangles. The knife counts every crossing of an edge (a wavy curve can cross one edge twice) and a run along an existing edge. The knife's message says the piece stays whole. / « Couper une pièce en deux » accepte une courbe ; coupe propre le long d'arêtes de couteau.
 - Picking for booleans and the knife no longer lets a double-click open the group ("Editing SubD"): a double-click counts as one pick, and the end of the last pick's click is ignored. The knife takes a cage corner when the curve passes right next to it, so no thin sliver of a face is left. / Un double-clic pendant le choix n'ouvre plus le groupe ; le couteau évite les faces trop fines.

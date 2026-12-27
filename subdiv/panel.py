@@ -58,6 +58,7 @@ from core.mesh import Mesh
 
 from .edit import Cage, ekey
 from . import modeling
+from . import docstore
 from . import valuetag
 from . import marquee
 from . import sketch
@@ -2402,7 +2403,12 @@ class SubdPanel(QWidget):
             self.active_uid = hits[0].uid
         self.sel, self.extra = None, []
         self._sync()
-        self._say(T("{n} pieces selected", n=len(hits)))
+        sk = getattr(self, "sketch_panel", None)
+        ncurves = len(sk.picked) if sk is not None and sk.picked else 0
+        if ncurves:                                  # the curves under it were taken too
+            self._say(T("{n} pieces and {c} curves selected", n=len(hits), c=ncurves))
+        else:
+            self._say(T("{n} pieces selected", n=len(hits)))
         return True
 
     def _draw_brush_circle(self, painter, x, y) -> None:
@@ -5945,6 +5951,8 @@ class SubdPanel(QWidget):
                 or self._sels() or self._mq is not None):
             return None
         d = self._drag
+        if not (d is not None and d.get("curves")) and self.selected_pieces():
+            return None                     # pieces selected too: their gizmo moves both
         if sk.sel_pt is not None and not (d is not None and d.get("curves")):
             return None                     # one point chosen: its own arrows instead
         if d is not None and d.get("curves"):
@@ -6676,11 +6684,88 @@ class SubdPanel(QWidget):
             g2 = self.active_group()
             if g2 is not None:
                 vp.scene.select([g2])
+        if (was_whole or d.get("others") or d.get("with_curves")) and not d.get("newgroup") \
+                and not d.get("copy"):
+            self._curves_follow(d, value)
         stack = getattr(vp.history, "undo_stack", [])
         if not getattr(vp.history, "last_error", None) and stack:
             self._tag = {"drag": d, "cmd": stack[-1], "kind": self._kind_of(d)}
         else:
             self._tag = None
+
+    def _curves_follow(self, d, value) -> None:
+        """Whole pieces and sketch curves chosen together: the curves get the very same
+        move, turn or scale, in the same undo step."""
+        sk = getattr(self, "sketch_panel", None)
+        if sk is None:
+            return
+        ids = d.get("with_curves")
+        if ids is None:
+            ids = d["with_curves"] = list(sk.picked or ([sk.sel] if sk.sel else []))
+        if not ids:
+            return
+        cs = [c for c in sk.curves if c["id"] in set(ids)]
+        if not cs:
+            return
+        keys = ("pts", "ctrl", "view", "offset")
+        if "with_start" not in d:                 # where they were before this move
+            d["with_start"] = {c["id"]: json.loads(json.dumps({k: c.get(k) for k in keys}))
+                               for c in cs}
+        else:                                     # a retyped value: from the start again
+            for c in cs:
+                was = d["with_start"].get(c["id"])
+                if was:
+                    for k in keys:
+                        if was[k] is None:
+                            c.pop(k, None)
+                        else:
+                            c[k] = json.loads(json.dumps(was[k]))
+
+        def moved(P):
+            P = [tuple(map(float, q)) for q in P]
+            c = Cage(P, [])
+            allv = list(range(len(P)))
+            if d.get("scale"):
+                subdiv_ops.symmetric_scale(c, allv, d["pivot_t"], d["scale_axis"], value, None)
+            elif d.get("rot"):
+                subdiv_ops.symmetric_rotate(c, allv, d["pivot_t"], d["rot_axis"], value, None)
+            else:
+                subdiv_ops.symmetric_move(c, allv, d["delta"], None, 0.0)
+            return [[float(x) for x in q] for q in c.verts]
+
+        for c in cs:
+            c["pts"] = moved(c["pts"])
+            if c.get("ctrl"):
+                c["ctrl"] = moved(c["ctrl"])
+            if d.get("rot"):                      # turned out of its plane: the plane it is in
+                c["view"] = sketch.view_of_points(c["pts"], c["view"])
+                inn = sketch.plane_axes(c["view"])[2]
+                c["offset"] = float(np.mean(np.asarray(c["pts"], float)[:, inn]))
+            else:
+                inn = sketch.plane_axes(c["view"])[2]
+                c["offset"] = float(np.mean(np.asarray(c["pts"], float)[:, inn]))
+        try:
+            sk.sync_mirrors()
+        except Exception:                                        # noqa: BLE001
+            pass
+        vp = self.app.viewport
+        stack = getattr(vp.history, "undo_stack", [])
+        top = stack[-1] if stack else None
+        done = False
+        if top is not None and _host.can_amend():
+            try:
+                from core.history import SetPluginDataCommand
+                data = docstore.read(self.app)
+                data["curves"] = json.loads(json.dumps(sk.curves))
+                done = _host.amend_last(top, SetPluginDataCommand(self.app.key, data))
+            except Exception:                                    # noqa: BLE001
+                done = False
+        if not done:
+            docstore.write_key(self.app, "curves", sk.curves)
+        note = " — " + T("{n} curves moved with it", n=len(cs))
+        text = self.status.text()
+        if note not in text:
+            self._say(text + note)
 
     @staticmethod
     def _kind_of(d) -> str:

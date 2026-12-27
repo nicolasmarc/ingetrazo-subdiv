@@ -1117,4 +1117,6 @@ FR = {
     'New edges along {n} curves (the piece stays whole — to cut it in two, use Cut a piece in two)': 'Nouvelles arêtes le long de {n} courbes (la pièce reste entière — pour la couper en deux, utilise Couper une pièce en deux)',
     'Knife: new edges on the piece where the sketch curve crosses it (one point on each cage edge crossed); the piece stays whole (it is not cut in two). Click the icon, then the curve, then the piece.': "Couteau : nouvelles arêtes sur la pièce là où la courbe d'esquisse la traverse (un point sur chaque arête de cage traversée) ; la pièce reste entière (elle n'est pas coupée en deux). Clique l'icône, puis la courbe, puis la pièce.",
     'Cut a piece in two': 'Couper une pièce en deux',
+    '{n} curves moved with it': '{n} courbes déplacées avec',
+    '{n} pieces and {c} curves selected': '{n} pièces et {c} courbes sélectionnées',
 }
