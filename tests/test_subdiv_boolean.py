@@ -113,3 +113,24 @@ def test_split_along_a_curve_parts_the_cage():
     sheet = bo.curve_sheet(P, np.array([0, 1.0, 0]), 6.0, False, 6.0)
     pcs, info = bo.split_along(a, sheet)
     assert info["cut"] and len(pcs) == 2 and all(bo._closed(c.faces) for c in pcs)
+
+
+def test_knife_follows_a_wavy_curve_over_a_coarse_cage():
+    """A plain cube has one cage face per side: a wavy curve across it needs smaller
+    faces, else the knife's straight edges miss the curve by a long way."""
+    V = [(x, y, z) for x in (0, .5) for y in (0, .5) for z in (0, .5)]
+    F = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    cage = Cage(V, F)
+    t = np.linspace(-0.2, 0.7, 40)
+    P = np.c_[t, np.full_like(t, -0.1), 0.25 + 0.12 * np.sin(t * 14)]
+    sheet = bo.curve_sheet(P, np.array([0, 1.0, 0]), 1.3, False, 1.3)
+    k0, i0 = bo.knife_follow(cage, sheet, max_levels=0)
+    assert i0["stray"] > 0.05                     # one straight edge per big face: far off
+    k, inf = bo.knife_follow(cage, sheet)
+    assert inf["cut"] and inf["levels"] >= 2
+    assert inf["stray"] <= 0.015 * np.linalg.norm([.5, .5, .5]) + 1e-9
+    # the smooth surface is the same: denser cage, same limit points at the corners
+    from subdiv.ops import build_skin
+    a = np.asarray(build_skin(cage, 3).verts, float)
+    b = np.asarray(build_skin(bo.refined(cage, inf["levels"]), 3 - min(3, inf["levels"]) or 1).verts, float)
+    assert abs(a.max(0) - b.max(0)).max() < 1e-3

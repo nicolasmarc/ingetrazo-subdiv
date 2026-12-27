@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5 (trial)
+- Knife along a curve: a cage too coarse for the curve is made denser first (Catmull-Clark steps, the smooth surface unchanged), so the new edges follow a wavy curve instead of cutting straight across big faces and denting the shape.
 - Pieces selected whole and sketch curves chosen together move, turn and scale as one, with one gizmo and one undo step (a typed value moves both too); the selection box says how many curves it took.
 
 - "Cut a piece in two" takes a sketch curve as the cutter too (click the piece, then the curve). Cutting along a curve now parts the cage along new knife edges and closes each side with one face: clean pieces, no heap of triangles. The knife counts every crossing of an edge (a wavy curve can cross one edge twice) and a run along an existing edge. The knife's message says the piece stays whole. / « Couper une pièce en deux » accepte une courbe ; coupe propre le long d'arêtes de couteau.

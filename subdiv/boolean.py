@@ -1220,6 +1220,62 @@ def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
                  "points": sum(len(r) for r in on_edge.values()), "edges": new_edges}
 
 
+def _off_sheet(Q, sheet: Cage) -> np.ndarray:
+    """How far each point of ``Q`` lies from a sheet made by :func:`curve_sheet`: its
+    distance to the curve, seen along the sheet's direction."""
+    SV = np.asarray(sheet.verts, float)
+    m = len(SV) // 2
+    lo, hi = SV[:m], SV[m:]
+    P = (lo + hi) / 2.0
+    D = hi - lo
+    D = D / np.maximum(np.linalg.norm(D, axis=1, keepdims=True), 1e-12)
+    Q = np.asarray(Q, float).reshape(-1, 3)
+    best = np.full(len(Q), np.inf)
+    for f in sheet.faces:
+        i, j = int(f[0]), int(f[1])
+        d = D[i] + D[j]
+        n = np.linalg.norm(d)
+        d = d / n if n > 1e-12 else D[i]
+        a, e = P[i], P[j] - P[i]
+        e = e - (e @ d) * d
+        w = Q - a
+        w = w - np.outer(w @ d, d)
+        L2 = float(e @ e)
+        t = np.clip(w @ e / L2, 0.0, 1.0) if L2 > 1e-24 else np.zeros(len(Q))
+        best = np.minimum(best, np.linalg.norm(w - np.outer(t, e), axis=1))
+    return best
+
+
+def knife_follow(cage: Cage, sheet: Cage, seam="none", tol=None, max_levels=3,
+                 max_faces=4000):
+    """:func:`knife`, on a cage made denser first (Catmull-Clark steps: the smooth surface
+    does not change) as long as the new edges, straight across each face, stray from the
+    curve by more than ``tol`` (default 1.5 % of the piece): a cage face is cut by one
+    straight edge, so a wavy curve over a big face needs smaller faces to be followed.
+    Returns ``(cage, info)``; ``info["levels"]``: how many steps were taken."""
+    V = np.asarray(cage.verts, float)
+    if tol is None:
+        tol = 0.015 * (float(np.linalg.norm(np.ptp(V, axis=0))) or 1.0)
+    work, best = cage, None
+    for lev in range(max_levels + 1):
+        k, inf = knife(work, sheet, seam)
+        if not inf.get("cut"):
+            return (best if best is not None else (k, inf))
+        K = np.asarray(k.verts, float)
+        E = list(inf.get("edges") or ())
+        if E:
+            Q = np.vstack([K[a] + (K[b] - K[a]) * s for a, b in E for s in (0.25, 0.5, 0.75)])
+            dev = float(_off_sheet(Q, sheet).max())
+        else:
+            dev = 0.0
+        inf["levels"], inf["stray"] = lev, dev
+        best = (k, inf)
+        if dev <= tol or lev == max_levels or len(work.faces) * 4 > max_faces:
+            break
+        work = refined(work, 1)
+    return best
+
+
 def split_along(cage: Cage, sheet: Cage, seam="sharp", cap=True):
     """Cut the cage in pieces along the surface ``sheet``, the knife way (new edges on
     the cage where the sheet crosses it, no triangles), then part the faces on each side

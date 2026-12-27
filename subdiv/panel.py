@@ -4073,6 +4073,7 @@ class SubdPanel(QWidget):
         try:
             work = cage
             pieces, info, made = None, {"cut": False}, 0
+            levels, sheets = 0, []
             for c in cs:
                 P = np.asarray(c["pts"], float)
                 # split: straight through the whole body; knife: only the surface the
@@ -4086,8 +4087,10 @@ class SubdPanel(QWidget):
                 if mode == "split" and pieces:
                     break                          # several curves: one split at a time
                 if mode == "knife":                # like a knife tool: on the cage itself
-                    k, inf = subdiv_bool.knife(work, sheet,
-                                               self._cut_opt("knife_seam", "none"))
+                    k, inf = subdiv_bool.knife_follow(work, sheet,
+                                                      self._cut_opt("knife_seam", "none"))
+                    levels += inf.get("levels", 0)
+                    sheets.append(sheet)
                     if inf.get("cut"):             # the new edges must not swell the shape
                         k = subdiv_bool.refit(k, cage)
                     got = [k] if inf.get("cut") else None
@@ -4125,15 +4128,38 @@ class SubdPanel(QWidget):
         self._clear_sel()
         self.refresh()
         if mode == "knife":
-            self._flash_new_edges(pairs[0][1], len(cage.verts))
+            self._flash_new_edges(pairs[0][1], len(cage.verts),
+                                  self._edges_on_sheets(pieces[0], sheets))
         msg = (T("Cut along the curve: {n} pieces", n=len(pieces)) if mode == "split"
                else T("New edges along {n} curves (the piece stays whole — to cut it in two, "
                       "use Cut a piece in two)", n=made))
         if info.get("lost"):
             msg += " — " + T("{n} small crossings could not be cut", n=info["lost"])
+        if mode == "knife" and levels:
+            msg += " — " + T("cage made {n}x denser so the edges follow the curve", n=levels)
         self._say(msg)
 
-    def _flash_new_edges(self, g, first_new) -> None:
+    @staticmethod
+    def _edges_on_sheets(cage, sheets):
+        """The cage edges lying along the knife's sheets (the edges the knife made)."""
+        from . import boolean as subdiv_bool
+        if not sheets:
+            return None
+        V = np.asarray(cage.verts, float)
+        E = sorted({ekey(f[k], f[(k + 1) % len(f)]) for f in cage.faces for k in range(len(f))})
+        if not E:
+            return None
+        A = np.asarray([V[a] for a, _b in E])
+        B = np.asarray([V[b] for _a, b in E])
+        size = float(np.linalg.norm(np.ptp(V, axis=0))) or 1.0
+        on = np.zeros(len(E), bool)
+        for sh in sheets:
+            d = np.maximum.reduce([subdiv_bool._off_sheet(A + (B - A) * t, sh)
+                                   for t in (0.0, 0.5, 1.0)])
+            on |= d < 0.02 * size
+        return [e for e, k in zip(E, on) if k]
+
+    def _flash_new_edges(self, g, first_new, edges=None) -> None:
         """Show for a moment the edges a knife made (on the smooth surface)."""
         import time as _t
         try:
@@ -4143,11 +4169,17 @@ class SubdPanel(QWidget):
             return
         V = np.asarray(skin.verts, float)
         segs = []
+        if edges is not None:
+            want = set(edges)
         for f in cage.faces:
             for k in range(len(f)):
                 a, b = f[k], f[(k + 1) % len(f)]
-                if a < b and (a >= first_new or b >= first_new) and \
-                        (a >= first_new) == (b >= first_new):
+                if edges is not None:
+                    ok = a < b and ekey(a, b) in want
+                else:
+                    ok = a < b and (a >= first_new or b >= first_new) and \
+                        (a >= first_new) == (b >= first_new)
+                if ok:
                     chain = skin.curves.get((a, b)) or skin.curves.get((b, a)) or [a, b]
                     for p, q in zip(chain, chain[1:]):
                         segs.extend([V[p], V[q]])

@@ -1119,4 +1119,5 @@ ES = {
     'Cut a piece in two': 'Cortar una pieza en dos',
     '{n} curves moved with it': '{n} curvas movidas con ella',
     '{n} pieces and {c} curves selected': '{n} piezas y {c} curvas seleccionadas',
+    'cage made {n}x denser so the edges follow the curve': 'jaula densificada {n} veces para que las aristas sigan la curva',
 }

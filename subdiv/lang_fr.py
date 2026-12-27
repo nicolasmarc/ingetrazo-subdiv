@@ -1119,4 +1119,5 @@ FR = {
     'Cut a piece in two': 'Couper une pièce en deux',
     '{n} curves moved with it': '{n} courbes déplacées avec',
     '{n} pieces and {c} curves selected': '{n} pièces et {c} courbes sélectionnées',
+    'cage made {n}x denser so the edges follow the curve': 'cage densifiée {n} fois pour que les arêtes suivent la courbe',
 }
