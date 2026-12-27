@@ -1083,7 +1083,7 @@ def _seg_tris(p, q, V, T):
     return float(tt[k]), k
 
 
-def _seg_tris_all(p, q, V, T, gap=1e-6):
+def _seg_tris_all(p, q, V, T, gap=1e-6, ends=False):
     """Every place the segment crosses the triangles: sorted [(t, triangle)], one per
     crossing (the two triangles of a quad meeting there count once)."""
     d = q - p
@@ -1099,7 +1099,8 @@ def _seg_tris_all(p, q, V, T, gap=1e-6):
     w = np.cross(s, e1)
     v = (w @ d) * inv
     t = np.einsum("ij,ij->i", e2, w) * inv
-    hit = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > 1e-9) & (t < 1 - 1e-9)
+    lo, hi = (-1e-9, 1 + 1e-9) if ends else (1e-9, 1 - 1e-9)
+    hit = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > lo) & (t < hi)
     out = []
     for k in np.flatnonzero(hit)[np.argsort(t[hit])]:
         if out and t[k] - out[-1][0] < gap:
@@ -1134,7 +1135,7 @@ def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
         p, q = V[e[0]], V[e[1]]
         if (np.maximum(p, q) < lo).any() or (np.minimum(p, q) > hi).any():
             continue
-        hits = _seg_tris_all(p, q, SV, ST)
+        hits = _seg_tris_all(p, q, SV, ST, ends=snap_end > 0)
         if not hits:
             continue
         if len(hits) == 1:
@@ -1149,9 +1150,13 @@ def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
         row = []                                  # along e[0] -> e[1]
         for t, tri in hits:
             x = p + t * (q - p)
+            if len(hits) > 1 and (t < snap_end or t > 1 - snap_end):
+                corners.setdefault(e[0] if t < 0.5 else e[1], along(x, tri))
+                continue
             pts.append(tuple(map(float, x)))
             row.append((len(pts) - 1, along(x, tri)))
-        on_edge[e] = row
+        if row:
+            on_edge[e] = row
     if not on_edge and not corners:
         return cage, {"cut": False}
     faces, cols, new_edges = [], [], set()
@@ -1220,7 +1225,7 @@ def split_along(cage: Cage, sheet: Cage, seam="sharp", cap=True):
     the cage where the sheet crosses it, no triangles), then part the faces on each side
     and close each opening with one face. Returns ``(pieces, info)``; ``pieces`` is None
     when the new edges do not go right round the piece."""
-    k, info = knife(cage, sheet, "none", snap_end=0.0)   # every crossing: a closed loop
+    k, info = knife(cage, sheet, "none", snap_end=1e-7)  # every crossing: a closed loop
     if not info.get("cut"):
         return None, {"cut": False}
     cut = set(info["edges"])
