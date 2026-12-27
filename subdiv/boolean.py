@@ -1081,17 +1081,18 @@ def _seg_tris(p, q, V, T):
     return float(np.min(np.where(hit, t, np.inf)))
 
 
-def knife(cage: Cage, sheet: Cage, seam="none"):
+def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
     """New edges where the surface ``sheet`` crosses the cage, the way a knife tool
-    does: one new point on each cage edge it crosses, each face crossed once cut by a
-    straight edge between its two points. The cage keeps its shape where it is not cut.
-    Returns ``(cage, info)``."""
+    does: one new point on each cage edge it crosses (a crossing right next to a corner
+    takes the corner, so no sliver of a face is left), each face crossed once cut by a
+    straight edge between its two points. Returns ``(cage, info)``."""
     V = np.asarray(cage.verts, float)
     SV = np.asarray(sheet.verts, float)
     ST, _ = _tris_of(SV, sheet.faces)
     lo, hi = SV.min(axis=0), SV.max(axis=0)
     pts = [tuple(v) for v in cage.verts]
-    on_edge = {}
+    on_edge = {}                                  # cage edge -> new point
+    corners = set()                               # cage points the knife goes through
     for e in cage.edge_faces():
         p, q = V[e[0]], V[e[1]]
         if (np.maximum(p, q) < lo).any() or (np.minimum(p, q) > hi).any():
@@ -1099,26 +1100,35 @@ def knife(cage: Cage, sheet: Cage, seam="none"):
         t = _seg_tris(p, q, SV, ST)
         if t is None:
             continue
-        pts.append(tuple(map(float, p + t * (q - p))))
-        on_edge[e] = (len(pts) - 1, t if e[0] < e[1] else 1 - t)
-    if not on_edge:
+        if t < snap_end:
+            corners.add(e[0])
+        elif t > 1 - snap_end:
+            corners.add(e[1])
+        else:
+            pts.append(tuple(map(float, p + t * (q - p))))
+            on_edge[e] = len(pts) - 1
+    if not on_edge and not corners:
         return cage, {"cut": False}
     faces, cols, new_edges = [], [], set()
     cut_faces = 0
     for fi, f in enumerate(cage.faces):
-        ring, mark = [], []
+        ring, real, corner = [], [], []
         m = len(f)
         for k in range(m):
             a, b = f[k], f[(k + 1) % m]
             ring.append(a)
-            mark.append(False)
+            if a in corners:
+                corner.append(len(ring) - 1)
             got = on_edge.get(ekey(a, b))
             if got is not None:
-                ring.append(got[0])
-                mark.append(True)
+                ring.append(got)
+                real.append(len(ring) - 1)
+        cuts = sorted(real + corner)
+        if len(cuts) > 2:
+            cuts = real                           # two real crossings win over corners
         col = cage.colors[fi] if fi < len(cage.colors) else None
-        cuts = [k for k, x in enumerate(mark) if x]
-        if len(cuts) == 2 and (cuts[1] - cuts[0]) % len(ring) not in (1, len(ring) - 1):
+        L = len(ring)
+        if len(cuts) == 2 and (cuts[1] - cuts[0]) % L not in (1, L - 1):
             k1, k2 = cuts
             one = ring[k1:k2 + 1]
             two = ring[k2:] + ring[:k1 + 1]
@@ -1132,19 +1142,20 @@ def knife(cage: Cage, sheet: Cage, seam="none"):
             faces.append(tuple(ring))
             cols.append(col)
     cr = {}
-    for (a, b), s in cage.creases.items():          # a crease cut in two stays a crease
+    for (a, b), sh in cage.creases.items():         # a crease cut in two stays a crease
         got = on_edge.get(ekey(a, b))
         if got is None:
-            cr[(a, b)] = s
+            cr[(a, b)] = sh
         else:
-            cr[ekey(a, got[0])] = s
-            cr[ekey(got[0], b)] = s
-    s = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
-    if s > 0:
+            cr[ekey(a, got)] = sh
+            cr[ekey(got, b)] = sh
+    sh = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
+    if sh > 0:
         for e in new_edges:
-            cr[e] = s
+            cr[e] = sh
     out = Cage(pts, faces, cr, cols, cage.sym, cage.vcreases)
-    return out, {"cut": True, "faces": cut_faces, "points": len(on_edge)}
+    out.prune()
+    return out, {"cut": cut_faces > 0, "faces": cut_faces, "points": len(on_edge)}
 
 
 # ---- keeping the shape after new edges ---------------------------------------------------

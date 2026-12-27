@@ -2758,6 +2758,7 @@ class SubdPanel(QWidget):
         self.app.viewport.update()
 
     def _curve_run(self) -> None:
+        self._swallow_clicks()
         m, self._bool_mode = self._bool_mode, None
         self._bool_hover_uid = None
         sk = self.sketch_panel
@@ -2868,9 +2869,17 @@ class SubdPanel(QWidget):
         op = m["op"]
         self._bool_mode = None
         self._bool_hover_uid = None
+        self._swallow_clicks()
         self.boolean_with(first, g, op)
         self.app.viewport.update()
         return True
+
+    _swallow_until = 0.0
+
+    def _swallow_clicks(self) -> None:
+        """The pick is done: the rest of a double-click must not open the group."""
+        import time as _t
+        self._swallow_until = _t.monotonic() + QApplication.doubleClickInterval() / 1000.0
 
     def bool_cancel(self) -> None:
         self._bool_mode = None
@@ -6851,13 +6860,18 @@ class _DragFilter(QObject):
     def eventFilter(self, obj, ev) -> bool:                      # noqa: N802
         try:
             t = ev.type()
+            if (t in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
+                      QEvent.MouseButtonDblClick)
+                    and __import__("time").monotonic() < self.panel._swallow_until):
+                return True                               # the end of the last pick's click
             if self.panel._bool_mode is not None:        # picking the pieces of a boolean
                 pn = self.panel
                 if t == QEvent.MouseMove and not ev.buttons():
                     pn.bool_hover(ev.position())
                     return False                          # orbit / pan still work
-                if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
-                    return pn.bool_click(ev.position())
+                if t in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) and \
+                        ev.button() == Qt.LeftButton:
+                    return pn.bool_click(ev.position())   # (never "edit the group")
                 if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
                     return True
                 if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
