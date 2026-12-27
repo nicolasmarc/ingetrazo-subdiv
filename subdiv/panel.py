@@ -2519,6 +2519,98 @@ class SubdPanel(QWidget):
         self._lines_cache[g.uid] = (key, arr)
         return skin, arr
 
+    def _view_dirs(self, P):
+        """The sight line through each point (from the eye, or the one direction of a
+        parallel view)."""
+        vp = self.app.viewport
+        w, h = vp.width(), vp.height()
+        o1, d1 = _host.pixel_ray(vp, w * 0.5, h * 0.5)
+        o2, d2 = _host.pixel_ray(vp, w * 0.1, h * 0.1)
+        if o1 is None or d1 is None:
+            return None
+        o1 = np.array([o1.x(), o1.y(), o1.z()], float)
+        d1 = np.array([d1.x(), d1.y(), d1.z()], float)
+        d2 = np.array([d2.x(), d2.y(), d2.z()], float) if d2 is not None else d1
+        d1 /= np.linalg.norm(d1) or 1.0
+        d2 /= np.linalg.norm(d2) or 1.0
+        if float(d1 @ d2) > 0.99999:              # a parallel view
+            return np.repeat(d1[None, :], len(P), axis=0)
+        return P - o1
+
+    def _silhouette(self, g):
+        """The outline of a piece as seen now: skin edges between a face turned to the
+        eye and one turned away (and the open borders)."""
+        skin = self._skin_of(g)
+        V = np.asarray(skin.verts, float)
+        T = np.asarray(skin.tris, np.int64)
+        if not len(T):
+            return V, np.zeros((0, 2), np.int64)
+        cache = getattr(self, "_sil_cache", None)
+        if not isinstance(cache, dict):
+            cache = self._sil_cache = {}
+        got = cache.get(g.uid)
+        if got is None or got[0] != id(skin):
+            E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+            tid = np.tile(np.arange(len(T)), 3)
+            Es = np.sort(E, axis=1)
+            key = Es[:, 0] * (len(V) + 1) + Es[:, 1]
+            order = np.argsort(key, kind="stable")
+            key, Es, tid = key[order], Es[order], tid[order]
+            first = np.r_[True, key[1:] != key[:-1]]
+            starts = np.flatnonzero(first)
+            counts = np.diff(np.r_[starts, len(key)])
+            pair_t = np.full((len(starts), 2), -1, np.int64)
+            pair_t[:, 0] = tid[starts]
+            two = counts >= 2
+            pair_t[two, 1] = tid[starts[two] + 1]
+            if len(cache) > 8:
+                cache.clear()
+            got = cache[g.uid] = (id(skin), Es[starts], pair_t)
+        _k, edges, pair_t = got
+        C = V[T].mean(axis=1)
+        N = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
+        D = self._view_dirs(C)
+        if D is None:
+            return V, np.zeros((0, 2), np.int64)
+        facing = np.einsum("ij,ij->i", N, D) < 0
+        a = facing[pair_t[:, 0]]
+        b = np.where(pair_t[:, 1] >= 0, facing[np.maximum(pair_t[:, 1], 0)], ~a)
+        return V, edges[a != b]
+
+    def _draw_piece_mark(self, painter, g, color, badge=None) -> None:
+        """A piece as a pick candidate: its outline drawn thick, its panel lines light,
+        a badge in the middle."""
+        V, sil = self._silhouette(g)
+        if len(V):
+            xs, ys, front = self.app.world_to_pixels(V)
+            xs, ys = np.asarray(xs), np.asarray(ys)
+            from PySide6.QtCore import QLineF
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setPen(QPen(QColor(color), 3.6))
+            painter.drawLines([QLineF(xs[a], ys[a], xs[b], ys[b]) for a, b in sil])
+            painter.restore()
+        self._draw_piece_outline(painter, g, color, badge)
+
+    def _draw_curve_mark(self, painter, cid, color) -> None:
+        c = next((x for x in self.sketch_panel.curves if x["id"] == cid), None)
+        if c is None or len(c.get("pts") or ()) < 2:
+            return
+        P = np.asarray(c["pts"], float)
+        if c.get("closed"):
+            P = np.vstack([P, P[:1]])
+        xs, ys, _f = self.app.world_to_pixels(P)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        halo = QColor(color)
+        halo.setAlpha(90)
+        poly = QPolygonF([QPointF(float(x), float(y)) for x, y in zip(xs, ys)])
+        painter.setPen(QPen(halo, 9.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolyline(poly)
+        painter.setPen(QPen(QColor(color), 3.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolyline(poly)
+        painter.restore()
+
     def _draw_piece_outline(self, painter, g, color, badge=None) -> None:
         skin, pairs = self._piece_lines(g)
         V = np.asarray(skin.verts, float)
@@ -2575,11 +2667,12 @@ class SubdPanel(QWidget):
         with a 2."""
         import time as _t
         g = self.active_group()
-        if g is None or _state(g) is None:
-            self._flash_uid = None
-            return
+        if g is not None and _state(g) is None:
+            g = None
         now = _t.monotonic()
-        if self._flash_uid != g.uid:              # a piece has just become active
+        if g is None:
+            self._flash_uid = None
+        elif self._flash_uid != g.uid:            # a piece has just become active
             first_time = self._flash_uid is None and not hasattr(self, "_flash_seen")
             self._flash_seen = True
             self._flash_uid = g.uid
@@ -2587,22 +2680,27 @@ class SubdPanel(QWidget):
                 self._flash_until = now + self.FLASH_S
                 QTimer.singleShot(60, self._flash_tick)
         m = self._bool_mode
-        if m is not None and "curve" in m:        # knife: the piece under the mouse
-            hov = self._group_by_uid(self._bool_hover_uid) or self._group_by_uid(m["first"])
-            if hov is not None and m["curve"] is not None:
-                self._draw_piece_outline(painter, hov, self._BOOL_ACTIVE, None)
+        if m is not None and "curve" in m:        # knife / curve cut
+            sk = self.sketch_panel
+            if m["curve"] is None:
+                if self._bool_hover_curve is not None:
+                    self._draw_curve_mark(painter, self._bool_hover_curve, self._BOOL_ACTIVE)
+            else:
+                self._draw_curve_mark(painter, m["curve"], self._BOOL_FIRST)
+                hov = self._group_by_uid(self._bool_hover_uid)
+                if hov is not None:
+                    self._draw_piece_mark(painter, hov, self._BOOL_ACTIVE, None)
             return
         if m is not None:                         # picking: 1 = first, 2 = under the mouse
             first = self._group_by_uid(m["first"])
             if first is not None:
-                self._draw_piece_outline(painter, first, self._BOOL_FIRST, "1")
+                self._draw_piece_mark(painter, first, self._BOOL_FIRST, "1")
             hov = self._group_by_uid(self._bool_hover_uid)
             if hov is not None and hov is not first:
-                self._draw_piece_outline(painter, hov, self._BOOL_ACTIVE,
-                                         "2" if first is not None else "1")
+                self._draw_piece_mark(painter, hov, self._BOOL_ACTIVE,
+                                      "2" if first is not None else "1")
             return
-        if self._bool_aim == "icon":              # the icon will take the active piece first
-            self._draw_piece_outline(painter, g, self._BOOL_FIRST, "1")
+        if g is None or self._bool_aim == "icon":  # both pieces are clicked: nothing to show
             return
         if self._bool_aim:
             first = next((x for x in self.app.scene.groups
@@ -2614,6 +2712,22 @@ class SubdPanel(QWidget):
             self._draw_piece_outline(painter, g, self._BOOL_ACTIVE,
                                      "2" if first is not None else None)
             return
+        segs = getattr(self, "_new_edges_flash", None)
+        if segs is not None:
+            t_end, P = segs
+            if now < t_end and len(P):
+                xs, ys, _f = self.app.world_to_pixels(P.reshape(-1, 3))
+                from PySide6.QtCore import QLineF
+                painter.save()
+                painter.setRenderHint(QPainter.Antialiasing, True)
+                c = QColor(self._BOOL_ACTIVE)
+                c.setAlpha(int(255 * min(1.0, (t_end - now) / 0.6)))
+                painter.setPen(QPen(c, 4.0, Qt.SolidLine, Qt.RoundCap))
+                painter.drawLines([QLineF(xs[k], ys[k], xs[k + 1], ys[k + 1])
+                                   for k in range(0, len(xs) - 1, 2)])
+                painter.restore()
+            elif now >= t_end:
+                self._new_edges_flash = None
         left = self._flash_until - now
         if left > 0:
             c = QColor(self._BOOL_ACTIVE)
@@ -2636,16 +2750,10 @@ class SubdPanel(QWidget):
     def _curve_button(self, op) -> None:
         """Knife / cut along a curve: the chosen curve and the active piece are used at
         once; whatever is missing is clicked (the curve, then the piece)."""
-        sk = self.sketch_panel
-        cs = sk._chosen()
-        g = self.active_group()
-        self._bool_mode = {"op": op, "curve": cs[0]["id"] if cs else None,
-                           "first": g.uid if g is not None and _state(g) is not None
-                           else None}
-        if self._bool_mode["curve"] is not None and self._bool_mode["first"] is not None:
-            self._curve_run()
-            return
+        self._bool_mode = {"op": op, "curve": None, "first": None}   # clicked, not guessed
+        self._clear_sel()
         self._bool_hover_uid = None
+        self._bool_hover_curve = None
         self._bool_say()
         self.app.viewport.update()
 
@@ -2662,9 +2770,7 @@ class SubdPanel(QWidget):
     def _bool_button(self, op) -> None:
         """A boolean icon: pick the pieces with two clicks, then it runs. A piece already
         active is taken as the first one: one click on the second piece is enough."""
-        g = self.active_group()
-        first = g.uid if g is not None and _state(g) is not None else None
-        self._bool_mode = {"op": op, "first": first}
+        self._bool_mode = {"op": op, "first": None}   # both pieces are clicked: no guess
         self._bool_hover_uid = None
         self._clear_sel()
         self._bool_say()
@@ -2709,7 +2815,17 @@ class SubdPanel(QWidget):
                 best = (t, g)
         return best[1] if best else None
 
+    _bool_hover_curve = None
+
     def bool_hover(self, pos) -> None:
+        m = self._bool_mode or {}
+        if "curve" in m and m.get("curve") is None:      # looking for the curve
+            hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
+            cid = hit[0]["id"] if hit is not None else None
+            if cid != self._bool_hover_curve:
+                self._bool_hover_curve = cid
+                self.app.viewport.update()
+            return
         g = self._piece_at(pos)
         uid = g.uid if g is not None else None
         if uid != self._bool_hover_uid:
@@ -3933,6 +4049,8 @@ class SubdPanel(QWidget):
                 if mode == "knife":                # like a knife tool: on the cage itself
                     k, inf = subdiv_bool.knife(work, sheet,
                                                self._cut_opt("knife_seam", "none"))
+                    if inf.get("cut"):             # the new edges must not swell the shape
+                        k = subdiv_bool.refit(k, cage)
                     got = [k] if inf.get("cut") else None
                     inf.setdefault("lost", 0)
                 else:
@@ -3967,11 +4085,44 @@ class SubdPanel(QWidget):
         self.active_uid = pairs[0][1].uid
         self._clear_sel()
         self.refresh()
+        if mode == "knife":
+            self._flash_new_edges(pairs[0][1], len(cage.verts))
         msg = (T("Cut along the curve: {n} pieces", n=len(pieces)) if mode == "split"
                else T("New edges along {n} curves", n=made))
         if info.get("lost"):
             msg += " — " + T("{n} small crossings could not be cut", n=info["lost"])
         self._say(msg)
+
+    def _flash_new_edges(self, g, first_new) -> None:
+        """Show for a moment the edges a knife made (on the smooth surface)."""
+        import time as _t
+        try:
+            cage = _state(g)[0]
+            skin = self._skin_of(g)
+        except Exception:                                        # noqa: BLE001
+            return
+        V = np.asarray(skin.verts, float)
+        segs = []
+        for f in cage.faces:
+            for k in range(len(f)):
+                a, b = f[k], f[(k + 1) % len(f)]
+                if a < b and (a >= first_new or b >= first_new) and \
+                        (a >= first_new) == (b >= first_new):
+                    chain = skin.curves.get((a, b)) or skin.curves.get((b, a)) or [a, b]
+                    for p, q in zip(chain, chain[1:]):
+                        segs.extend([V[p], V[q]])
+        if not segs:
+            return
+        self._new_edges_flash = (_t.monotonic() + 1.8, np.asarray(segs, float))
+        self._flash_until = 0.0
+        QTimer.singleShot(60, self._flash_edges_tick)
+
+    def _flash_edges_tick(self) -> None:
+        import time as _t
+        self.app.viewport.update()
+        f = getattr(self, "_new_edges_flash", None)
+        if f is not None and _t.monotonic() < f[0]:
+            QTimer.singleShot(60, self._flash_edges_tick)
 
     def _unlink(self, g) -> None:
         """A piece changed by a cut or a boolean no longer follows its curves."""
@@ -6700,6 +6851,21 @@ class _DragFilter(QObject):
     def eventFilter(self, obj, ev) -> bool:                      # noqa: N802
         try:
             t = ev.type()
+            if self.panel._bool_mode is not None:        # picking the pieces of a boolean
+                pn = self.panel
+                if t == QEvent.MouseMove and not ev.buttons():
+                    pn.bool_hover(ev.position())
+                    return False                          # orbit / pan still work
+                if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                    return pn.bool_click(ev.position())
+                if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+                    return True
+                if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
+                        ev.key() == Qt.Key_Escape:
+                    if t == QEvent.KeyPress:
+                        pn.bool_cancel()
+                    ev.accept()
+                    return True
             gd = getattr(self.panel, "guides", None)
             if gd is not None and gd.armed and self.panel._live is None:
                 if t in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
@@ -6783,21 +6949,6 @@ class _DragFilter(QObject):
                             pn.live_key(ev.key())
                         ev.accept()
                         return True
-            if self.panel._bool_mode is not None:        # picking the pieces of a boolean
-                pn = self.panel
-                if t == QEvent.MouseMove and not ev.buttons():
-                    pn.bool_hover(ev.position())
-                    return False                          # orbit / pan still work
-                if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
-                    return pn.bool_click(ev.position())
-                if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
-                    return True
-                if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
-                        ev.key() == Qt.Key_Escape:
-                    if t == QEvent.KeyPress:
-                        pn.bool_cancel()
-                    ev.accept()
-                    return True
             rp = getattr(self.panel, "ref_panel", None)
             if rp is not None and rp.dragging:           # a picture follows the mouse
                 if t == QEvent.MouseMove:

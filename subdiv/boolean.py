@@ -1145,3 +1145,52 @@ def knife(cage: Cage, sheet: Cage, seam="none"):
             cr[e] = s
     out = Cage(pts, faces, cr, cols, cage.sym, cage.vcreases)
     return out, {"cut": True, "faces": cut_faces, "points": len(on_edge)}
+
+
+# ---- keeping the shape after new edges ---------------------------------------------------
+def _weights(cage: Cage, levels: int):
+    """The (samples x points) matrix: smoothed points (``levels`` steps) from the cage
+    points. Smoothing is linear in the points, so three columns per pass."""
+    from .ops import build_skin
+    n = len(cage.verts)
+    cols = []
+    for k in range(0, n, 3):
+        V = np.zeros((n, 3))
+        for j in range(3):
+            if k + j < n:
+                V[k + j, j] = 1.0
+        c = Cage(V, cage.faces, cage.creases, None, None, cage.vcreases)
+        S = np.asarray(build_skin(c, levels).verts, float)
+        for j in range(3):
+            if k + j < n:
+                cols.append(S[:, j])
+    return np.stack(cols, axis=1)
+
+
+def refit(new: Cage, old: Cage, levels=3, iters=4, keep=0.02, limit=1200):
+    """Move the points of ``new`` (the same piece with more edges) so its smooth surface
+    lies back on the surface of ``old``: new edges should not swell or dent the shape.
+    ``keep``: how much the points hold to where they are. Skipped on big cages (returns
+    ``new`` unchanged)."""
+    if len(new.verts) > limit:
+        return new
+    from .ops import build_skin
+    M = _weights(new, levels)
+    ref = np.asarray(build_skin(old, levels + 1).verts, float)
+    V0 = np.asarray(new.verts, float)
+    V = V0.copy()
+    size = _size(ref)
+    lam = keep * float(np.mean(np.einsum("ij,ij->j", M, M)))
+    A = M.T @ M + lam * np.eye(len(V))
+    for _ in range(iters):
+        L = M @ V
+        T = np.empty_like(L)
+        for i in range(0, len(L), 256):
+            d = ((L[i:i + 256, None, :] - ref[None, :, :]) ** 2).sum(-1)
+            T[i:i + 256] = ref[np.argmin(d, axis=1)]
+        V = np.linalg.solve(A, M.T @ T + lam * V0)
+    if not np.isfinite(V).all() or np.abs(V - V0).max() > 0.25 * size:
+        return new
+    c = new.copy()
+    c.verts = [tuple(map(float, v)) for v in V]
+    return c

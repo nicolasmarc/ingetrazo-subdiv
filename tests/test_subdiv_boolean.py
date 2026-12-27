@@ -90,3 +90,17 @@ def test_knife_puts_one_point_per_crossed_edge():
     c, info = bo.knife(Cage.box((1, 1, 1), (0.5, 0.5, 0.5)), sheet)
     assert info["cut"] and info["points"] == 4 and info["faces"] == 4
     assert len(c.verts) == 12 and len(c.faces) == 10 and bo._closed(c.faces)
+
+
+def test_refit_keeps_the_shape_after_a_knife():
+    from subdiv.ops import build_skin
+    box = Cage.box((1, 1, 1), (0.5, 0.5, 0.5))
+    x = np.linspace(-1, 2, 9)
+    P = np.c_[x, np.full_like(x, 0.04), 0.5 + 0.2 * np.sin(x)]
+    k, _ = bo.knife(box, bo.curve_sheet(P, np.array([0, 1.0, 0]), 3.0, False, 0.0))
+    ref = np.asarray(build_skin(box, 4).verts)
+
+    def dev(c):
+        S = np.asarray(build_skin(c, 3).verts)
+        return float(np.sqrt(((S[:, None] - ref[None]) ** 2).sum(-1).min(1)).max())
+    assert dev(bo.refit(k, box)) < 0.5 * dev(k)
