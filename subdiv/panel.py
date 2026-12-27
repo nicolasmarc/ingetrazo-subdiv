@@ -2624,7 +2624,7 @@ class SubdPanel(QWidget):
             painter.restore()
         self._draw_piece_outline(painter, g, color, badge)
 
-    def _draw_curve_mark(self, painter, cid, color) -> None:
+    def _draw_curve_mark(self, painter, cid, color, badge=None) -> None:
         c = next((x for x in self.sketch_panel.curves if x["id"] == cid), None)
         if c is None or len(c.get("pts") or ()) < 2:
             return
@@ -2641,6 +2641,17 @@ class SubdPanel(QWidget):
         painter.drawPolyline(poly)
         painter.setPen(QPen(QColor(color), 3.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.drawPolyline(poly)
+        if badge and len(xs):
+            k = len(xs) // 2
+            x, y = float(xs[k]), float(ys[k])
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor(color)))
+            painter.drawEllipse(QPointF(x, y), 11, 11)
+            painter.setPen(QPen(QColor(255, 255, 255)))
+            f = painter.font()
+            f.setBold(True)
+            painter.setFont(f)
+            painter.drawText(QRectF(x - 11, y - 11, 22, 22), Qt.AlignCenter, str(badge))
         painter.restore()
 
     def _draw_piece_outline(self, painter, g, color, badge=None) -> None:
@@ -2712,6 +2723,13 @@ class SubdPanel(QWidget):
                 self._flash_until = now + self.FLASH_S
                 QTimer.singleShot(60, self._flash_tick)
         m = self._bool_mode
+        if m is not None and m.get("op") == "sketch":   # a sketch tool: its curves
+            for k, cid in enumerate(m["curves"]):
+                self._draw_curve_mark(painter, cid, self._BOOL_FIRST, k + 1)
+            hc = self._bool_hover_curve
+            if hc is not None and hc not in m["curves"]:
+                self._draw_curve_mark(painter, hc, self._BOOL_ACTIVE, len(m["curves"]) + 1)
+            return
         if m is not None and "curve" in m:        # knife / curve cut
             sk = self.sketch_panel
             if m["curve"] is None:
@@ -2858,6 +2876,13 @@ class SubdPanel(QWidget):
 
     def bool_hover(self, pos) -> None:
         m = self._bool_mode or {}
+        if m.get("op") == "sketch":
+            hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
+            cid = hit[0]["id"] if hit is not None else None
+            if cid != self._bool_hover_curve:
+                self._bool_hover_curve = cid
+                self.app.viewport.update()
+            return
         if m.get("op") == "split" and m.get("first") is not None:
             hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
             cid = hit[0]["id"] if hit is not None else None
@@ -2884,6 +2909,8 @@ class SubdPanel(QWidget):
 
     def bool_click(self, pos) -> bool:
         m = self._bool_mode
+        if m.get("op") == "sketch":
+            return self._sketch_pick_click(pos)
         if "curve" in m:                          # knife / cut along a curve
             if m["curve"] is None:
                 hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
@@ -2930,6 +2957,77 @@ class SubdPanel(QWidget):
         self.app.viewport.update()
         return True
 
+    # ---- sketch tools: their curves are clicked like the pieces of a boolean -------
+    def start_curve_pick(self, key, spec) -> None:
+        """``spec``: (fewest, most, name of the first curve or None, first must be closed)."""
+        self._bool_mode = {"op": "sketch", "key": key, "curves": [], "spec": spec}
+        sk = self.sketch_panel
+        sk.picked, sk.sel, sk.sel_pt = [], None, None
+        self._bool_hover_uid = None
+        self._bool_hover_curve = None
+        self._sketch_pick_say()
+        self.app.viewport.update()
+
+    def _sketch_pick_say(self, extra=None) -> None:
+        m = self._bool_mode
+        lo, hi, first, closed = m["spec"]
+        name = T(self.sketch_panel.ops[m["key"]][0])
+        n = len(m["curves"])
+        if m["key"] == "sweep":
+            msg = (T("{op}: click the profile (a closed curve) — Esc cancels", op=name) if n == 0
+                   else T("{op}: click the path — Esc cancels", op=name))
+        elif hi == 1:
+            msg = T("{op}: click the curve — Esc cancels", op=name)
+        elif n < lo:
+            msg = T("{op}: click the curves, in order ({n} of at least {lo}) — Esc cancels",
+                    op=name, n=n, lo=lo)
+        else:
+            msg = T("{op}: {n} curves — click more, or Enter / right-click to build "
+                    "(a click on a chosen curve takes it back; Esc cancels)", op=name, n=n)
+        self._say((extra + " — " if extra else "") + msg)
+
+    def _sketch_pick_click(self, pos) -> bool:
+        m = self._bool_mode
+        lo, hi, first, closed = m["spec"]
+        hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
+        if hit is None:
+            return True                                   # a click in the void: nothing
+        cid = hit[0]["id"]
+        if cid in m["curves"]:                            # clicked again: taken back
+            m["curves"].remove(cid)
+        else:
+            if closed and not m["curves"] and not hit[0].get("closed"):
+                self._sketch_pick_say(T("The profile must be a closed curve"))
+                return True
+            m["curves"].append(cid)
+        sk = self.sketch_panel
+        sk.picked = list(m["curves"])
+        sk.sel = m["curves"][-1] if m["curves"] else None
+        if len(m["curves"]) >= hi:
+            self.sketch_pick_done()
+        else:
+            self._sketch_pick_say()
+        self.app.viewport.update()
+        return True
+
+    def sketch_pick_done(self) -> None:
+        """Enough curves: the tool runs on them (in the order they were clicked)."""
+        m = self._bool_mode
+        if m is None or m.get("op") != "sketch":
+            return
+        lo = m["spec"][0]
+        if len(m["curves"]) < lo:
+            self._sketch_pick_say(T("Not enough curves"))
+            return
+        self._bool_mode = None
+        self._bool_hover_curve = None
+        self._swallow_clicks()
+        sk = self.sketch_panel
+        sk.order_picked(m["curves"])
+        sk.sel = m["curves"][0]
+        self.app.viewport.update()
+        QTimer.singleShot(0, lambda k=m["key"]: sk.trigger(k, curves=False))
+
     _swallow_until = 0.0
 
     def _swallow_clicks(self) -> None:
@@ -2938,6 +3036,10 @@ class SubdPanel(QWidget):
         self._swallow_until = _t.monotonic() + QApplication.doubleClickInterval() / 1000.0
 
     def bool_cancel(self) -> None:
+        if (self._bool_mode or {}).get("op") == "sketch":
+            self.sketch_panel.picked = []
+            self.sketch_panel.sel = None
+            self._bool_hover_curve = None
         self._bool_mode = None
         self._bool_hover_uid = None
         self._say(T("Cancelled — nothing made"))
@@ -6008,7 +6110,7 @@ class SubdPanel(QWidget):
         """``(curves, centre, (iu, iv, inn))`` for the chosen sketch curves, or None."""
         sk = getattr(self, "sketch_panel", None)
         if (sk is None or sk.active or not sk.curves or self.handles.currentData() == "none"
-                or self._sels() or self._mq is not None):
+                or self._sels() or self._mq is not None or self._bool_mode is not None):
             return None
         d = self._drag
         if not (d is not None and d.get("curves")) and self.selected_pieces():
@@ -7104,6 +7206,20 @@ class _DragFilter(QObject):
                     return pn.bool_click(ev.position())   # (never "edit the group")
                 if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
                     return True
+                if pn._bool_mode.get("op") == "sketch":
+                    if t == QEvent.MouseButtonPress and ev.button() == Qt.RightButton:
+                        pn.sketch_pick_done()
+                        return True
+                    if t == QEvent.MouseButtonRelease and ev.button() == Qt.RightButton:
+                        return True
+                    if t == QEvent.ContextMenu:
+                        return True
+                    if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
+                            ev.key() in (Qt.Key_Return, Qt.Key_Enter):
+                        if t == QEvent.KeyPress:
+                            pn.sketch_pick_done()
+                        ev.accept()
+                        return True
                 if t in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
                         ev.key() == Qt.Key_Escape:
                     if t == QEvent.KeyPress:

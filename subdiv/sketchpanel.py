@@ -487,7 +487,7 @@ class SketchPanel(QWidget):
             b.setFixedSize(34, 34)
             b.setAutoRaise(True)
             b.setToolTip(f"{T(label)} — {T(tip)}")
-            b.clicked.connect(lambda _c=False, k=key: self.trigger(k))
+            b.clicked.connect(lambda _c=False, k=key: self.icon_trigger(k))
             out.append(b)
         return out
 
@@ -603,7 +603,38 @@ class SketchPanel(QWidget):
     AXIS_OPS = ("mirror", "revolve")
     _axis_pick = None          # {"key": ..., "hover": (a, b) or None}: waiting for an axis
 
-    def trigger(self, key, pick=True) -> None:
+    # the curves each tool works on, clicked in the view: (fewest, most, first, closed)
+    CURVE_PICK = {
+        "offset": (1, 1, None, False), "mirror": (1, 1, None, False),
+        "fillet": (1, 1, None, False), "chamfer": (1, 1, None, False),
+        "cut_plane": (1, 1, None, False), "cut_cross": (1, 1, None, False),
+        "weld": (1, 99, None, False), "reduce": (1, 99, None, False),
+        "project": (1, 1, None, False), "fill": (1, 99, None, False),
+        "extrude": (1, 99, None, False), "loft": (2, 99, None, False),
+        "sweep": (2, 2, "profile", True), "block": (2, 99, None, False),
+        "revolve": (1, 1, None, False),
+    }
+
+    def order_picked(self, ids) -> None:
+        """The curves chosen, in the order they were clicked (a loft goes that way)."""
+        self.picked = list(ids)
+        self._click_order = list(ids)
+
+    def icon_trigger(self, key) -> None:
+        """An icon: the curves are clicked in the view, highlighted, then it runs. A point
+        chosen for Fillet / Chamfer is used at once."""
+        pn = self.panel
+        m = getattr(pn, "_bool_mode", None)
+        if m is not None and m.get("op") == "sketch" and m.get("key") == key:
+            pn.sketch_pick_done()                  # the same icon again: build
+            return
+        if key in self.CURVE_PICK and self.curves and not self.active and not (
+                key in ("fillet", "chamfer") and self.sel_pt is not None):
+            pn.start_curve_pick(key, self.CURVE_PICK[key])
+            return
+        self.trigger(key)
+
+    def trigger(self, key, pick=True, curves=True) -> None:
         """Run an operation (icon or right-click menu), asking for its value first.
         Mirror and Revolve first ask for their axis in the view."""
         if key in self.AXIS_OPS and pick:
@@ -1720,16 +1751,59 @@ class SketchPanel(QWidget):
     # ---- to SubD ----------------------------------------------------------------------
     def _chosen(self) -> list:
         """The curves chosen together (in the list's order); the current one when none."""
-        cs = [c for c in self.curves if c["id"] in self.picked]
+        by = {c["id"]: c for c in self.curves}
+        cs = [by[i] for i in dict.fromkeys(self.picked) if i in by]   # in the clicked order
         if not cs:
             c = self._sel()
             cs = [c] if c is not None else []
         return cs
 
+    @staticmethod
+    def _outward(cage):
+        """Faces turned to point out of the piece. A closed cage by its volume; an open one
+        (a tube without caps) by whether its faces look away from its middle on average.
+        A flat strip, with no inside, stays as it is."""
+        if isinstance(cage, str) or not getattr(cage, "faces", None):
+            return cage
+        try:
+            V = np.asarray(cage.verts, float)
+            vol = float(cage.signed_volume())
+            once = {}                                    # open borders, as the faces run
+            for f in cage.faces:
+                for k in range(len(f)):
+                    e = (f[k], f[(k + 1) % len(f)])
+                    if (e[1], e[0]) in once:
+                        del once[(e[1], e[0])]
+                    else:
+                        once[e] = True
+            if once:                                     # close each hole with a fan
+                nxt = {a: b for a, b in once}
+                seen = set()
+                for start in list(nxt):
+                    if start in seen:
+                        continue
+                    loop, v = [], start
+                    while v in nxt and v not in seen:
+                        seen.add(v)
+                        loop.append(v)
+                        v = nxt[v]
+                    c = V[loop].mean(axis=0)
+                    for i in range(len(loop)):
+                        a2, b2 = V[loop[i]], V[loop[(i + 1) % len(loop)]]
+                        vol += float(np.dot(c, np.cross(b2, a2))) / 6.0
+            size = float(np.linalg.norm(np.ptp(V, axis=0))) or 1.0
+            flip = vol < -1e-6 * size ** 3
+            if flip:
+                cage.faces = [tuple(reversed(f)) for f in cage.faces]
+        except Exception:                                        # noqa: BLE001
+            pass
+        return cage
+
     def _send(self, cage, recipe=None) -> None:
         if isinstance(cage, str):
             self.panel.status.setText(cage)
             return
+        cage = self._outward(cage)
         pn = self.panel
         pn.pending = None
         pn._commit(None, cage, int(pn.levels.value()), pn.lines.currentData())
@@ -1979,8 +2053,9 @@ class SketchPanel(QWidget):
 
     # ---- the pieces made from curves follow them ---------------------------------------
     def _build(self, op, cs, p):
-        return {"make": self._build_make, "loft": self._build_loft, "sweep": self._build_sweep,
-                "block": self._build_block, "revolve": self._build_revolve}[op](cs, p)
+        return self._outward({"make": self._build_make, "loft": self._build_loft,
+                              "sweep": self._build_sweep, "block": self._build_block,
+                              "revolve": self._build_revolve}[op](cs, p))
 
     def _link_plan(self):
         """For each SubD piece made from curves that changed: ``(group, cage, link, curves)``

@@ -1120,4 +1120,11 @@ ES = {
     '{n} curves moved with it': '{n} curvas movidas con ella',
     '{n} pieces and {c} curves selected': '{n} piezas y {c} curvas seleccionadas',
     'cage made {n}x denser so the edges follow the curve': 'jaula densificada {n} veces para que las aristas sigan la curva',
+    '{op}: click the profile (a closed curve) — Esc cancels': '{op}: haz clic en el perfil (una curva cerrada) — Esc cancela',
+    '{op}: click the path — Esc cancels': '{op}: haz clic en la trayectoria — Esc cancela',
+    '{op}: click the curve — Esc cancels': '{op}: haz clic en la curva — Esc cancela',
+    '{op}: click the curves, in order ({n} of at least {lo}) — Esc cancels': '{op}: haz clic en las curvas, en orden ({n} de al menos {lo}) — Esc cancela',
+    '{op}: {n} curves — click more, or Enter / right-click to build (a click on a chosen curve takes it back; Esc cancels)': '{op}: {n} curvas — haz clic en más, o Intro / clic derecho para construir (un clic en una curva elegida la quita; Esc cancela)',
+    'The profile must be a closed curve': 'El perfil debe ser una curva cerrada',
+    'Not enough curves': 'No hay suficientes curvas',
 }

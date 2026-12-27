@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5 (trial)
+- Sketch tools from the palette (sweep, loft, revolve, fill, extrude, block, offset, mirror, fillet, chamfer, cuts, weld, fewer points, project): the curves are clicked in the view, highlighted under the mouse and numbered in the order clicked, as for the SubD booleans; Enter, a right-click or the icon again builds, Esc cancels. A sweep asks for the profile, then the path.
+- Pieces built from curves face outwards (a sweep or loft without caps could come out inside out, dark).
 - The move-handle guides (Up to, Place the handle, Orient the handle, World axes) work on chosen sketch curves too: the guide column shows with the curves' handle, the handle sits on the clicked point (turns go round it), takes the axes of a clicked edge or face (moving, turning and scaling follow them), and Up to brings the curves onto a point, edge or face (along an arrow if one was clicked first) in one undo step, value box kept; the placed handle travels with the curves. / Les guides de la poignée (Jusqu'à, Placer, Orienter, Axes du monde) agissent aussi sur les courbes d'esquisse choisies.
 - Knife along a curve: the new edges bend with the curve, with points of their own inside the cage faces it crosses (the cage is made denser only when that is not enough), so a wavy curve is followed instead of cut straight across big faces and denting the shape.
 - Pieces selected whole and sketch curves chosen together move, turn and scale as one, with one gizmo and one undo step (a typed value moves both too); the selection box says how many curves it took.

@@ -1120,4 +1120,11 @@ FR = {
     '{n} curves moved with it': '{n} courbes déplacées avec',
     '{n} pieces and {c} curves selected': '{n} pièces et {c} courbes sélectionnées',
     'cage made {n}x denser so the edges follow the curve': 'cage densifiée {n} fois pour que les arêtes suivent la courbe',
+    '{op}: click the profile (a closed curve) — Esc cancels': '{op} : clique le profil (une courbe fermée) — Échap annule',
+    '{op}: click the path — Esc cancels': '{op} : clique le chemin — Échap annule',
+    '{op}: click the curve — Esc cancels': '{op} : clique la courbe — Échap annule',
+    '{op}: click the curves, in order ({n} of at least {lo}) — Esc cancels': '{op} : clique les courbes, dans l’ordre ({n} sur au moins {lo}) — Échap annule',
+    '{op}: {n} curves — click more, or Enter / right-click to build (a click on a chosen curve takes it back; Esc cancels)': '{op} : {n} courbes — clique-en d’autres, ou Entrée / clic droit pour construire (un clic sur une courbe choisie la retire ; Échap annule)',
+    'The profile must be a closed curve': 'Le profil doit être une courbe fermée',
+    'Not enough curves': 'Pas assez de courbes',
 }
