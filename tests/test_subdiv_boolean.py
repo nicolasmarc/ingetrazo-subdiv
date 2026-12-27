@@ -124,13 +124,19 @@ def test_knife_follows_a_wavy_curve_over_a_coarse_cage():
     t = np.linspace(-0.2, 0.7, 40)
     P = np.c_[t, np.full_like(t, -0.1), 0.25 + 0.12 * np.sin(t * 14)]
     sheet = bo.curve_sheet(P, np.array([0, 1.0, 0]), 1.3, False, 1.3)
-    k0, i0 = bo.knife_follow(cage, sheet, max_levels=0)
-    assert i0["stray"] > 0.05                     # one straight edge per big face: far off
+    k0, i0 = bo.knife(cage, sheet)                # straight cuts only
+    K = np.asarray(k0.verts)
+    Q = np.vstack([K[a] + (K[b] - K[a]) * 0.5 for a, b in i0["edges"]])
+    assert float(bo._off_sheet(Q, sheet).max()) > 0.04     # one straight edge per face: far off
     k, inf = bo.knife_follow(cage, sheet)
-    assert inf["cut"] and inf["levels"] >= 2
+    assert inf["cut"] and inf["levels"] == 0      # bent inside the faces, no denser cage
+    assert len(k.verts) < 40
     assert inf["stray"] <= 0.015 * np.linalg.norm([.5, .5, .5]) + 1e-9
-    # the smooth surface is the same: denser cage, same limit points at the corners
+    # once refitted, the smooth surface stays close to the old one (2.5 % of the size)
     from subdiv.ops import build_skin
-    a = np.asarray(build_skin(cage, 3).verts, float)
-    b = np.asarray(build_skin(bo.refined(cage, inf["levels"]), 3 - min(3, inf["levels"]) or 1).verts, float)
-    assert abs(a.max(0) - b.max(0)).max() < 1e-3
+    r = bo.refit(k, cage)
+    A = np.asarray(build_skin(cage, 4).verts, float)
+    S = np.asarray(build_skin(r, 2).verts, float)
+    dev = max(np.min(np.linalg.norm(S[i:i + 400, None, :] - A[None], axis=2), axis=1).max()
+              for i in range(0, len(S), 400))
+    assert dev < 0.025 * np.linalg.norm([.5, .5, .5])

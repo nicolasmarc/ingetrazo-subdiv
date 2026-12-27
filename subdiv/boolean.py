@@ -1109,12 +1109,14 @@ def _seg_tris_all(p, q, V, T, gap=1e-6, ends=False):
     return out
 
 
-def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
+def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15, path_tol=None):
     """New edges where the surface ``sheet`` crosses the cage, the way a knife tool
     does: one new point on each cage edge it crosses (a crossing right next to a corner
     takes the corner, so no sliver of a face is left), each crossed face cut by straight
     edges between its points, paired in their order along the sheet (a face the curve
-    crosses twice gets two edges). Returns ``(cage, info)``."""
+    crosses twice gets two edges). ``path_tol``: a cut that would stray from the curve
+    by more than that inside a face gets points of its own inside the face, on the
+    curve, so it bends with it (None: straight cuts). Returns ``(cage, info)``."""
     V = np.asarray(cage.verts, float)
     SV = np.asarray(sheet.verts, float)
     ST, own = _tris_of(SV, sheet.faces)
@@ -1127,6 +1129,69 @@ def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
         e = b - a
         L2 = float(e @ e) or 1.0
         return int(own[tri]) + min(1.0, max(0.0, float((x - a) @ e) / L2))
+
+    m2 = len(SV) // 2
+    CP = (SV[:m2] + SV[m2:]) / 2.0                # the curve, and its way through
+    CD = SV[m2:] - SV[:m2]
+    CD = CD / np.maximum(np.linalg.norm(CD, axis=1, keepdims=True), 1e-12)
+
+    ring_sheet = len(sheet.faces) == m2           # a closed curve: places wrap round
+
+    def on_curve(place):
+        i = min(int(place), len(sheet.faces) - 1)
+        f = sheet.faces[i]
+        a, b = int(f[0]), int(f[1])
+        t = min(1.0, max(0.0, place - i))
+        d = CD[a] * (1 - t) + CD[b] * t
+        return CP[a] * (1 - t) + CP[b] * t, d / (np.linalg.norm(d) or 1.0)
+
+    def bend(fpts, pu, pv, xu, xv):
+        """Points inside the face, on the curve, from ``xu`` to ``xv`` (ends left out)."""
+        if path_tol is None or abs(pv - pu) < 1e-9 or (ring_sheet and
+                                                      abs(pv - pu) > len(sheet.faces) / 2):
+            return []
+        F = np.asarray(fpts, float)
+        c = F.mean(axis=0)
+        n = np.zeros(3)
+        for k in range(len(F)):
+            n += np.cross(F[k], F[(k + 1) % len(F)])
+        if np.linalg.norm(n) < 1e-12:
+            return []
+        n /= np.linalg.norm(n)
+        lo, hi = sorted((pu, pv))
+        places = [lo] + [float(k) for k in range(int(math.floor(lo)) + 1,
+                                               int(math.ceil(hi)))] + [hi]
+        if pu > pv:
+            places = places[::-1]
+        path = []
+        for pl in places[1:-1]:
+            q, d = on_curve(pl)
+            dn = float(d @ n)
+            if abs(dn) < 0.2:
+                return []
+            path.append(q + d * float((c - q) @ n) / dn)
+        if not path:
+            return []
+        full = np.vstack([xu, np.asarray(path), xv])
+
+        def simplify(lo_i, hi_i, out):
+            a, b = full[lo_i], full[hi_i]
+            e = b - a
+            L2 = float(e @ e) or 1e-24
+            best, at = 0.0, None
+            for k in range(lo_i + 1, hi_i):
+                w = full[k] - a
+                t = min(1.0, max(0.0, float(w @ e) / L2))
+                dd = float(np.linalg.norm(w - t * e))
+                if dd > best:
+                    best, at = dd, k
+            if at is not None and best > path_tol:
+                simplify(lo_i, at, out)
+                out.append(at)
+                simplify(at, hi_i, out)
+        keep = []
+        simplify(0, len(full) - 1, keep)
+        return [full[k] for k in keep[:8]]
 
     pts = [tuple(v) for v in cage.verts]
     on_edge = {}                                  # cage edge -> (new point, place)
@@ -1181,10 +1246,11 @@ def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
         cuts.sort()
         chords = []
         for i in range(0, len(cuts) - 1, 2):
-            chords.append((ring[cuts[i][1]], ring[cuts[i + 1][1]]))
+            chords.append((ring[cuts[i][1]], ring[cuts[i + 1][1]], cuts[i][0], cuts[i + 1][0]))
         pieces = [list(ring)]
         made = 0
-        for u, v in chords:
+        fpts = [pts[x] for x in f]
+        for u, v, pu, pv in chords:
             for n, pc in enumerate(pieces):
                 if u in pc and v in pc:
                     i, j = sorted((pc.index(u), pc.index(v)))
@@ -1192,10 +1258,18 @@ def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
                         new_edges.add(ekey(u, v))   # the knife runs along this edge
                         made += 1
                         break
-                    one = pc[i:j + 1]
-                    two = pc[j:] + pc[:i + 1]
+                    ids = []
+                    for q in bend(fpts, pu, pv, np.asarray(pts[u]), np.asarray(pts[v])):
+                        pts.append(tuple(map(float, q)))
+                        ids.append(len(pts) - 1)
+                    if pc[i] != u:                  # the path runs pc[i] -> pc[j]
+                        ids = ids[::-1]
+                    one = pc[i:j + 1] + ids[::-1]
+                    two = pc[j:] + pc[:i + 1] + ids
                     pieces[n:n + 1] = [x for x in (one, two) if len(x) >= 3]
-                    new_edges.add(ekey(u, v))
+                    chain = [pc[i]] + ids + [pc[j]]
+                    for a2, b2 in zip(chain, chain[1:]):
+                        new_edges.add(ekey(a2, b2))
                     made += 1
                     break
         cut_faces += 1 if made else 0
@@ -1258,7 +1332,7 @@ def knife_follow(cage: Cage, sheet: Cage, seam="none", tol=None, max_levels=3,
         tol = 0.015 * (float(np.linalg.norm(np.ptp(V, axis=0))) or 1.0)
     work, best = cage, None
     for lev in range(max_levels + 1):
-        k, inf = knife(work, sheet, seam)
+        k, inf = knife(work, sheet, seam, snap_end=0.05, path_tol=0.5 * tol)
         if not inf.get("cut"):
             return (best if best is not None else (k, inf))
         K = np.asarray(k.verts, float)
