@@ -2462,16 +2462,20 @@ class SubdPanel(QWidget):
             return b
         how = T("Click the icon, then the pieces: the active piece (or the first one "
                 "clicked) is kept, the next one clicked is the second. Esc cancels.")
-        cut = button("bool_cut_plane", T("Cut the active piece with the sketch plane (the "
-                                         "plane of the selected face if a face is selected). "
-                                         "Options on the arrow."), self._cut_button)
+        cut = button("bool_cut_plane", T("Cut the active piece: along the chosen sketch curve, "
+                                         "else with the plane of the selected face, else with "
+                                         "the sketch plane. Options on the arrow."), self._cut_button)
         from PySide6.QtWidgets import QMenu
         opts = QMenu(cut)
         opts.aboutToShow.connect(lambda m=opts: (m.clear(), self._cut_options(m)))
         cut.setMenu(opts)
         cut.setPopupMode(QToolButton.MenuButtonPopup)
         cut.setFixedSize(44, 34)
-        out = [cut]
+        knife = button("bool_knife", T("Knife: new edges on the active piece along the chosen "
+                                       "sketch curve (drawn on the piece or seen through "
+                                       "it); the piece stays one piece"),
+                       lambda: self.cut_with_curve("knife"))
+        out = [cut, knife]
         for icon, op, tip in (("bool_union", "union", T("Union of the two pieces")),
                               ("bool_subtract", "subtract",
                                T("Subtraction: the first piece minus the second")),
@@ -2482,7 +2486,7 @@ class SubdPanel(QWidget):
                                  "open surface): two pieces"))):
             out.append(button(icon, tip + ". " + how, lambda o=op: self._bool_button(o)))
         aim = _HoverAim(self)
-        for b in out[1:]:
+        for b in out[2:]:
             b.installEventFilter(aim)
         self._hover_aim = aim
         self._bool_buttons = out
@@ -2611,6 +2615,9 @@ class SubdPanel(QWidget):
             self._draw_piece_outline(painter, g, c, None)
 
     def _cut_button(self) -> None:
+        if self.sketch_panel._chosen():
+            self.cut_with_curve("split")
+            return
         has_face = any(x and x[0] == "f" for x in self._sels())
         self.cut_with_plane("face" if has_face else "sketch")
 
@@ -3656,6 +3663,11 @@ class SubdPanel(QWidget):
         sub.aboutToShow.connect(lambda: self._aim_bool(True))
         sub.aboutToHide.connect(lambda: self._aim_bool(False))
         sub.addAction(T("Cut with the sketch plane"), lambda: self.cut_with_plane("sketch"))
+        if self.sketch_panel._chosen():
+            sub.addAction(T("Cut along the chosen curve (pieces)"),
+                          lambda: self.cut_with_curve("split"))
+            sub.addAction(T("Knife along the chosen curve (new edges)"),
+                          lambda: self.cut_with_curve("knife"))
         if any(x and x[0] == "f" for x in self._sels()):
             sub.addAction(T("Cut with the plane of the selected face"),
                           lambda: self.cut_with_plane("face"))
@@ -3704,6 +3716,12 @@ class SubdPanel(QWidget):
             act = opts.addAction(label, lambda k=key: self._set_cut_opt("cut_seam", k))
             act.setCheckable(True)
             act.setChecked(cur == key)
+        act = opts.addAction(T("Knife: crease the new edges"),
+                             lambda: self._set_cut_opt(
+                                 "knife_seam", "none" if self._cut_opt("knife_seam", "none")
+                                 != "none" else "sharp"))
+        act.setCheckable(True)
+        act.setChecked(self._cut_opt("knife_seam", "none") != "none")
         opts.addSeparator()
         cur = self._cut_opt("bool_refine", -1)
         act = opts.addAction(T("Booleans: refine the cages when light (auto)"),
@@ -3790,6 +3808,109 @@ class SubdPanel(QWidget):
         self.refresh()
         self._say(T("Cut: {n} pieces", n=len(pieces)) if len(pieces) > 1
                   else T("Cut: one side kept"))
+
+    def _curve_dirs(self, c, P):
+        """Which way a curve cuts through a body: the sight line it was drawn along on
+        the piece, or the normal of its plane."""
+        how = (c.get("skin") or {}).get("how") or {}
+        if how.get("dir") is not None:
+            return np.asarray(how["dir"], float)
+        if how.get("eye") is not None:
+            return P - np.asarray(how["eye"], float)
+        n = self.sketch_panel._tilted_normal(c)
+        if n is not None:
+            return np.asarray(n, float)
+        d = np.zeros(3)
+        d[sketch.plane_axes(c["view"])[2]] = 1.0
+        return d
+
+    def cut_with_curve(self, mode="split") -> None:
+        """Cut the active piece along the chosen sketch curve(s): ``split`` into pieces
+        (each closed along the cut), or ``knife``: new edges along the curve, one piece.
+        The curve cuts straight through the body along the line it was drawn along
+        (on the piece) or along its plane's normal."""
+        from . import boolean as subdiv_bool
+        sk = self.sketch_panel
+        cs = [c for c in sk._chosen() if len(c.get("pts") or ()) >= 2]
+        if not cs:
+            self._say(T("Choose a sketch curve first"))
+            return
+        g = self.active_group()
+        if g is None or _state(g) is None:
+            mid = np.asarray(cs[0]["pts"], float).mean(axis=0)
+            best = None
+            for x in self.app.scene.groups:
+                if _state(x) is None or getattr(x, "hidden", False):
+                    continue
+                V = np.asarray(_state(x)[0].verts, float)
+                d = float(np.linalg.norm(V.mean(axis=0) - mid))
+                if best is None or d < best[0]:
+                    best = (d, x)
+            g = best[1] if best else None
+        if g is None:
+            self._say(T("No SubD piece to cut"))
+            return
+        cage = _state(g)[0]
+        V = np.asarray(cage.verts, float)
+        diag = float(np.linalg.norm(np.ptp(V, axis=0))) or 1.0
+        refine = self._cut_opt("bool_refine", -1)
+        if refine < 0:
+            refine = 1 if len(cage.faces) <= 1500 else 0
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            work = cage
+            pieces, info, made = None, {"cut": False}, 0
+            for c in cs:
+                P = np.asarray(c["pts"], float)
+                # split: straight through the whole body; knife: only the surface the
+                # curve lies on (the far side of the body is not touched)
+                reach = diag * 1.5 if mode == "split" or not c.get("skin") else diag * 0.06
+                sheet = subdiv_bool.curve_sheet(
+                    P, self._curve_dirs(c, P), reach, bool(c.get("closed")),
+                    diag * 1.5 if mode == "split" else 0.0)
+                if sheet is None:
+                    continue
+                if mode == "split" and pieces:
+                    break                          # several curves: one split at a time
+                got, inf = subdiv_bool.boolean(work, sheet, "split" if mode == "split"
+                                               else "knife", self._cut_opt("cut_seam", "sharp")
+                                               if mode == "split" else
+                                               self._cut_opt("knife_seam", "none"),
+                                               refine, True, refine_b=0)
+                if got:
+                    pieces, info = got, inf
+                    made += 1
+                    if mode == "knife":
+                        work = got[0]
+                        refine = 0                 # the next curve cuts the new cage
+        except Exception:                                        # noqa: BLE001
+            log.exception("curve cut")
+            pieces, info = None, {"cut": False}
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not pieces:
+            self._say(T("The curve does not cut the piece right through") if mode == "split"
+                      else T("The curve does not cross the piece"))
+            return
+        pairs = []
+        for n, c in enumerate(pieces):
+            c.sym = cage.sym if mode == "knife" else None
+            new = self._result_group(g, c, None if n == 0 else f"{g.name} ({n + 1})")
+            if n == 0:
+                subdiv_group.carry_over(g, new)
+                self._unlink(new)
+                pairs.append((g, new))
+            else:
+                pairs.append((None, new))
+        self.app.viewport.history.execute(_SwapMany(pairs))
+        self.active_uid = pairs[0][1].uid
+        self._clear_sel()
+        self.refresh()
+        msg = (T("Cut along the curve: {n} pieces", n=len(pieces)) if mode == "split"
+               else T("New edges along {n} curves", n=made))
+        if info.get("lost"):
+            msg += " — " + T("{n} small crossings could not be cut", n=info["lost"])
+        self._say(msg)
 
     def _unlink(self, g) -> None:
         """A piece changed by a cut or a boolean no longer follows its curves."""

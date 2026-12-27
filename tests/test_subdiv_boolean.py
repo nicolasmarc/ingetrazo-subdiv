@@ -67,3 +67,17 @@ def test_split_by_open_sheet_gives_two_closed_pieces():
 def test_no_crossing():
     pcs, info = bo.boolean(Cage.box((1, 1, 1)), Cage.box((1, 1, 1), (5, 0, 0)), "union")
     assert pcs is None and not info["cut"]
+
+
+def test_cut_and_knife_along_a_curve():
+    a = bo.refined(Cage.box((2, 2, 2)), 2)
+    x = np.linspace(-0.7, 0.7, 15)
+    P = np.c_[x, 0.25 * np.sin(3 * x), np.full_like(x, 0.9)]
+    diag = float(np.linalg.norm(np.ptp(np.asarray(a.verts), axis=0)))
+    sheet = bo.curve_sheet(P, np.array([0, 0, -1.0]), diag * 1.5, False, diag * 1.5)
+    pcs, info = bo.boolean(a, sheet, "split", "sharp", 0, False, refine_b=0)
+    assert info["cut"] and len(pcs) == 2 and all(bo._closed(c.faces) for c in pcs)
+    short = bo.curve_sheet(P, np.array([0, 0, -1.0]), 0.3, False, 0.0)
+    pcs, info = bo.boolean(a, short, "knife", "none", 0, False, refine_b=0)
+    assert len(pcs) == 1 and bo._closed(pcs[0].faces) and info["lost"] == 0
+    assert len(pcs[0].faces) > len(a.faces)

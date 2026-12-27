@@ -636,6 +636,23 @@ def _bool_split(p, ink):
     p.restore()
 
 
+def _knife(p, ink):
+    """Knife: a curve laid across a body, its new edge drawn on the surface."""
+    _blob(p, 24, 26, 16, ink, None, 2.4)
+    p.save()
+    p.setPen(_pen(_acc(), 3.0))
+    path = QPainterPath(QPointF(9, 30))
+    path.cubicTo(QPointF(16, 16), QPointF(28, 38), QPointF(39, 22))
+    p.drawPath(path)
+    p.restore()
+    p.save()
+    p.setPen(_pen(ink, 2.2))
+    p.drawLine(QPointF(36, 6), QPointF(44, 14))      # the blade
+    p.drawLine(QPointF(36, 6), QPointF(30, 16))
+    p.drawLine(QPointF(30, 16), QPointF(44, 14))
+    p.restore()
+
+
 #: ``tool_icon`` key -> draw function(painter, ink).
 SUBD_ICONS = {
     "subd_create": _create,
@@ -685,6 +702,7 @@ SUBD_ICONS = {
     "bool_subtract": _bool_subtract,
     "bool_intersect": _bool_intersect,
     "bool_split": _bool_split,
+    "bool_knife": _knife,
 }
 
 

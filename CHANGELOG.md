@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- Cut along a sketch curve (Cut icon or right-click with a curve chosen): the curve cuts straight through the body along the line it was drawn along (on the piece) or its plane's normal — two closed pieces; a closed curve punches a plug out. Knife (new icon): new edges on the piece along the curve, on the surface it was drawn on only, the piece stays one (crease them in the options). / Couper le long d'une courbe d'esquisse, et Couteau : nouvelles arêtes le long de la courbe.
 - Booleans from the palette are a short pick: select a piece, click the icon, click the second piece and it runs (with no piece active, click both). While picking, clicks do not select or move anything, the first piece shows in blue with a 1 and the piece under the mouse in orange with a 2; Esc cancels. / Booléennes en deux clics : icône, puis la seconde pièce ; rien n'est sélectionné ni déplacé pendant le choix.
 - The piece that becomes active is outlined for a moment (fading); while the mouse is on a boolean icon (or the Cut and booleans menu is open) the first piece shows in blue with a 1 and the active one in orange with a 2. Esc also drops the value box of the last drag. / La pièce activée est soulignée un instant ; au survol d'une icône booléenne, 1 en bleu et 2 en orange.
 - Palette icons for Cut (with its options on the arrow), Union, Subtraction, Intersection and Cut with a piece: click the first piece, then the second, then the icon. / Icônes de palette pour la coupe et les booléennes.

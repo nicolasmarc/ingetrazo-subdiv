@@ -670,6 +670,8 @@ class _Index:
         self.tol = tol
         self.cell = max(tol * 4.0, 1e-300)
         self.grid = defaultdict(list)
+        for i, p in enumerate(self.P):           # a crossing on a cage point is that point
+            self.grid[self._key(p)].append(i)
         self.first_new = len(self.P)
 
     def _key(self, p):
@@ -747,19 +749,53 @@ def _put_on_ring(q, pid, P, tol) -> int | None:
     return k + 1
 
 
+def _inside_poly(p, pts, tol):
+    """Is p on the (flat) polygon?"""
+    pts = np.asarray(pts, float)
+    for k in range(1, len(pts) - 1):
+        if _in_tri(np.asarray(p, float), pts[[0, k, k + 1]], tol):
+            return True
+    return False
+
+
 def _split_by_chain(pieces, chain, P, tol):
     """Cut the piece whose outline holds both ends of ``chain`` along it."""
-    e1, e2 = chain[0], chain[-1]
-    inner = chain[1:-1]
     for n, q in enumerate(pieces):
+        e1, e2 = chain[0], chain[-1]
+        inner = chain[1:-1]
         if any(v in q.ids for v in inner):
             continue
         save = (list(q.ids), list(q.tags))
         k1 = _put_on_ring(q, e1, P, tol)
-        k2 = _put_on_ring(q, e2, P, tol) if k1 is not None else None
+        k2 = _put_on_ring(q, e2, P, tol)
         if k1 is None or k2 is None:
-            q.ids, q.tags = save
-            continue
+            # the curve stops inside this face (the end of a knife): carry it on to the
+            # nearest corner, so the cut still reaches across the face
+            ring = [P[i] for i in q.ids]
+            loose = [e for e, k in ((e1, k1), (e2, k2)) if k is None]
+            if not all(_inside_poly(P[e], ring, tol * 1e3) for e in loose):
+                q.ids, q.tags = save
+                continue
+            used = {e for e, k in ((e1, k1), (e2, k2)) if k is not None}
+            ext = {}
+            for e in loose:
+                order = sorted(q.ids, key=lambda i: float(np.linalg.norm(P[i] - P[e])))
+                ext[e] = next((i for i in order if i not in used), None)
+                if ext[e] is not None:
+                    used.add(ext[e])
+            if any(v is None for v in ext.values()):
+                q.ids, q.tags = save
+                continue
+            chain = list(chain)
+            if k1 is None:
+                chain = [ext[e1]] + chain
+            if k2 is None:
+                chain = chain + [ext[e2]]
+            e1, e2 = chain[0], chain[-1]
+            inner = chain[1:-1]
+            if e1 == e2:
+                q.ids, q.tags = save
+                continue
         k1 = q.ids.index(e1)
         k2 = q.ids.index(e2)
         m = len(q.ids)
@@ -793,13 +829,13 @@ def _split_by_chain(pieces, chain, P, tol):
     return False
 
 
-def boolean(a: Cage, b: Cage, op: str, seam="sharp", refine=1, snap=True):
+def boolean(a: Cage, b: Cage, op: str, seam="sharp", refine=1, snap=True, refine_b=None):
     """``op``: "union", "subtract" (a minus b), "intersect", or "split" (a cut by the
     surface b, closed or open: two pieces, each closed with the part of b inside a when b
     goes right through). Returns ``(pieces, info)``; ``pieces`` is None when the two do
     not cross."""
     A = refined(a, refine)
-    B = refined(b, refine)
+    B = refined(b, refine if refine_b is None else refine_b)
     VA0, VB0 = np.asarray(A.verts, float), np.asarray(B.verts, float)
     size = _size(VA0, VB0)
     tol = 1e-9 * size
@@ -891,13 +927,17 @@ def boolean(a: Cage, b: Cage, op: str, seam="sharp", refine=1, snap=True):
         if not A_in or not A_out:
             return None, {"cut": False}
         plans = [[(A_out, False), (B_in, True)], [(A_in, False), (B_in, False)]]
+    elif op == "knife":                          # new edges along the crossing, one piece
+        plans = [[(A_out, False), (A_in, False)]]
     else:
         raise ValueError(op)
     info = {"cut": True, "regions": (na, nb), "snapped": 0, "lost": lost}
     S0 = S1 = None
     if snap and refine > 0:
         VSa, TSa = _skin_tris(a, 2)
-        VSb, TSb = _skin_tris(b, 2)
+        VSb, TSb = (_skin_tris(b, 2) if (refine_b is None or refine_b > 0) else
+                    (np.asarray(b.verts, float), _tris_of(np.asarray(b.verts, float),
+                                                          b.faces)[0]))
         S0, S1 = _crossing(VSa, TSa, VSb, TSb)
     out = []
     for plan in plans:
@@ -930,3 +970,38 @@ def _in_tri(p, tri, tol):
         if side < -tol * np.linalg.norm(e):
             return False
     return True
+
+
+# ---- cutting along a curve -------------------------------------------------------------
+def curve_sheet(P, dirs, reach, closed=False, extend=0.0, n=96):
+    """The surface swept by the curve ``P`` along ``dirs`` (one direction, or one per
+    point), ``reach`` each way: what cuts a body along a curve drawn on it or seen
+    through it. ``extend``: open ends carried on straight that far (so the cut goes
+    right across the body)."""
+    P = np.asarray(P, float).reshape(-1, 3)
+    if len(P) < 2:
+        return None
+    from .sketch import resample
+    P = np.asarray(resample(P, max(3, min(n, len(P))), closed), float)
+    D = np.asarray(dirs, float)
+    if D.ndim == 1:
+        D = np.repeat(D[None, :], len(P), axis=0)
+    elif len(D) != len(P):
+        D = np.repeat(np.mean(D, axis=0)[None, :], len(P), axis=0)
+    D = D / np.maximum(np.linalg.norm(D, axis=1, keepdims=True), 1e-12)
+    if extend > 0 and not closed:
+        def carry(p, q, d):
+            t = p - q
+            t = t - (t @ d) * d
+            L = np.linalg.norm(t)
+            return p + t / L * extend if L > 1e-12 else p
+        P = np.vstack([carry(P[0], P[1], D[0]), P, carry(P[-1], P[-2], D[-1])])
+        D = np.vstack([D[:1], D, D[-1:]])
+    m = len(P)
+    V = [tuple(p - d * reach) for p, d in zip(P, D)] + \
+        [tuple(p + d * reach) for p, d in zip(P, D)]
+    F = []
+    for i in range(m if closed else m - 1):
+        j = (i + 1) % m
+        F.append((i, j, m + j, m + i))
+    return Cage(V, F)
