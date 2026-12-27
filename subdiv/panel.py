@@ -107,6 +107,22 @@ class _Swap(_Sweep, subdiv_group.SwapGroup, Command):
     """SwapGroup (do/undo) registered as an app Command."""
 
 
+class _HoverAim(QObject):
+    """The mouse on a boolean icon: show which pieces it will use."""
+
+    def __init__(self, panel) -> None:
+        super().__init__()
+        self.panel = panel
+
+    def eventFilter(self, obj, ev) -> bool:                       # noqa: N802
+        t = ev.type()
+        if t == QEvent.Enter:
+            self.panel._aim_bool(True)
+        elif t in (QEvent.Leave, QEvent.Hide):
+            self.panel._aim_bool(False)
+        return False
+
+
 class _SwapManyBase:
     """Replace several groups at once (moving or copying several pieces): one undo step.
     ``pairs``: ``(old, new)``; ``old`` None adds ``new``."""
@@ -813,6 +829,7 @@ class SubdPanel(QWidget):
         if sk is not None and (sk.sel is not None or sk.picked):   # the chosen curves too
             sk._select(None)
         self.pending = None
+        self._tag = None
         self._clear_sel()
         vp = self.app.viewport
         try:
@@ -850,6 +867,7 @@ class SubdPanel(QWidget):
             vp.scene.select([])
         except Exception:                                        # noqa: BLE001
             pass
+        self._tag = None                          # the value box of the last drag goes too
         self._say(T("Cancelled — nothing made"))
         vp.update()
         return True
@@ -2462,6 +2480,10 @@ class SubdPanel(QWidget):
                                T("Cut the first piece with the second one (a piece or an "
                                  "open surface): two pieces"))):
             out.append(button(icon, tip + ". " + how, lambda o=op: self._bool_button(o)))
+        aim = _HoverAim(self)
+        for b in out[1:]:
+            b.installEventFilter(aim)
+        self._hover_aim = aim
         self._bool_buttons = out
         return out
 
@@ -2501,7 +2523,7 @@ class SubdPanel(QWidget):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
         c = QColor(color)
-        c.setAlpha(150)
+        c.setAlpha(int(150 * color.alphaF()))
         painter.setPen(QPen(c, 1.4))
         if len(pairs):
             ok = front[pairs[:, 0]] & front[pairs[:, 1]]
@@ -2523,21 +2545,54 @@ class SubdPanel(QWidget):
                 painter.drawText(QRectF(x - 12, y - 12, 24, 24), Qt.AlignCenter, badge)
         painter.restore()
 
+    _bool_aim = False                # the mouse is on a boolean icon / the menu is open
+    _flash_uid = None
+    _flash_until = 0.0
+    FLASH_S = 0.9
+
+    def _aim_bool(self, on) -> None:
+        self._bool_aim = bool(on)
+        self.app.viewport.update()
+
+    def _flash_tick(self) -> None:
+        import time as _t
+        self.app.viewport.update()
+        if _t.monotonic() < self._flash_until:
+            QTimer.singleShot(60, self._flash_tick)
+
     def _draw_bool_pick(self, painter) -> None:
-        """Which pieces a boolean will use: the first one outlined in blue with a 1, the
-        active one in orange with a 2 (the active one alone is outlined when the cage is
-        hidden, so a click shows which piece is active)."""
+        """Feedback on the pieces: the piece that has just become active is outlined
+        for a moment (fading), and while a boolean is aimed at (mouse on its icon, or
+        its menu open) the first piece shows in blue with a 1, the active one in orange
+        with a 2."""
+        import time as _t
         g = self.active_group()
         if g is None or _state(g) is None:
+            self._flash_uid = None
             return
-        first = next((x for x in self.app.scene.groups
-                      if x.uid == self._bool_other and x is not g and _state(x) is not None
-                      and not getattr(x, "hidden", False)), None)
-        if first is not None:
-            self._draw_piece_outline(painter, first, self._BOOL_FIRST, "1")
-        if first is not None or not self.show_cage.isChecked():
+        now = _t.monotonic()
+        if self._flash_uid != g.uid:              # a piece has just become active
+            first_time = self._flash_uid is None and not hasattr(self, "_flash_seen")
+            self._flash_seen = True
+            self._flash_uid = g.uid
+            if not first_time:
+                self._flash_until = now + self.FLASH_S
+                QTimer.singleShot(60, self._flash_tick)
+        if self._bool_aim:
+            first = next((x for x in self.app.scene.groups
+                          if x.uid == self._bool_other and x is not g
+                          and _state(x) is not None and not getattr(x, "hidden", False)),
+                         None)
+            if first is not None:
+                self._draw_piece_outline(painter, first, self._BOOL_FIRST, "1")
             self._draw_piece_outline(painter, g, self._BOOL_ACTIVE,
                                      "2" if first is not None else None)
+            return
+        left = self._flash_until - now
+        if left > 0:
+            c = QColor(self._BOOL_ACTIVE)
+            c.setAlpha(int(255 * min(1.0, left / self.FLASH_S)))
+            self._draw_piece_outline(painter, g, c, None)
 
     def _cut_button(self) -> None:
         has_face = any(x and x[0] == "f" for x in self._sels())
@@ -3509,6 +3564,8 @@ class SubdPanel(QWidget):
         """Right-click ▸ Cut and booleans: cut the active piece with the sketch plane or
         the plane of a selected face; combine it with the piece that was active before."""
         sub = menu.addMenu(T("Cut and booleans"))
+        sub.aboutToShow.connect(lambda: self._aim_bool(True))
+        sub.aboutToHide.connect(lambda: self._aim_bool(False))
         sub.addAction(T("Cut with the sketch plane"), lambda: self.cut_with_plane("sketch"))
         if any(x and x[0] == "f" for x in self._sels()):
             sub.addAction(T("Cut with the plane of the selected face"),
@@ -6511,10 +6568,6 @@ class _DragFilter(QObject):
                 return bool(self.panel.mouse_release(ev))
             if t == QEvent.KeyPress and ev.key() == Qt.Key_Escape:
                 if self.panel.cancel_drag():
-                    return True
-                if self.panel._bool_other is not None:      # forget the boolean's first piece
-                    self.panel._bool_other = None
-                    self.panel.app.viewport.update()
                     return True
                 if self.panel._live is None and self.panel._box_dlg is None:
                     done = bool(self.panel.cancel_tool())
