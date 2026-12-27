@@ -2,6 +2,7 @@
 
 ## 1.5 (trial)
 
+- The pieces a boolean will use are shown: the first one outlined in blue with a 1, the active one in orange with a 2 (with the cage hidden, the active piece is outlined too, so a click shows which piece is active). Esc forgets the first piece. / Les pièces de la booléenne sont repérées : 1 en bleu, 2 en orange ; Échap oublie la première.
 - Palette icons for Cut (with its options on the arrow), Union, Subtraction, Intersection and Cut with a piece: click the first piece, then the second, then the icon. / Icônes de palette pour la coupe et les booléennes.
 - Cut and booleans (right-click ▸ Cut and booleans): cut a piece with the sketch plane or the plane of a selected face (keep both sides or one, close the cut flat); union, subtraction, intersection of two SubD pieces, and a piece cut by another piece or an open surface. The result stays an editable SubD cage, closed, with a sharp, softened or smooth seam whose points sit where the smooth surfaces really cross. One undo step. / Coupe et booléennes : couper par le plan d'esquisse ou d'une face, union, soustraction, intersection, coupe par une pièce ou une surface ; le résultat reste une cage SubD éditable.
 - A curve drawn on a SubD piece whose symmetry is on gets its mirror curve on the other side (kept in symmetry), and pulling or extruding a curve drawn on a piece goes straight out of the surface (along the surface normal under each point), with the yellow arrow pointing that way. / Une courbe dessinée sur une pièce symétrique a son miroir ; son extrusion sort de la surface.

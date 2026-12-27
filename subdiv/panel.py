@@ -2465,6 +2465,80 @@ class SubdPanel(QWidget):
         self._bool_buttons = out
         return out
 
+    _BOOL_FIRST = QColor(40, 120, 230)          # the first piece of a boolean
+    _BOOL_ACTIVE = QColor(243, 115, 41)
+
+    def _piece_lines(self, g):
+        """Index pairs of the panel lines of a piece's surface (its cage edges laid on the
+        smooth surface), cached with the surface."""
+        skin = self._skin_of(g)
+        key = id(skin)
+        got = getattr(self, "_lines_cache", {}).get(g.uid)
+        if got is not None and got[0] == key:
+            return skin, got[1]
+        pairs = []
+        for chain in skin.curves.values():
+            step = max(1, len(chain) // 4)
+            pts = list(chain[::step])
+            if pts[-1] != chain[-1]:
+                pts.append(chain[-1])
+            pairs.extend(zip(pts[:-1], pts[1:]))
+        arr = np.asarray(pairs, dtype=np.int64).reshape(-1, 2)
+        if not isinstance(getattr(self, "_lines_cache", None), dict):
+            self._lines_cache = {}
+        if len(self._lines_cache) > 8:
+            self._lines_cache.clear()
+        self._lines_cache[g.uid] = (key, arr)
+        return skin, arr
+
+    def _draw_piece_outline(self, painter, g, color, badge=None) -> None:
+        skin, pairs = self._piece_lines(g)
+        V = np.asarray(skin.verts, float)
+        if not len(V):
+            return
+        xs, ys, front = self.app.world_to_pixels(V)
+        xs, ys, front = np.asarray(xs), np.asarray(ys), np.asarray(front, bool)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        c = QColor(color)
+        c.setAlpha(150)
+        painter.setPen(QPen(c, 1.4))
+        if len(pairs):
+            ok = front[pairs[:, 0]] & front[pairs[:, 1]]
+            pr = pairs[ok]
+            from PySide6.QtCore import QLineF
+            painter.drawLines([QLineF(xs[a], ys[a], xs[b], ys[b]) for a, b in pr])
+        if badge:
+            cx, cy, cf = self.app.world_to_pixels(V.mean(axis=0, keepdims=True))
+            if bool(np.asarray(cf)[0]):
+                x, y = float(np.asarray(cx)[0]), float(np.asarray(cy)[0])
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QBrush(QColor(color)))
+                painter.drawEllipse(QPointF(x, y), 12, 12)
+                painter.setPen(QPen(QColor(255, 255, 255)))
+                f = painter.font()
+                f.setBold(True)
+                f.setPointSizeF(max(8.0, f.pointSizeF()))
+                painter.setFont(f)
+                painter.drawText(QRectF(x - 12, y - 12, 24, 24), Qt.AlignCenter, badge)
+        painter.restore()
+
+    def _draw_bool_pick(self, painter) -> None:
+        """Which pieces a boolean will use: the first one outlined in blue with a 1, the
+        active one in orange with a 2 (the active one alone is outlined when the cage is
+        hidden, so a click shows which piece is active)."""
+        g = self.active_group()
+        if g is None or _state(g) is None:
+            return
+        first = next((x for x in self.app.scene.groups
+                      if x.uid == self._bool_other and x is not g and _state(x) is not None
+                      and not getattr(x, "hidden", False)), None)
+        if first is not None:
+            self._draw_piece_outline(painter, first, self._BOOL_FIRST, "1")
+        if first is not None or not self.show_cage.isChecked():
+            self._draw_piece_outline(painter, g, self._BOOL_ACTIVE,
+                                     "2" if first is not None else None)
+
     def _cut_button(self) -> None:
         has_face = any(x and x[0] == "f" for x in self._sels())
         self.cut_with_plane("face" if has_face else "sketch")
@@ -4431,6 +4505,10 @@ class SubdPanel(QWidget):
         if sk is not None:
             sk.draw(viewport, painter)
         self._draw_marquee(painter)
+        try:
+            self._draw_bool_pick(painter)
+        except Exception:                                        # noqa: BLE001
+            log.exception("boolean pick")
         self._draw_curve_handles(painter)
         multi = self._multi()
         if multi and self.active_group() not in multi:        # a selection box took pieces
@@ -6433,6 +6511,10 @@ class _DragFilter(QObject):
                 return bool(self.panel.mouse_release(ev))
             if t == QEvent.KeyPress and ev.key() == Qt.Key_Escape:
                 if self.panel.cancel_drag():
+                    return True
+                if self.panel._bool_other is not None:      # forget the boolean's first piece
+                    self.panel._bool_other = None
+                    self.panel.app.viewport.update()
                     return True
                 if self.panel._live is None and self.panel._box_dlg is None:
                     done = bool(self.panel.cancel_tool())
