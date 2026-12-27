@@ -2,7 +2,8 @@
 # Copyright (C) 2026 IngeTrazo contributors.
 """Guides of the move handles: a small column of buttons in the corner of the view.
 
-They show only while the handles do (something selected on a SubD piece):
+They show only while the handles do (something selected on a SubD piece, or
+sketch curves chosen: then they act on the curves' handle):
 
 * **Up to** — click an arrow of the handle (optional), then a target: a
   point, an edge or a face of anything in the model. The selection travels
@@ -175,8 +176,14 @@ class Guides(QFrame):
         if mv is None:
             return None
         if self._cands is None:
+            skip = ()
+            if self.armed == "upto":                 # the curves that travel are no target
+                info = self.panel._curve_set()
+                if info is not None:
+                    skip = {c["id"] for c in info[0]}
             self._cands = mv._candidates(only_active=False,
-                                         keep_selection=self.armed != "upto")
+                                         keep_selection=self.armed != "upto",
+                                         skip_curves=skip)
         return mv.snap_in(self._cands, px, py)
 
     def handle(self, ev, t) -> bool:
@@ -237,18 +244,14 @@ class Guides(QFrame):
             return
         app = self.panel.app
         if self.upto_dir is not None:
-            g = self.panel.active_group()
-            if g is not None:
-                from .panel import _state
-                cage = _state(g)[0]
-                idx, _w = self.panel._handle_idx(cage)
-                if idx:
-                    c = np.array(self.panel.handle_centre(cage, idx))
-                    d = np.array(self.upto_dir)
-                    ends = np.array([c - d * 1e3, c + d * 1e3])
-                    xs, ys, _f = app.world_to_pixels(ends)
-                    painter.setPen(QPen(QColor(235, 170, 20), 1.4, Qt.DashLine))
-                    painter.drawLine(QPointF(xs[0], ys[0]), QPointF(xs[1], ys[1]))
+            c = self.panel.guide_centre()           # the piece's handle or the curves'
+            if c is not None:
+                c = np.array(c)
+                d = np.array(self.upto_dir)
+                ends = np.array([c - d * 1e3, c + d * 1e3])
+                xs, ys, _f = app.world_to_pixels(ends)
+                painter.setPen(QPen(QColor(235, 170, 20), 1.4, Qt.DashLine))
+                painter.drawLine(QPointF(xs[0], ys[0]), QPointF(xs[1], ys[1]))
         if self.hover is None:
             return
         pt, kind, _d = self.hover

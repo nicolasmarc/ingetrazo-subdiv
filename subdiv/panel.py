@@ -726,12 +726,37 @@ class SubdPanel(QWidget):
     def _hkey(self):
         return (self.active_uid, tuple(sorted(map(tuple, self._sels()))))
 
+    @staticmethod
+    def _curve_key(cs):
+        """The key the guides keep their place / orientation under for sketch curves."""
+        return ("curves", tuple(sorted(c["id"] for c in cs)))
+
+    def _guide_key(self):
+        """Whose handle the guides act on: the chosen sketch curves when their handle
+        shows, else the selection on the piece."""
+        info = self._curve_set()
+        if info is not None:
+            return self._curve_key(info[0])
+        return self._hkey()
+
     def frame(self) -> dict:
         """The three handle axes: the world's, or those set with Orient."""
         o = self._orient
-        if o is not None and o[0] == self._hkey():
+        if o is not None and o[0] == self._guide_key():
             return o[1]
         return AXIS_VEC
+
+    def guide_centre(self):
+        """Where the handle the guides act on sits (curves or piece), or None."""
+        h = self._curve_handles()
+        if h is not None:
+            return tuple(float(x) for x in h["c"])
+        g = self.active_group()
+        if g is None:
+            return None
+        cage = _state(g)[0]
+        idx, _w = self._handle_idx(cage)
+        return self.handle_centre(cage, idx) if idx else None
 
     def handle_centre(self, cage, idx):
         """Where the handles sit: the point set with Place, or the middle of the selection."""
@@ -746,11 +771,12 @@ class SubdPanel(QWidget):
         return tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
 
     def set_anchor(self, point) -> None:
-        self._anchor = None if point is None else (self._hkey(), tuple(float(x) for x in point))
+        self._anchor = None if point is None else (self._guide_key(),
+                                                   tuple(float(x) for x in point))
         self.app.viewport.update()
 
     def set_orient(self, frame) -> None:
-        self._orient = None if frame is None else (self._hkey(), frame)
+        self._orient = None if frame is None else (self._guide_key(), frame)
         self.app.viewport.update()
 
     def active_group(self):
@@ -5073,6 +5099,8 @@ class SubdPanel(QWidget):
             shown = False
             if g0 is not None and self.handles.currentData() != "none":
                 shown = bool(self._handle_idx(_state(g0)[0])[0])
+            if not shown:                           # the chosen sketch curves' handle
+                shown = self._curve_set() is not None
             QTimer.singleShot(0, lambda s=shown: gd.refresh(s))
             gd.draw(painter)
         self._draw_live(painter)
@@ -5999,6 +6027,9 @@ class SubdPanel(QWidget):
             c0 = np.asarray(d["pivot_t"], float) + np.asarray(d["delta"], float)
         else:
             c0 = P.mean(axis=0)
+            a = self._anchor                   # placed with the guide Place the handle
+            if a is not None and a[0] == self._curve_key(cs):
+                c0 = np.asarray(a[1], float)
         return cs, c0, sketch.plane_axes(cs[0]["view"])
 
     def _curve_handles(self):
@@ -6007,13 +6038,14 @@ class SubdPanel(QWidget):
             return None
         cs, c, (iu, iv, inn) = cs_info
         reach = self._world_len(c, self.REACH_PX)
+        fr = self.frame()                   # the world's axes, or those set with Orient
         unit = {}
         for i in (iu, iv, inn):
-            e = np.zeros(3)
-            e[i] = 1.0
-            unit[i] = e
+            e = np.asarray(fr["xyz"[i]], float)
+            unit[i] = e / (np.linalg.norm(e) or 1.0)
         world = [c] + [c + unit[i] * reach for i in (iu, iv, inn)]
-        pull = unit[inn]                    # drawn on a SubD piece: out of its surface
+        pull = np.zeros(3)                  # out of the sketch plane, whatever the handle
+        pull[inn] = 1.0                     # drawn on a SubD piece: out of its surface
         try:
             sn = self.sketch_panel.skin_curve_normal(cs)
         except Exception:                                        # noqa: BLE001
@@ -6378,6 +6410,8 @@ class SubdPanel(QWidget):
             if d["ckind"] == "move":
                 d["delta"] = tuple(c * value for c in d["dir"])
             self._curve_show(d, value)
+            if d["ckind"] == "move":
+                self._curve_guides_follow(d)
             if d["copy"] and d.get("copy_ids"):             # go on with the copies
                 sk.sel = d["copy_ids"][0]
                 sk.picked = list(d["copy_ids"])
@@ -6396,6 +6430,51 @@ class SubdPanel(QWidget):
                       else "scale" if d["ckind"] == "scale" else "length"} if stack and not getattr(vp.history, "last_error", None)
                      else None)
         vp.update()
+
+    def _curve_guides_follow(self, d) -> None:
+        """A placed handle travels with the curves it was placed for (and goes to the
+        copies with Ctrl); an orientation set with Orient goes to the copies too."""
+        key = self._curve_key(d["source"])
+        new = key
+        if d["copy"] and d.get("copy_ids"):
+            new = ("curves", tuple(sorted(d["copy_ids"])))
+        a = self._anchor
+        if a is not None and a[0] in (key, new):
+            a0 = d.setdefault("anchor0", tuple(a[1]))
+            self._anchor = (new, tuple(a0[k] + d["delta"][k] for k in range(3)))
+        o = self._orient
+        if o is not None and o[0] == key and new != key:
+            self._orient = (new, o[1])
+
+    def _curve_move_to(self, h, target, direction=None) -> bool:
+        """Up to for sketch curves: move them so that their handle lands on ``target``
+        (or, along ``direction``, level with it). One undo step, value box kept."""
+        cs = self._curve_set()[0]
+        c = np.asarray(h["c"], dtype=float)
+        delta = np.asarray(target, dtype=float) - c
+        if direction is not None:
+            u = np.asarray(direction, dtype=float)
+            u = u / (np.linalg.norm(u) or 1.0)
+        else:
+            n = float(np.linalg.norm(delta))
+            if n < 1e-12:
+                self._say(T("Already there"))
+                return False
+            u = delta / n
+        value = float(delta @ u)
+        if abs(value) < 1e-12:
+            self._say(T("Already there"))
+            return False
+        inn = h["axes"][2]
+        d = {"curves": True, "ckind": "move", "axis_i": None, "press": (0.0, 0.0),
+             "started": True, "pivot_t": tuple(map(float, c)), "dir": tuple(map(float, u)),
+             "normal": tuple(map(float, h["unit"][inn])), "delta": tuple(map(float, u * value)),
+             "ids": [x["id"] for x in cs], "copy": False,
+             "source": [json.loads(json.dumps(x)) for x in cs], "rot": False, "scale": None,
+             "centre_t": tuple(map(float, c)), "rot_n": tuple(map(float, h["unit"][inn]))}
+        self._curve_apply(d, value)
+        self.app.viewport.update()
+        return True
 
     # ---- Pull: the yellow arrow on selected faces or open edges -----------------------
     PULL_FROM_PX = 96.0                # the yellow arrow starts beyond the move arrows
@@ -6579,6 +6658,12 @@ class SubdPanel(QWidget):
 
     def arrow_under(self, pos):
         """The axis (``"x"``...) of the move arrow under ``pos``, or None."""
+        h = self._curve_handles()
+        if h is not None:                       # the chosen sketch curves' handle
+            for i, tip in h["tips"].items():
+                if math.hypot(pos.x() - tip.x(), pos.y() - tip.y()) <= 13.0:
+                    return "xyz"[i]
+            return None
         g = self.active_group()
         if g is None:
             return None
@@ -6593,6 +6678,9 @@ class SubdPanel(QWidget):
     def move_handle_to(self, target, direction=None) -> bool:
         """Up to: move the selection so that its handle lands on ``target`` (or, along
         ``direction``, level with it). Same undo step and value box as a drag."""
+        h = self._curve_handles()
+        if h is not None:                       # the chosen sketch curves
+            return self._curve_move_to(h, target, direction)
         g = self.active_group()
         if g is None:
             return False

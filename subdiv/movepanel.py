@@ -248,7 +248,8 @@ class MovePanel(QWidget):
         self.panel._say(T("Cancelled"))
         self.panel.app.viewport.update()
 
-    def _candidates(self, only_active: bool, keep_selection: bool = False, cages: bool = True):
+    def _candidates(self, only_active: bool, keep_selection: bool = False, cages: bool = True,
+                    skip_curves=()):
         """Points, segments and triangles (world arrays) that can be picked. The faces
         of the selection itself are left out (they move), unless ``keep_selection``."""
         from .panel import _state
@@ -300,6 +301,8 @@ class MovePanel(QWidget):
                     seg_b.append(np.array([b.x(), b.y(), b.z()]))
             sk = getattr(panel, "sketch_panel", None)
             for c in (getattr(sk, "curves", None) or []):
+                if c["id"] in skip_curves:               # the curves being moved
+                    continue
                 cp = np.asarray(c["pts"], dtype=float)
                 if len(cp) == 1:                         # a sketch point (Point tool)
                     pts.append(cp.reshape(1, 3))
