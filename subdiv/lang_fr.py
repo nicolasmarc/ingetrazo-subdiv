@@ -1107,4 +1107,9 @@ FR = {
     'Knife: new edges on the active piece along the chosen sketch curve (drawn on the piece or seen through it); the piece stays one piece': "Couteau : nouvelles arêtes sur la pièce active le long de la courbe d'esquisse choisie (dessinée sur la pièce ou vue à travers) ; la pièce reste une seule pièce",
     'Knife: crease the new edges': 'Couteau : arêtes vives sur les nouvelles arêtes',
     'Cut the active piece: along the chosen sketch curve, else with the plane of the selected face, else with the sketch plane. Options on the arrow.': "Couper la pièce active : le long de la courbe d'esquisse choisie, sinon avec le plan de la face sélectionnée, sinon avec le plan d'esquisse. Options sur la flèche.",
+    'Knife': 'Couteau',
+    'Cut along a curve': "Couper le long d'une courbe",
+    '{op}: click the sketch curve — Esc cancels': "{op} : clique la courbe d'esquisse — Échap annule",
+    '{op}: click the piece to cut — Esc cancels': '{op} : clique la pièce à couper — Échap annule',
+    'Knife: new edges on the piece where the sketch curve crosses it (one point on each cage edge crossed); the piece stays one piece. Click the icon, then the curve and the piece if they are not chosen yet.': "Couteau : nouvelles arêtes sur la pièce là où la courbe d'esquisse la traverse (un point sur chaque arête de cage traversée) ; la pièce reste une seule pièce. Clique l'icône, puis la courbe et la pièce si elles ne sont pas déjà choisies.",
 }

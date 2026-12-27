@@ -758,6 +758,59 @@ def _inside_poly(p, pts, tol):
     return False
 
 
+def _merge_fans(polys):
+    """Join again the pieces of one face that were only cut apart by its fan diagonals
+    (edges tagged "x"): a quad cut by a curve comes back as two polygons, not a heap of
+    triangles (triangles make the smooth surface ripple)."""
+    polys = list(polys)
+    changed = True
+    while changed:
+        changed = False
+        where = {}
+        for n, q in enumerate(polys):
+            if q is None:
+                continue
+            m = len(q.ids)
+            for k in range(m):
+                if q.tags[k][0] != "x":
+                    continue
+                a, b = q.ids[k], q.ids[(k + 1) % m]
+                key = (q.src, ekey(a, b))
+                other = where.get(key)
+                if other is None:
+                    where[key] = (n, k)
+                    continue
+                o, ko = other
+                if o == n or polys[o] is None:
+                    continue
+                merged = _join(polys[o], ko, q, k)
+                if merged is not None:
+                    polys[o] = merged
+                    polys[n] = None
+                    changed = True
+                    break
+            if changed:
+                break
+    return [q for q in polys if q is not None]
+
+
+def _join(p, kp, q, kq):
+    """``p`` and ``q`` share the edge p[kp]->p[kp+1] (= q[kq+1]->q[kq]): one polygon."""
+    mp, mq = len(p.ids), len(q.ids)
+    a, b = p.ids[kp], p.ids[(kp + 1) % mp]
+    if q.ids[kq] != b or q.ids[(kq + 1) % mq] != a:
+        return None
+    if len(set(p.ids) & set(q.ids)) != 2:
+        return None                               # they touch elsewhere too: leave them
+    ids = [p.ids[(kp + 1 + i) % mp] for i in range(mp)]          # b ... a
+    tags = [p.tags[(kp + 1 + i) % mp] for i in range(mp - 1)]
+    ids += [q.ids[(kq + 2 + i) % mq] for i in range(mq - 2)]     # after a ... before b
+    tags += [q.tags[(kq + 1 + i) % mq] for i in range(mq - 1)]
+    if len(ids) != len(tags) or len(set(ids)) != len(ids):
+        return None
+    return _Poly(ids, tags, p.src)
+
+
 def _split_by_chain(pieces, chain, P, tol):
     """Cut the piece whose outline holds both ends of ``chain`` along it."""
     for n, q in enumerate(pieces):
@@ -911,12 +964,12 @@ def boolean(a: Cage, b: Cage, op: str, seam="sharp", refine=1, snap=True, refine
     for n, r in enumerate(rb):
         if r not in in_b:
             in_b[r] = inside(_inner_point(P, qb[n]), TAw, closed_a)
-    A_in = [q for n, q in enumerate(qa) if in_a[ra[n]]]
-    A_out = [q for n, q in enumerate(qa) if not in_a[ra[n]]]
-    B_in = [q for n, q in enumerate(qb) if in_b[rb[n]]]
+    A_in = _merge_fans([q for n, q in enumerate(qa) if in_a[ra[n]]])
+    A_out = _merge_fans([q for n, q in enumerate(qa) if not in_a[ra[n]]])
+    B_in = _merge_fans([q for n, q in enumerate(qb) if in_b[rb[n]]])
     seam_s = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
     cages = {"A": {"cage": A, "base": 0}, "B": {"cage": B, "base": nA}}
-    B_out = [q for n, q in enumerate(qb) if not in_b[rb[n]]]
+    B_out = _merge_fans([q for n, q in enumerate(qb) if not in_b[rb[n]]])
     if op == "union":
         plans = [[(A_out, False), (B_out, False)]]
     elif op == "subtract":
@@ -1005,3 +1058,90 @@ def curve_sheet(P, dirs, reach, closed=False, extend=0.0, n=96):
         j = (i + 1) % m
         F.append((i, j, m + j, m + i))
     return Cage(V, F)
+
+
+def _seg_tris(p, q, V, T):
+    """Where the segment p-q first crosses the triangles: (t along p-q) or None."""
+    d = q - p
+    a = V[T[:, 0]]
+    e1 = V[T[:, 1]] - a
+    e2 = V[T[:, 2]] - a
+    h = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, h)
+    ok = np.abs(det) > 1e-14
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    s = p - a
+    u = np.einsum("ij,ij->i", s, h) * inv
+    w = np.cross(s, e1)
+    v = (w @ d) * inv
+    t = np.einsum("ij,ij->i", e2, w) * inv
+    hit = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > 1e-9) & (t < 1 - 1e-9)
+    if not hit.any():
+        return None
+    return float(np.min(np.where(hit, t, np.inf)))
+
+
+def knife(cage: Cage, sheet: Cage, seam="none"):
+    """New edges where the surface ``sheet`` crosses the cage, the way a knife tool
+    does: one new point on each cage edge it crosses, each face crossed once cut by a
+    straight edge between its two points. The cage keeps its shape where it is not cut.
+    Returns ``(cage, info)``."""
+    V = np.asarray(cage.verts, float)
+    SV = np.asarray(sheet.verts, float)
+    ST, _ = _tris_of(SV, sheet.faces)
+    lo, hi = SV.min(axis=0), SV.max(axis=0)
+    pts = [tuple(v) for v in cage.verts]
+    on_edge = {}
+    for e in cage.edge_faces():
+        p, q = V[e[0]], V[e[1]]
+        if (np.maximum(p, q) < lo).any() or (np.minimum(p, q) > hi).any():
+            continue
+        t = _seg_tris(p, q, SV, ST)
+        if t is None:
+            continue
+        pts.append(tuple(map(float, p + t * (q - p))))
+        on_edge[e] = (len(pts) - 1, t if e[0] < e[1] else 1 - t)
+    if not on_edge:
+        return cage, {"cut": False}
+    faces, cols, new_edges = [], [], set()
+    cut_faces = 0
+    for fi, f in enumerate(cage.faces):
+        ring, mark = [], []
+        m = len(f)
+        for k in range(m):
+            a, b = f[k], f[(k + 1) % m]
+            ring.append(a)
+            mark.append(False)
+            got = on_edge.get(ekey(a, b))
+            if got is not None:
+                ring.append(got[0])
+                mark.append(True)
+        col = cage.colors[fi] if fi < len(cage.colors) else None
+        cuts = [k for k, x in enumerate(mark) if x]
+        if len(cuts) == 2 and (cuts[1] - cuts[0]) % len(ring) not in (1, len(ring) - 1):
+            k1, k2 = cuts
+            one = ring[k1:k2 + 1]
+            two = ring[k2:] + ring[:k1 + 1]
+            for part in (one, two):
+                if len(part) >= 3:
+                    faces.append(tuple(part))
+                    cols.append(col)
+            new_edges.add(ekey(ring[k1], ring[k2]))
+            cut_faces += 1
+        else:
+            faces.append(tuple(ring))
+            cols.append(col)
+    cr = {}
+    for (a, b), s in cage.creases.items():          # a crease cut in two stays a crease
+        got = on_edge.get(ekey(a, b))
+        if got is None:
+            cr[(a, b)] = s
+        else:
+            cr[ekey(a, got[0])] = s
+            cr[ekey(got[0], b)] = s
+    s = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
+    if s > 0:
+        for e in new_edges:
+            cr[e] = s
+    out = Cage(pts, faces, cr, cols, cage.sym, cage.vcreases)
+    return out, {"cut": True, "faces": cut_faces, "points": len(on_edge)}

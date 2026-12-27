@@ -81,3 +81,12 @@ def test_cut_and_knife_along_a_curve():
     pcs, info = bo.boolean(a, short, "knife", "none", 0, False, refine_b=0)
     assert len(pcs) == 1 and bo._closed(pcs[0].faces) and info["lost"] == 0
     assert len(pcs[0].faces) > len(a.faces)
+
+
+def test_knife_puts_one_point_per_crossed_edge():
+    x = np.linspace(-1, 2, 9)
+    P = np.c_[x, np.full_like(x, 0.04), 0.5 + 0.2 * np.sin(x)]
+    sheet = bo.curve_sheet(P, np.array([0, 1.0, 0]), 3.0, False, 0.0)
+    c, info = bo.knife(Cage.box((1, 1, 1), (0.5, 0.5, 0.5)), sheet)
+    assert info["cut"] and info["points"] == 4 and info["faces"] == 4
+    assert len(c.verts) == 12 and len(c.faces) == 10 and bo._closed(c.faces)

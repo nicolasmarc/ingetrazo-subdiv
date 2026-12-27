@@ -1107,4 +1107,9 @@ ES = {
     'Knife: new edges on the active piece along the chosen sketch curve (drawn on the piece or seen through it); the piece stays one piece': 'Cuchillo: nuevas aristas en la pieza activa a lo largo de la curva de boceto elegida (dibujada sobre la pieza o vista a través); la pieza sigue siendo una',
     'Knife: crease the new edges': 'Cuchillo: aristas vivas en las nuevas aristas',
     'Cut the active piece: along the chosen sketch curve, else with the plane of the selected face, else with the sketch plane. Options on the arrow.': 'Cortar la pieza activa: a lo largo de la curva de boceto elegida, si no con el plano de la cara seleccionada, si no con el plano de boceto. Opciones en la flecha.',
+    'Knife': 'Cuchillo',
+    'Cut along a curve': 'Cortar a lo largo de una curva',
+    '{op}: click the sketch curve — Esc cancels': '{op}: haz clic en la curva de boceto — Esc cancela',
+    '{op}: click the piece to cut — Esc cancels': '{op}: haz clic en la pieza que se corta — Esc cancela',
+    'Knife: new edges on the piece where the sketch curve crosses it (one point on each cage edge crossed); the piece stays one piece. Click the icon, then the curve and the piece if they are not chosen yet.': 'Cuchillo: nuevas aristas en la pieza donde la curva de boceto la atraviesa (un punto en cada arista de jaula atravesada); la pieza sigue siendo una. Haz clic en el icono y luego en la curva y la pieza si aún no están elegidas.',
 }
