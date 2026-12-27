@@ -13,8 +13,8 @@ live in pure-Python modules that are tested without a window.
    when the *Crease edges over* angle, 30 by default, is below 90).
 2. With the **Select** tool, click a point, an edge or a face of the cage.
 3. **Drag** it to move it freely (the axis box next to the value constrains
-   the drag; `Esc` cancels), or pick one of the twenty-two tools, set its value
-   and press **Apply**.
+   the drag; `Esc` cancels), or pick a tool, set its value and press
+   **Apply**.
 
 Every step is one undo step; undo puts the previous surface back.
 
@@ -57,6 +57,69 @@ document's unit (mm, cm, m, in, ft); the model itself is metres.
 that keeps the surface under about 25 000 triangles. **Cage lines** draws the
 cage's own edges as panel lines on the smooth skin; *All edges* draws every
 edge of the result; *No lines* hides them.
+
+## Sketch: curves that make SubD pieces (1.5)
+
+The **sketch palette** (a small floating palette beside the SubD one) draws
+curves on a Top, Side or Front working plane, or straight on a SubD piece:
+polyline, rectangle, circle, circle and arc by 3 points, ellipse, regular
+polygon and control-point curve. A box beside the cursor takes typed values
+(a length, `600;400`, `8s` for sides); the snap marker catches sketch points
+and the points, edges and middles of the SubD surfaces.
+
+Curves are edited like the cage: click a line to choose it, drag its points,
+move, turn (rings about each axis) and scale it with the handles, Ctrl+drag to
+copy. Curve tools: offset, mirror (the copy can stay its mirror, marked ⇋),
+fillet, chamfer, cut at a point, a plane or the crossings, weld, fewer control
+points, project onto the plane, import the sketches of another `.igz`.
+
+Pieces from curves: **Fill**, **Extrude** (the yellow arrow on a curve, or the
+icon: plane normal or X / Y / Z, both sides, taper), **Loft**, **Sweep**,
+**Revolve** and **Block from silhouettes** (closed curves on two or three
+planes). A piece made from curves **follows them**: move a point of a curve
+and the piece is made again, keeping its own edits and added faces.
+
+**Picking the curves.** Click a sketch icon, then click its curves in the view:
+the curve under the mouse glows orange, the chosen ones turn blue with their
+number (the order a loft goes in). A sweep asks for the profile (a closed
+curve), then the path. Tools on one curve run at the click; tools on several
+run with **Enter**, a **right-click** or the icon again. A click on a chosen
+curve takes it back; **Esc** cancels. The right-click menu of a curve still
+runs on it at once.
+
+## Cut and booleans (1.5)
+
+Palette icons and right-click ▸ *Cut and booleans*:
+
+- **Cut** with the sketch plane, the plane of a selected face, or along a
+  sketch curve (straight through the body): keep both sides or one, close the
+  cut flat.
+- **Union**, **Subtraction**, **Intersection** of two SubD pieces, and **Cut a
+  piece in two** with another piece or with a curve. Click the icon, then the
+  first piece (blue, 1), then the second (orange, 2); a piece already active
+  counts as the first. The seams can be creased.
+- **Knife**: new edges on the piece along a curve, the piece stays one. The
+  edges bend with the curve inside the cage faces it crosses, and the cage
+  points are refitted so the shape is kept; a cage too coarse for the curve is
+  made denser first. The new edges flash on the surface.
+
+These are our own Catmull-Clark cage operations: the result is again a SubD
+cage, so it stays smooth and editable.
+
+## Other 1.5 tools
+
+- **Reference images**: photos or plans on the view planes, at their real
+  size, behind the SubD bodies.
+- **Import** OBJ, PLY and OFF cages (up to 40 000 faces), with unit, up axis
+  and smoothing level; **Zebra** stripes to check the surface continuity.
+- **Selection box, lasso and brush** with a filter (pieces, faces, edges,
+  points, curves); pieces selected whole and chosen curves move, turn, scale
+  and copy together in one undo step.
+- **Work zone**, Hide the others / Show all, and tiles on large pieces: only
+  what an edit reaches is rebuilt.
+- **Move by values**, scale squares on the handles, guides (Up to, Place,
+  Orient the handle, World axes), **Close the volume**, **Bridge / Drill**,
+  **Extract the curves** from edges.
 
 ## Symmetry
 
@@ -122,7 +185,6 @@ layer, BIM tag, visibility and paint.
   still shows faint facets; a higher smoothing level reduces them. Smooth
   shading across soft edges belongs in the IngeTrazo core (viewport), not in
   this extension.
-- One element is selected at a time.
 - Non-uniform scaling of a SubD group is not followed by its cage (edit the cage or rebuild).
 - Only top-level groups are converted or listed.
 

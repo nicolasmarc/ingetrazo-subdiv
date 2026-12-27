@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.5 (trial)
+## 1.5
+
+Highlights / En bref / En resumen:
+
+- Sketch curves that make SubD pieces and keep following them (extrude, fill, loft, sweep, revolve, block from silhouettes), drawn on planes or on the pieces, with kept symmetry and 3D handles. / Courbes d'esquisse qui créent des pièces SubD et qu'elles suivent ensuite (extrusion, remplissage, loft, balayage, révolution, bloc), dessinées sur des plans ou sur les pièces, avec symétrie gardée et poignées 3D. / Curvas de boceto que crean piezas SubD y que estas siguen después (extrusión, relleno, loft, barrido, revolución, bloque), dibujadas en planos o sobre las piezas, con simetría mantenida y manejadores 3D.
+- Cut and booleans of SubD pieces (cut by a plane or a curve, union, subtraction, intersection, cut in two, knife), picked with clear highlights. / Coupe et booléennes de pièces SubD (par un plan ou une courbe, union, soustraction, intersection, coupe en deux, couteau), choix avec surbrillance. / Corte y booleanas de piezas SubD (por un plano o una curva, unión, resta, intersección, cortar en dos, cuchillo), con selección resaltada.
+- Large models: tiles, work zone, hide the others; reference images; OBJ/PLY/OFF import; zebra stripes; box, lasso and brush selection. / Gros modèles : tuiles, zone de travail, masquer le reste ; images de référence ; import OBJ/PLY/OFF ; zébrures ; sélection rectangle, lasso et pinceau. / Modelos grandes: mosaicos, zona de trabajo, ocultar el resto; imágenes de referencia; importación OBJ/PLY/OFF; cebra; selección por rectángulo, lazo y pincel.
+- Needs IngeTrazo 0.6.3 or newer (0.6.6 recommended). / IngeTrazo 0.6.3 minimum (0.6.6 conseillé). / Requiere IngeTrazo 0.6.3 o posterior (se recomienda 0.6.6).
+
+Details:
 - Sketch tools from the palette (sweep, loft, revolve, fill, extrude, block, offset, mirror, fillet, chamfer, cuts, weld, fewer points, project): the curves are clicked in the view, highlighted under the mouse and numbered in the order clicked, as for the SubD booleans; Enter, a right-click or the icon again builds, Esc cancels. A sweep asks for the profile, then the path.
 - Pieces built from curves face outwards (a sweep or loft without caps could come out inside out, dark).
 - The move-handle guides (Up to, Place the handle, Orient the handle, World axes) work on chosen sketch curves too: the guide column shows with the curves' handle, the handle sits on the clicked point (turns go round it), takes the axes of a clicked edge or face (moving, turning and scaling follow them), and Up to brings the curves onto a point, edge or face (along an arrow if one was clicked first) in one undo step, value box kept; the placed handle travels with the curves. / Les guides de la poignée (Jusqu'à, Placer, Orienter, Axes du monde) agissent aussi sur les courbes d'esquisse choisies.
