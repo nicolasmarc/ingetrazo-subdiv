@@ -1112,4 +1112,9 @@ ES = {
     '{op}: click the sketch curve — Esc cancels': '{op}: haz clic en la curva de boceto — Esc cancela',
     '{op}: click the piece to cut — Esc cancels': '{op}: haz clic en la pieza que se corta — Esc cancela',
     'Knife: new edges on the piece where the sketch curve crosses it (one point on each cage edge crossed); the piece stays one piece. Click the icon, then the curve and the piece if they are not chosen yet.': 'Cuchillo: nuevas aristas en la pieza donde la curva de boceto la atraviesa (un punto en cada arista de jaula atravesada); la pieza sigue siendo una. Haz clic en el icono y luego en la curva y la pieza si aún no están elegidas.',
+    '{op}: «{a}» is the piece to cut — click the piece or the sketch curve that cuts it (Esc cancels)': '{op}: «{a}» es la pieza que se corta — haz clic en la pieza o la curva de boceto que la corta (Esc cancela)',
+    'Cut a piece in two: click it, then the piece, open surface or sketch curve that cuts it': 'Cortar una pieza en dos: haz clic en ella y luego en la pieza, superficie abierta o curva de boceto que la corta',
+    'New edges along {n} curves (the piece stays whole — to cut it in two, use Cut a piece in two)': 'Nuevas aristas a lo largo de {n} curvas (la pieza sigue entera — para cortarla en dos, usa Cortar una pieza en dos)',
+    'Knife: new edges on the piece where the sketch curve crosses it (one point on each cage edge crossed); the piece stays whole (it is not cut in two). Click the icon, then the curve, then the piece.': 'Cuchillo: nuevas aristas en la pieza donde la curva de boceto la atraviesa (un punto en cada arista de jaula atravesada); la pieza sigue entera (no se corta en dos). Haz clic en el icono, luego en la curva y luego en la pieza.',
+    'Cut a piece in two': 'Cortar una pieza en dos',
 }

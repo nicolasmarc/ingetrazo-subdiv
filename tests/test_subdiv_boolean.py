@@ -104,3 +104,12 @@ def test_refit_keeps_the_shape_after_a_knife():
         S = np.asarray(build_skin(c, 3).verts)
         return float(np.sqrt(((S[:, None] - ref[None]) ** 2).sum(-1).min(1)).max())
     assert dev(bo.refit(k, box)) < 0.5 * dev(k)
+
+
+def test_split_along_a_curve_parts_the_cage():
+    a = bo.refined(Cage.box((2, 2, 2)), 1)
+    x = np.linspace(-1.5, 1.5, 21)
+    P = np.c_[x, np.full_like(x, -1.5), 0.3 * np.sin(2 * x)]
+    sheet = bo.curve_sheet(P, np.array([0, 1.0, 0]), 6.0, False, 6.0)
+    pcs, info = bo.split_along(a, sheet)
+    assert info["cut"] and len(pcs) == 2 and all(bo._closed(c.faces) for c in pcs)

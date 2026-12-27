@@ -1112,4 +1112,9 @@ FR = {
     '{op}: click the sketch curve — Esc cancels': "{op} : clique la courbe d'esquisse — Échap annule",
     '{op}: click the piece to cut — Esc cancels': '{op} : clique la pièce à couper — Échap annule',
     'Knife: new edges on the piece where the sketch curve crosses it (one point on each cage edge crossed); the piece stays one piece. Click the icon, then the curve and the piece if they are not chosen yet.': "Couteau : nouvelles arêtes sur la pièce là où la courbe d'esquisse la traverse (un point sur chaque arête de cage traversée) ; la pièce reste une seule pièce. Clique l'icône, puis la courbe et la pièce si elles ne sont pas déjà choisies.",
+    '{op}: «{a}» is the piece to cut — click the piece or the sketch curve that cuts it (Esc cancels)': "{op} : «{a}» est la pièce à couper — clique la pièce ou la courbe d'esquisse qui la coupe (Échap annule)",
+    'Cut a piece in two: click it, then the piece, open surface or sketch curve that cuts it': "Couper une pièce en deux : clique-la, puis la pièce, la surface ouverte ou la courbe d'esquisse qui la coupe",
+    'New edges along {n} curves (the piece stays whole — to cut it in two, use Cut a piece in two)': 'Nouvelles arêtes le long de {n} courbes (la pièce reste entière — pour la couper en deux, utilise Couper une pièce en deux)',
+    'Knife: new edges on the piece where the sketch curve crosses it (one point on each cage edge crossed); the piece stays whole (it is not cut in two). Click the icon, then the curve, then the piece.': "Couteau : nouvelles arêtes sur la pièce là où la courbe d'esquisse la traverse (un point sur chaque arête de cage traversée) ; la pièce reste entière (elle n'est pas coupée en deux). Clique l'icône, puis la courbe, puis la pièce.",
+    'Cut a piece in two': 'Couper une pièce en deux',
 }

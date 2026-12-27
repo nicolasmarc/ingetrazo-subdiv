@@ -2473,8 +2473,8 @@ class SubdPanel(QWidget):
         cut.setFixedSize(44, 34)
         knife = button("bool_knife", T("Knife: new edges on the piece where the sketch curve "
                                        "crosses it (one point on each cage edge crossed); "
-                                       "the piece stays one piece. Click the icon, then the "
-                                       "curve and the piece if they are not chosen yet."),
+                                       "the piece stays whole (it is not cut in two). Click "
+                                       "the icon, then the curve, then the piece."),
                        lambda: self._curve_button("knife"))
         out = [cut, knife]
         for icon, op, tip in (("bool_union", "union", T("Union of the two pieces")),
@@ -2483,8 +2483,8 @@ class SubdPanel(QWidget):
                               ("bool_intersect", "intersect",
                                T("Intersection: only what the two pieces share")),
                               ("bool_split", "split",
-                               T("Cut the first piece with the second one (a piece or an "
-                                 "open surface): two pieces"))):
+                               T("Cut a piece in two: click it, then the piece, open "
+                                 "surface or sketch curve that cuts it"))):
             out.append(button(icon, tip + ". " + how, lambda o=op: self._bool_button(o)))
         aim = _HoverAim(self)
         for b in out[2:]:
@@ -2699,6 +2699,8 @@ class SubdPanel(QWidget):
             if hov is not None and hov is not first:
                 self._draw_piece_mark(painter, hov, self._BOOL_ACTIVE,
                                       "2" if first is not None else "1")
+            if m["op"] == "split" and first is not None and self._bool_hover_curve is not None:
+                self._draw_curve_mark(painter, self._bool_hover_curve, self._BOOL_ACTIVE)
             return
         if g is None or self._bool_aim == "icon":  # both pieces are clicked: nothing to show
             return
@@ -2744,7 +2746,7 @@ class SubdPanel(QWidget):
     _bool_mode = None                # {"op", "first"}: the pieces of a boolean are picked
     _bool_hover_uid = None
     _BOOL_NAMES = {"union": "Union", "subtract": "Subtraction", "intersect": "Intersection",
-                   "split": "Cut with a piece", "knife": "Knife",
+                   "split": "Cut a piece in two", "knife": "Knife",
                    "curvecut": "Cut along a curve"}
 
     def _curve_button(self, op) -> None:
@@ -2773,6 +2775,7 @@ class SubdPanel(QWidget):
         active is taken as the first one: one click on the second piece is enough."""
         self._bool_mode = {"op": op, "first": None}   # both pieces are clicked: no guess
         self._bool_hover_uid = None
+        self._bool_hover_curve = None
         self._clear_sel()
         self._bool_say()
         self.app.viewport.update()
@@ -2789,6 +2792,9 @@ class SubdPanel(QWidget):
         first = self._group_by_uid(m["first"])
         if first is None:
             self._say(T("{op}: click the first piece (the one kept) — Esc cancels", op=name))
+        elif m["op"] == "split":
+            self._say(T("{op}: «{a}» is the piece to cut — click the piece or the sketch "
+                        "curve that cuts it (Esc cancels)", op=name, a=first.name))
         else:
             self._say(T("{op}: «{a}» is the first piece — click the second piece "
                         "(Esc cancels)", op=name, a=first.name))
@@ -2820,6 +2826,17 @@ class SubdPanel(QWidget):
 
     def bool_hover(self, pos) -> None:
         m = self._bool_mode or {}
+        if m.get("op") == "split" and m.get("first") is not None:
+            hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
+            cid = hit[0]["id"] if hit is not None else None
+            if cid != self._bool_hover_curve:
+                self._bool_hover_curve = cid
+                self.app.viewport.update()
+            if cid is not None:
+                if self._bool_hover_uid is not None:
+                    self._bool_hover_uid = None
+                    self.app.viewport.update()
+                return
         if "curve" in m and m.get("curve") is None:      # looking for the curve
             hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
             cid = hit[0]["id"] if hit is not None else None
@@ -2854,10 +2871,17 @@ class SubdPanel(QWidget):
                 m["first"] = g.uid
                 self._curve_run()
             return True
+        first = self._group_by_uid(m["first"])
+        if m["op"] == "split" and first is not None:      # the cutter may be a curve
+            hit = self.sketch_panel._hit_curve(float(pos.x()), float(pos.y()))
+            if hit is not None:
+                self._bool_mode = {"op": "curvecut", "curve": hit[0]["id"],
+                                   "first": first.uid}
+                self._curve_run()
+                return True
         g = self._piece_at(pos)
         if g is None:
             return True                                   # a click in the void: nothing
-        first = self._group_by_uid(m["first"])
         if first is None:
             m["first"] = g.uid
             self.active_uid = g.uid
@@ -4062,10 +4086,10 @@ class SubdPanel(QWidget):
                         k = subdiv_bool.refit(k, cage)
                     got = [k] if inf.get("cut") else None
                     inf.setdefault("lost", 0)
-                else:
-                    got, inf = subdiv_bool.boolean(work, sheet, "split",
-                                                   self._cut_opt("cut_seam", "sharp"),
-                                                   refine, True, refine_b=0)
+                else:                              # parted along new cage edges
+                    got, inf = subdiv_bool.split_along(work, sheet,
+                                                       self._cut_opt("cut_seam", "sharp"),
+                                                       self._cut_opt("cut_cap", True))
                 if got:
                     pieces, info = got, inf
                     made += 1
@@ -4097,7 +4121,8 @@ class SubdPanel(QWidget):
         if mode == "knife":
             self._flash_new_edges(pairs[0][1], len(cage.verts))
         msg = (T("Cut along the curve: {n} pieces", n=len(pieces)) if mode == "split"
-               else T("New edges along {n} curves", n=made))
+               else T("New edges along {n} curves (the piece stays whole — to cut it in two, "
+                      "use Cut a piece in two)", n=made))
         if info.get("lost"):
             msg += " — " + T("{n} small crossings could not be cut", n=info["lost"])
         self._say(msg)

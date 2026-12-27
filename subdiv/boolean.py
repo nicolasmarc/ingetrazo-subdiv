@@ -1078,84 +1078,213 @@ def _seg_tris(p, q, V, T):
     hit = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > 1e-9) & (t < 1 - 1e-9)
     if not hit.any():
         return None
-    return float(np.min(np.where(hit, t, np.inf)))
+    tt = np.where(hit, t, np.inf)
+    k = int(np.argmin(tt))
+    return float(tt[k]), k
+
+
+def _seg_tris_all(p, q, V, T, gap=1e-6):
+    """Every place the segment crosses the triangles: sorted [(t, triangle)], one per
+    crossing (the two triangles of a quad meeting there count once)."""
+    d = q - p
+    a = V[T[:, 0]]
+    e1 = V[T[:, 1]] - a
+    e2 = V[T[:, 2]] - a
+    h = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, h)
+    ok = np.abs(det) > 1e-14
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    s = p - a
+    u = np.einsum("ij,ij->i", s, h) * inv
+    w = np.cross(s, e1)
+    v = (w @ d) * inv
+    t = np.einsum("ij,ij->i", e2, w) * inv
+    hit = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > 1e-9) & (t < 1 - 1e-9)
+    out = []
+    for k in np.flatnonzero(hit)[np.argsort(t[hit])]:
+        if out and t[k] - out[-1][0] < gap:
+            continue
+        out.append((float(t[k]), int(k)))
+    return out
 
 
 def knife(cage: Cage, sheet: Cage, seam="none", snap_end=0.15):
     """New edges where the surface ``sheet`` crosses the cage, the way a knife tool
     does: one new point on each cage edge it crosses (a crossing right next to a corner
-    takes the corner, so no sliver of a face is left), each face crossed once cut by a
-    straight edge between its two points. Returns ``(cage, info)``."""
+    takes the corner, so no sliver of a face is left), each crossed face cut by straight
+    edges between its points, paired in their order along the sheet (a face the curve
+    crosses twice gets two edges). Returns ``(cage, info)``."""
     V = np.asarray(cage.verts, float)
     SV = np.asarray(sheet.verts, float)
-    ST, _ = _tris_of(SV, sheet.faces)
+    ST, own = _tris_of(SV, sheet.faces)
     lo, hi = SV.min(axis=0), SV.max(axis=0)
+
+    def along(x, tri):
+        """Where along the sheet's curve the point lies (sheet face index + share)."""
+        f = sheet.faces[int(own[tri])]
+        a, b = SV[f[0]], SV[f[1]]
+        e = b - a
+        L2 = float(e @ e) or 1.0
+        return int(own[tri]) + min(1.0, max(0.0, float((x - a) @ e) / L2))
+
     pts = [tuple(v) for v in cage.verts]
-    on_edge = {}                                  # cage edge -> new point
-    corners = set()                               # cage points the knife goes through
+    on_edge = {}                                  # cage edge -> (new point, place)
+    corners = {}                                  # cage point -> place along the sheet
     for e in cage.edge_faces():
         p, q = V[e[0]], V[e[1]]
         if (np.maximum(p, q) < lo).any() or (np.minimum(p, q) > hi).any():
             continue
-        t = _seg_tris(p, q, SV, ST)
-        if t is None:
+        hits = _seg_tris_all(p, q, SV, ST)
+        if not hits:
             continue
-        if t < snap_end:
-            corners.add(e[0])
-        elif t > 1 - snap_end:
-            corners.add(e[1])
-        else:
-            pts.append(tuple(map(float, p + t * (q - p))))
-            on_edge[e] = len(pts) - 1
+        if len(hits) == 1:
+            t, tri = hits[0]
+            place = along(p + t * (q - p), tri)
+            if t < snap_end:
+                corners.setdefault(e[0], place)
+                continue
+            if t > 1 - snap_end:
+                corners.setdefault(e[1], place)
+                continue
+        row = []                                  # along e[0] -> e[1]
+        for t, tri in hits:
+            x = p + t * (q - p)
+            pts.append(tuple(map(float, x)))
+            row.append((len(pts) - 1, along(x, tri)))
+        on_edge[e] = row
     if not on_edge and not corners:
         return cage, {"cut": False}
     faces, cols, new_edges = [], [], set()
     cut_faces = 0
     for fi, f in enumerate(cage.faces):
-        ring, real, corner = [], [], []
+        ring, cuts = [], []                       # cuts: (place, ring position, real?)
         m = len(f)
         for k in range(m):
             a, b = f[k], f[(k + 1) % m]
             ring.append(a)
             if a in corners:
-                corner.append(len(ring) - 1)
-            got = on_edge.get(ekey(a, b))
-            if got is not None:
-                ring.append(got)
-                real.append(len(ring) - 1)
-        cuts = sorted(real + corner)
-        if len(cuts) > 2:
-            cuts = real                           # two real crossings win over corners
+                cuts.append((corners[a], len(ring) - 1, False))
+            row = on_edge.get(ekey(a, b))
+            if row is not None:
+                for pid, place in (row if a < b else row[::-1]):
+                    ring.append(pid)
+                    cuts.append((place, len(ring) - 1, True))
         col = cage.colors[fi] if fi < len(cage.colors) else None
-        L = len(ring)
-        if len(cuts) == 2 and (cuts[1] - cuts[0]) % L not in (1, L - 1):
-            k1, k2 = cuts
-            one = ring[k1:k2 + 1]
-            two = ring[k2:] + ring[:k1 + 1]
-            for part in (one, two):
-                if len(part) >= 3:
-                    faces.append(tuple(part))
-                    cols.append(col)
-            new_edges.add(ekey(ring[k1], ring[k2]))
-            cut_faces += 1
-        else:
-            faces.append(tuple(ring))
+        real = [c for c in cuts if c[2]]
+        if len(cuts) % 2 and len(real) % 2 == 0 and real:
+            cuts = real                           # a corner left over: the real ones
+        cuts.sort()
+        chords = []
+        for i in range(0, len(cuts) - 1, 2):
+            chords.append((ring[cuts[i][1]], ring[cuts[i + 1][1]]))
+        pieces = [list(ring)]
+        made = 0
+        for u, v in chords:
+            for n, pc in enumerate(pieces):
+                if u in pc and v in pc:
+                    i, j = sorted((pc.index(u), pc.index(v)))
+                    if j - i in (1, len(pc) - 1):
+                        new_edges.add(ekey(u, v))   # the knife runs along this edge
+                        made += 1
+                        break
+                    one = pc[i:j + 1]
+                    two = pc[j:] + pc[:i + 1]
+                    pieces[n:n + 1] = [x for x in (one, two) if len(x) >= 3]
+                    new_edges.add(ekey(u, v))
+                    made += 1
+                    break
+        cut_faces += 1 if made else 0
+        for pc in pieces:
+            faces.append(tuple(pc))
             cols.append(col)
     cr = {}
-    for (a, b), sh in cage.creases.items():         # a crease cut in two stays a crease
-        got = on_edge.get(ekey(a, b))
-        if got is None:
+    for (a, b), sh in cage.creases.items():         # a crease cut stays a crease
+        row = on_edge.get(ekey(a, b))
+        if row is None:
             cr[(a, b)] = sh
         else:
-            cr[ekey(a, got)] = sh
-            cr[ekey(got, b)] = sh
+            chain = [a] + [pid for pid, _pl in row] + [b]   # a < b: row runs a -> b
+            for u, v in zip(chain, chain[1:]):
+                cr[ekey(u, v)] = sh
     sh = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
     if sh > 0:
         for e in new_edges:
             cr[e] = sh
     out = Cage(pts, faces, cr, cols, cage.sym, cage.vcreases)
-    out.prune()
-    return out, {"cut": cut_faces > 0, "faces": cut_faces, "points": len(on_edge)}
+    return out, {"cut": cut_faces > 0, "faces": cut_faces,
+                 "points": sum(len(r) for r in on_edge.values()), "edges": new_edges}
+
+
+def split_along(cage: Cage, sheet: Cage, seam="sharp", cap=True):
+    """Cut the cage in pieces along the surface ``sheet``, the knife way (new edges on
+    the cage where the sheet crosses it, no triangles), then part the faces on each side
+    and close each opening with one face. Returns ``(pieces, info)``; ``pieces`` is None
+    when the new edges do not go right round the piece."""
+    k, info = knife(cage, sheet, "none", snap_end=0.0)   # every crossing: a closed loop
+    if not info.get("cut"):
+        return None, {"cut": False}
+    cut = set(info["edges"])
+    ef = k.edge_faces()
+    reg = [-1] * len(k.faces)
+    n = 0
+    for s0 in range(len(k.faces)):
+        if reg[s0] >= 0:
+            continue
+        stack = [s0]
+        reg[s0] = n
+        while stack:
+            fi = stack.pop()
+            f = k.faces[fi]
+            for i in range(len(f)):
+                e = ekey(f[i], f[(i + 1) % len(f)])
+                if e in cut:
+                    continue
+                for o in ef.get(e, ()):
+                    if reg[o] < 0:
+                        reg[o] = n
+                        stack.append(o)
+        n += 1
+    if n < 2:
+        return None, {"cut": False, "open": True}
+    sh = {"sharp": SHARP, "soft": SOFT}.get(seam, 0.0)
+    pieces = []
+    for r in range(n):
+        fs = [fi for fi in range(len(k.faces)) if reg[fi] == r]
+        faces = [k.faces[fi] for fi in fs]
+        cols = [k.colors[fi] if fi < len(k.colors) else None for fi in fs]
+        cr = dict(k.creases)
+        if cap:
+            nxt = {}
+            count = defaultdict(int)
+            for f in faces:
+                for i in range(len(f)):
+                    count[ekey(f[i], f[(i + 1) % len(f)])] += 1
+            for f in faces:
+                for i in range(len(f)):
+                    a, b = f[i], f[(i + 1) % len(f)]
+                    if count[ekey(a, b)] == 1 and ekey(a, b) in cut:
+                        nxt[b] = a                  # the cap goes the other way round
+            seen = set()
+            for v0 in list(nxt):
+                if v0 in seen:
+                    continue
+                loop, v = [], v0
+                while v not in seen and v in nxt:
+                    seen.add(v)
+                    loop.append(v)
+                    v = nxt[v]
+                if len(loop) >= 3 and v == v0:
+                    faces.append(tuple(loop))
+                    cols.append(None)
+                    if sh > 0:
+                        for i in range(len(loop)):
+                            e = ekey(loop[i], loop[(i + 1) % len(loop)])
+                            cr[e] = max(cr.get(e, 0.0), sh)
+        c = Cage(k.verts, faces, cr, cols, None, k.vcreases)
+        c.prune()
+        pieces.append(c)
+    return pieces, {"cut": True, "pieces": len(pieces), "lost": 0,
+                    "open": [not _closed(c.faces) for c in pieces]}
 
 
 # ---- keeping the shape after new edges ---------------------------------------------------
