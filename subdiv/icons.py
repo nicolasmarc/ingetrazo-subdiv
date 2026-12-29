@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF)
 
@@ -355,6 +355,304 @@ def _slide(p, ink):
     _arrow(p, (24, 31), (15, 26), _acc(), 2.4, 5.0)
 
 
+def _loops(p, ink):
+    """Loops: a cube with several parallel loops cut across it."""
+    _cube(p, ink, 2.4)
+    for dx in (-5, 0, 5):
+        _seg(p, (24 + dx - 3, 17 + 1.5 * (-dx) / 5), (24 + dx + 3, 24 + 1.5 * (-dx) / 5), _acc(), 2.6)
+    _node(p, 24, 20, 2.2)
+
+
+def _delete_loop(p, ink):
+    """Delete loop: a loop across a cube crossed out."""
+    _cube(p, ink, 2.4)
+    _seg(p, (18, 22.5), (30, 29.5), _acc(), 3.0)
+    _seg(p, (19, 30), (29, 40), QColor(200, 50, 50), 3.2)
+    _seg(p, (29, 30), (19, 40), QColor(200, 50, 50), 3.2)
+
+
+# ---- guides of the handles, and the palette's extra buttons ----------------------------
+def _guide_upto(p, ink):
+    """Up to: an arrow that stops against a wall."""
+    _seg(p, (38, 8), (38, 40), ink, 3.2)
+    _arrow(p, (8, 24), (34, 24), _acc(), 3.0, 8.0)
+    _node(p, 8, 24, 3.6)
+
+
+def _guide_anchor(p, ink):
+    """Place the handle: the handle's three arms on a picked point."""
+    _seg(p, (10, 40), (38, 12), ink, 1.8, Qt.DashLine)
+    _arrow(p, (20, 30), (20, 8), QColor(55, 105, 230), 2.6, 6.0)
+    _arrow(p, (20, 30), (42, 30), QColor(228, 62, 62), 2.6, 6.0)
+    _arrow(p, (20, 30), (10, 40), QColor(60, 175, 70), 2.6, 5.0)
+    _node(p, 20, 30, 4.4)
+
+
+def _guide_orient(p, ink):
+    """Orient the handle: its arms turned onto an edge."""
+    _seg(p, (6, 40), (42, 10), ink, 3.0)
+    _arrow(p, (16, 32), (34, 17), QColor(228, 62, 62), 2.6, 6.0)
+    _arrow(p, (16, 32), (6, 18), QColor(55, 105, 230), 2.6, 6.0)
+    _node(p, 16, 32, 3.6)
+
+
+def _guide_reset(p, ink):
+    """Back to the world axes: a curved arrow round the three arms."""
+    _arrow(p, (24, 28), (24, 10), QColor(55, 105, 230), 2.4, 5.0)
+    _arrow(p, (24, 28), (40, 28), QColor(228, 62, 62), 2.4, 5.0)
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.drawArc(6, 10, 36, 36, 200 * 16, 150 * 16)
+    p.restore()
+    _arrow(p, (9, 33), (8, 26), ink, 2.4, 5.0)
+
+
+def _pull(p, ink):
+    """Pull: a face pushed out along its normal (yellow arrow)."""
+    _cube(p, ink, 2.4)
+    _tint(p, _TOP, 170)
+    _arrow(p, (24, 19), (24, 2), QColor(235, 190, 30), 3.2, 7.0)
+
+
+def _cage_toggle(p, ink):
+    """Show / hide the cage: a dashed box round a smooth blob."""
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.drawEllipse(QPointF(24, 26), 11, 10)
+    p.restore()
+    _outline(p, ((8, 10), (40, 10), (40, 42), (8, 42)), _acc(), 2.4, Qt.DashLine)
+
+
+def _finish(p, ink):
+    """Finish: the smooth piece with a tick."""
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.drawEllipse(QPointF(20, 26), 13, 12)
+    p.restore()
+    _seg(p, (26, 30), (32, 37), QColor(40, 160, 70), 4.0)
+    _seg(p, (32, 37), (44, 18), QColor(40, 160, 70), 4.0)
+
+
+def _sketch_toggle(p, ink):
+    """Sketch: a pencil over a curve."""
+    p.save()
+    p.setPen(_pen(_acc(), 2.6))
+    path = QPainterPath(QPointF(6, 38))
+    path.cubicTo(QPointF(16, 18), QPointF(28, 46), QPointF(40, 28))
+    p.drawPath(path)
+    p.restore()
+    _seg(p, (20, 30), (38, 10), ink, 5.0)
+    _seg(p, (17, 34), (20, 30), ink, 2.0)
+
+
+def _more(p, ink):
+    """More: three dots."""
+    for x in (12, 24, 36):
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(ink))
+        p.drawEllipse(QPointF(x, 24), 3.8, 3.8)
+        p.restore()
+
+
+
+# ---- selection filter and shape ---------------------------------------------------------
+def _pick_pieces(p, ink):
+    """Pieces: a whole box."""
+    _cube(p, ink, 2.4)
+
+
+def _pick_points(p, ink):
+    """Points: the corners of a quad."""
+    _outline(p, ((10, 12), (38, 10), (40, 38), (8, 36)), ink, 1.6, Qt.DashLine)
+    for x, y in ((10, 12), (38, 10), (40, 38), (8, 36)):
+        _node(p, x, y, 4.6)
+
+
+def _pick_edges(p, ink):
+    """Edges: one side of a quad, highlighted."""
+    _outline(p, ((10, 12), (38, 10), (40, 38), (8, 36)), ink, 1.6, Qt.DashLine)
+    _seg(p, (8, 36), (40, 38), _acc(), 5.0)
+
+
+def _pick_faces(p, ink):
+    """Faces: a filled quad."""
+    p.save()
+    p.setPen(_pen(ink, 2.4))
+    p.setBrush(QBrush(QColor(_acc().red(), _acc().green(), _acc().blue(), 150)))
+    p.drawPolygon(QPolygonF([QPointF(10, 12), QPointF(38, 10), QPointF(40, 38), QPointF(8, 36)]))
+    p.restore()
+
+
+def _pick_curves(p, ink):
+    """Sketch curves: two curves."""
+    p.save()
+    p.setPen(_pen(_acc(), 2.8))
+    for dy in (0, 14):
+        path = QPainterPath(QPointF(6, 18 + dy))
+        path.cubicTo(QPointF(16, 6 + dy), QPointF(30, 30 + dy), QPointF(42, 14 + dy))
+        p.drawPath(path)
+    p.restore()
+
+
+def _shape_rect(p, ink):
+    _outline(p, ((7, 10), (41, 10), (41, 38), (7, 38)), ink, 2.4, Qt.DashLine)
+    _node(p, 41, 38, 3.4)
+
+
+def _shape_lasso(p, ink):
+    p.save()
+    p.setPen(_pen(ink, 2.4, Qt.DashLine))
+    path = QPainterPath(QPointF(24, 8))
+    path.cubicTo(QPointF(46, 8), QPointF(44, 34), QPointF(24, 34))
+    path.cubicTo(QPointF(6, 34), QPointF(2, 10), QPointF(24, 8))
+    p.drawPath(path)
+    p.restore()
+    _seg(p, (20, 34), (16, 44), ink, 2.2)
+
+
+def _shape_brush(p, ink):
+    p.save()
+    p.setPen(_pen(QColor(_acc().red(), _acc().green(), _acc().blue(), 170), 9.0))
+    path = QPainterPath(QPointF(8, 34))
+    path.cubicTo(QPointF(16, 14), QPointF(30, 40), QPointF(40, 14))
+    p.drawPath(path)
+    p.restore()
+    p.save()
+    p.setPen(_pen(ink, 1.6))
+    p.drawEllipse(QPointF(40, 14), 6, 6)
+    p.restore()
+
+
+def _pick_through(p, ink):
+    """Two sheets, the back one seen through the front one: select through the piece."""
+    p.save()
+    p.setPen(_pen(ink, 2.0, Qt.DashLine))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(QRectF(18, 6, 24, 24))
+    p.setPen(_pen(ink, 2.2))
+    p.setBrush(QColor(_acc().red(), _acc().green(), _acc().blue(), 90))
+    p.drawRect(QRectF(6, 18, 24, 24))
+    p.restore()
+
+
+def _blob(p, cx, cy, r, ink, fill=None, width=2.4, style=Qt.SolidLine):
+    p.save()
+    p.setPen(_pen(ink, width, style))
+    p.setBrush(QBrush(fill) if fill is not None else Qt.NoBrush)
+    p.drawEllipse(QPointF(cx, cy), r, r)
+    p.restore()
+
+
+def _cut_plane(p, ink):
+    """Cut by a plane: a cube split in two, the top half lifted, the cut face orange."""
+    lift = -7
+    top = [(x, y + lift) for x, y in _TOP]
+    mid = ((12, 26), (24, 33), (36, 26), (24, 19))          # the cut, seen from above
+    midl = [(x, y + lift) for x, y in mid]
+    _tint(p, mid, 170)
+    _outline(p, mid, ink, 2.0)
+    # bottom half
+    for a, b in (((12, 26), (12, 33)), ((24, 33), (24, 40)), ((36, 26), (36, 33)),
+                 ((12, 33), (24, 40)), ((24, 40), (36, 33))):
+        _seg(p, a, b, ink, 2.4)
+    # top half (lifted)
+    _outline(p, top, ink, 2.4)
+    for a, b in ((top[3], midl[0]), (top[2], midl[1]), (top[1], midl[2])):
+        _seg(p, a, b, ink, 2.4)
+    _seg(p, midl[0], midl[1], ink, 2.4)
+    _seg(p, midl[1], midl[2], ink, 2.4)
+    _seg(p, (4, 23), (44, 23), _acc(), 1.6, Qt.DashLine)
+
+
+def _bool_union(p, ink):
+    """Union: two overlapping bodies, both kept (one outline)."""
+    path = QPainterPath()
+    path.addEllipse(QPointF(18, 26), 12, 12)
+    other = QPainterPath()
+    other.addEllipse(QPointF(31, 22), 11, 11)
+    u = path.united(other)
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.setBrush(QBrush(_acc(150)))
+    p.drawPath(u)
+    p.restore()
+
+
+def _bool_subtract(p, ink):
+    """Subtraction: the first body with a bite where the second one was (dashed)."""
+    a = QPainterPath()
+    a.addEllipse(QPointF(18, 26), 13, 13)
+    b = QPainterPath()
+    b.addEllipse(QPointF(32, 20), 10, 10)
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.setBrush(QBrush(_acc(150)))
+    p.drawPath(a.subtracted(b))
+    p.restore()
+    _blob(p, 32, 20, 10, ink, None, 1.6, Qt.DashLine)
+
+
+def _bool_intersect(p, ink):
+    """Intersection: only the common part of the two bodies is kept."""
+    a = QPainterPath()
+    a.addEllipse(QPointF(19, 26), 12, 12)
+    b = QPainterPath()
+    b.addEllipse(QPointF(30, 22), 12, 12)
+    _blob(p, 19, 26, 12, ink, None, 1.6, Qt.DashLine)
+    _blob(p, 30, 22, 12, ink, None, 1.6, Qt.DashLine)
+    p.save()
+    p.setPen(_pen(ink, 2.6))
+    p.setBrush(QBrush(_acc(170)))
+    p.drawPath(a.intersected(b))
+    p.restore()
+
+
+def _bool_split(p, ink):
+    """Cut with a piece: a body split in two by a wavy surface, the halves apart."""
+    up = QPainterPath()
+    up.addEllipse(QPointF(24, 24), 15, 15)
+    cut = QPainterPath(QPointF(4, 26))
+    cut.cubicTo(QPointF(16, 14), QPointF(30, 36), QPointF(44, 22))
+    cut.lineTo(44, 2)
+    cut.lineTo(4, 2)
+    cut.closeSubpath()
+    top = up.intersected(cut)
+    bottom = up.subtracted(cut)
+    p.save()
+    p.setPen(_pen(ink, 2.4))
+    p.setBrush(QBrush(_acc(150)))
+    p.translate(-2, -3)
+    p.drawPath(top)
+    p.translate(4, 6)
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(bottom)
+    p.restore()
+    p.save()
+    p.setPen(_pen(_acc(), 1.8, Qt.DashLine))
+    wave = QPainterPath(QPointF(2, 27))
+    wave.cubicTo(QPointF(16, 15), QPointF(30, 37), QPointF(46, 23))
+    p.drawPath(wave)
+    p.restore()
+
+
+def _knife(p, ink):
+    """Knife: a curve laid across a body, its new edge drawn on the surface."""
+    _blob(p, 24, 26, 16, ink, None, 2.4)
+    p.save()
+    p.setPen(_pen(_acc(), 3.0))
+    path = QPainterPath(QPointF(9, 30))
+    path.cubicTo(QPointF(16, 16), QPointF(28, 38), QPointF(39, 22))
+    p.drawPath(path)
+    p.restore()
+    p.save()
+    p.setPen(_pen(ink, 2.2))
+    p.drawLine(QPointF(36, 6), QPointF(44, 14))      # the blade
+    p.drawLine(QPointF(36, 6), QPointF(30, 16))
+    p.drawLine(QPointF(30, 16), QPointF(44, 14))
+    p.restore()
+
+
 #: ``tool_icon`` key -> draw function(painter, ink).
 SUBD_ICONS = {
     "subd_create": _create,
@@ -379,6 +677,32 @@ SUBD_ICONS = {
     "subd_merge": _merge,
     "subd_dissolve": _dissolve,
     "subd_slide": _slide,
+    "subd_loops": _loops,
+    "subd_delete_loop": _delete_loop,
+    "guide_upto": _guide_upto,
+    "guide_anchor": _guide_anchor,
+    "guide_orient": _guide_orient,
+    "guide_reset": _guide_reset,
+    "subd_pull": _pull,
+    "subd_cage": _cage_toggle,
+    "subd_finish": _finish,
+    "subd_sketch": _sketch_toggle,
+    "subd_more": _more,
+    "pick_pieces": _pick_pieces,
+    "pick_points": _pick_points,
+    "pick_edges": _pick_edges,
+    "pick_faces": _pick_faces,
+    "pick_curves": _pick_curves,
+    "shape_rect": _shape_rect,
+    "shape_lasso": _shape_lasso,
+    "shape_brush": _shape_brush,
+    "pick_through": _pick_through,
+    "bool_cut_plane": _cut_plane,
+    "bool_union": _bool_union,
+    "bool_subtract": _bool_subtract,
+    "bool_intersect": _bool_intersect,
+    "bool_split": _bool_split,
+    "bool_knife": _knife,
 }
 
 

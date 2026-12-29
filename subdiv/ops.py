@@ -83,17 +83,26 @@ TOOL_SPECS = [
              "this face only), or select an edge to cut across it (the whole loop, or only "
              "the faces touching that edge).",
              "", 0.0, 0.0, 0.0, 0.0, False),
+    ToolSpec("loops", "subd_loops", "Loops",
+             "Click an edge: this many evenly spaced edge loops are cut across the ring of "
+             "faces it belongs to. Slide moves a loop afterwards.",
+             "Loops", 1.0, 1.0, 16.0, 1.0, False),
+    ToolSpec("delete_loop", "subd_delete_loop", "Delete loop",
+             "Click an edge: the whole edge loop through it is removed (the faces on its two "
+             "sides join), keeping the surface closed.",
+             "", 0.0, 0.0, 0.0, 0.0, False),
     ToolSpec("delete_face", "subd_delete_face", "Delete F",
              "Remove the selected face, leaving an opening to Close or Bridge.",
              "", 0.0, 0.0, 0.0, 0.0, False),
     ToolSpec("close", "subd_close", "Close",
              "Fill the open border the selected edge belongs to.",
              "", 0.0, 0.0, 0.0, 0.0, False),
-    ToolSpec("bridge", "subd_bridge", "Bridge",
-             "Click a face (or an edge of an opening), then click the other one: the "
-             "bridge is made at the second click, the faces removed and joined by a ring "
-             "of quads. (Shift+click then Apply, or Apply after each, also work.) "
-             "Twist turns the ring by that many points; set it before the second click.",
+    ToolSpec("bridge", "subd_bridge", "Bridge / Drill",
+             "Click a face (or an edge of an opening), then click the other one, facing it: "
+             "the faces are removed and joined by a tube (a hole through the piece). Rings = "
+             "rows of quads along the tube, Tube % = its size against the faces, Curved "
+             "follows the faces' directions; faces with a different number of sides are "
+             "matched. Twist turns the tube by that many points; set it before the second click.",
              "Twist", 0.0, -50.0, 50.0, 1.0, False),
     ToolSpec("shell", "subd_shell", "Shell",
              "Give the whole piece a wall: choose Inside, Outside or Centred, then "
@@ -186,8 +195,23 @@ def valid(cage: Cage, sel: Selection | None) -> bool:
     if sel[0] == "v":
         return 0 <= sel[1] < n
     if sel[0] == "e":
-        return ekey(sel[1], sel[2]) in cage.edge_faces()
+        return ekey(sel[1], sel[2]) in _edges_of(cage)
     return sel[0] == "f" and 0 <= sel[1] < len(cage.faces)
+
+
+_EDGES: dict = {}
+
+
+def _edges_of(cage: Cage):
+    """The cage's edges, kept while its face list is the same (checking many selected
+    edges asked for them each time: a minute for 700 edges of a body)."""
+    key = (id(cage), id(cage.faces), len(cage.faces), len(cage.verts))
+    hit = _EDGES.get("last")
+    if hit is not None and hit[0] == key and hit[2] is cage:
+        return hit[1]
+    edges = cage.edge_faces()
+    _EDGES["last"] = (key, edges, cage)
+    return edges
 
 
 def vertex_set(cage: Cage, sel: Selection) -> list[int]:
@@ -291,6 +315,30 @@ def _grow_face(cage, sel, value, axis, pending):
     _need(sel, "f", _T("a face"))
     cage.extrude_face(sel[1], value)
     return Result(sel, _T("Face grown"))
+
+
+def grow_faces(cage, sels, value, separate=False, each=False) -> Result:
+    """Grow F on several faces along their normals. Without ``separate`` they are pulled (the
+    points move, no new edge); with it (Ctrl) they are extruded as one block, leaving a
+    separating loop of edges along their contour."""
+    faces = [x[1] for x in sels if x and x[0] == "f"]
+    if not faces or len(faces) != len(sels):
+        raise ValueError(_T("Grow F: select faces"))
+    if each:                                   # every face on its own, its own normal
+        for fi in faces:
+            cage.extrude_faces([fi], value)
+        return Result(("f", faces[0]), _T("{n} faces extruded each along its own normal",
+                                          n=len(faces)))
+    if not separate and not each and cage.is_open_sheet(faces):
+        cage.extrude_faces(faces, value)     # a lone sheet pulled: a volume, as with a curve
+        return Result(("f", faces[0]), _T("Sheet of {n} faces pulled into a closed volume",
+                                          n=len(faces)))
+    if separate:
+        cage.extrude_faces(faces, value)
+        sel = ("f", faces[0])
+        return Result(sel, _T("{n} faces extruded with a separating edge", n=len(faces)))
+    cage.pull_faces(faces, value)
+    return Result(("f", faces[0]), _T("{n} faces pulled along their normals", n=len(faces)))
 
 
 def _outward(cage, a, b):
@@ -433,6 +481,57 @@ def _divide(cage, sel, value, axis, pending):
     return Result(sel, _T("Face divided"))
 
 
+def insert_loops(cage, a, b, count):
+    """Cut ``count`` evenly spaced loops across the ring of quads through edge a-b."""
+    count = max(1, int(round(count)))
+    cage.loop_cut(a, b, whole=True, t=1.0 / (count + 1))
+    left = count - 1
+    while left > 0:
+        m = cage.last_mids[ekey(a, b)]
+        a = m
+        cage.loop_cut(a, b, whole=True, t=1.0 / (left + 1))
+        left -= 1
+    return count
+
+
+def _loops(cage, sel, value, axis, pending):
+    _need(sel, "e", _T("an edge"))
+    n = insert_loops(cage, sel[1], sel[2], value)
+    return Result(None, _T('{n} loops cut', n=n))
+
+
+def delete_loop(cage, a, b):
+    """Remove the edge loop through edge a-b: its edges are dissolved (two faces become
+    one each time) and the points left with two edges are removed."""
+    loop = edge_loop(cage, a, b)
+    verts = {v for e in loop for v in e}
+    done = 0
+    for (x, y) in loop:
+        try:
+            modeling.dissolve_edge(cage, x, y)
+            done += 1
+        except ValueError:
+            pass
+    if not done:
+        raise ValueError(_T("That loop cannot be deleted here (it needs faces on both sides)"))
+    for v in sorted(verts, reverse=True):
+        if v >= len(cage.verts):
+            continue
+        nb = {w for f in cage.faces if v in f for w in (f[f.index(v) - 1], f[(f.index(v) + 1) % len(f)])}
+        if len(nb) == 2:
+            try:
+                modeling.dissolve_vertex(cage, v)
+            except ValueError:
+                pass
+    return done
+
+
+def _delete_loop(cage, sel, value, axis, pending):
+    _need(sel, "e", _T("an edge"))
+    n = delete_loop(cage, sel[1], sel[2])
+    return Result(None, _T('Loop deleted ({n} edges)', n=n))
+
+
 def _delete_face(cage, sel, value, axis, pending):
     _need(sel, "f", _T("a face"))
     if len(cage.faces) <= 1:
@@ -454,6 +553,19 @@ def _bridge_end(cage, sel):
     return ("loop", None, None, _open_loop(cage, sel))
 
 
+_DRILL = {"rings": 1, "size": 1.0, "curved": False}      # set by the panel before a bridge
+
+
+def _out_dir(cage, end, other_loop):
+    """The direction pointing out of the piece at one end of a bridge."""
+    if end[0] == "face":
+        return cage.face_normal(end[1])
+    pts = [cage.verts[v] for v in end[3]]
+    c = tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
+    mid = tuple(sum(q[k] for q in cage.verts) / len(cage.verts) for k in range(3))
+    return tuple(c[k] - mid[k] for k in range(3))
+
+
 def _bridge(cage, sel, value, axis, pending):
     end = _bridge_end(cage, sel)
     if pending is None:
@@ -464,8 +576,6 @@ def _bridge(cage, sel, value, axis, pending):
         raise ValueError(_T("Pick a different face"))
     if first[0] == "loop" and end[0] == "loop" and set(first[3]) == set(end[3]):
         raise ValueError(_T("Pick an edge of a different opening"))
-    if len(first[3]) != len(end[3]):
-        raise ValueError(_T('Both ends need the same number of sides ({v0} and {v1})', v0=len(first[3]), v1=len(end[3])))
     if set(first[3]) & set(end[3]):
         raise ValueError(_T("The two ends touch each other: pick faces that do not share a point"))
     drop = [e[1] for e in (first, end) if e[0] == "face"]
@@ -474,9 +584,120 @@ def _bridge(cage, sel, value, axis, pending):
             raise ValueError(_T("The cage changed since the first click: start the Bridge again"))
     if len(drop) >= len(cage.faces):
         raise ValueError(_T("A cage needs at least one face"))
+    da, db = _out_dir(cage, first, end[3]), _out_dir(cage, end, first[3])
     cage.remove_faces(drop)
-    cage.bridge(first[3], end[3], twist=int(round(value)))
+    modeling.bridge_tube(cage, first[3], end[3], rings=_DRILL["rings"], size=_DRILL["size"],
+                         curved=_DRILL["curved"], twist=int(round(value)), dir_a=da, dir_b=db)
     return Result(None, _T("Bridged") if drop else _T("Openings bridged"))
+
+
+def _regions(cage, faces):
+    """Connected groups (by shared edges) of the chosen faces."""
+    left, groups = list(dict.fromkeys(faces)), []
+    emap = {}
+    for fi in left:
+        f = cage.faces[fi]
+        for i in range(len(f)):
+            emap.setdefault(ekey(f[i], f[(i + 1) % len(f)]), []).append(fi)
+    seen = set()
+    for fi in left:
+        if fi in seen:
+            continue
+        comp, todo = [], [fi]
+        seen.add(fi)
+        while todo:
+            cur = todo.pop()
+            comp.append(cur)
+            f = cage.faces[cur]
+            for i in range(len(f)):
+                for g in emap[ekey(f[i], f[(i + 1) % len(f)])]:
+                    if g not in seen:
+                        seen.add(g)
+                        todo.append(g)
+        groups.append(comp)
+    return groups
+
+
+def _region_loop(cage, comp):
+    """The single closed contour of a group of faces as a vertex loop (reversed, as a face is
+    for a bridge), and the group's mean normal."""
+    inside = set(comp)
+    ef = {}
+    for fi, f in enumerate(cage.faces):
+        for i in range(len(f)):
+            ef.setdefault(ekey(f[i], f[(i + 1) % len(f)]), []).append(fi)
+    nxt = {}
+    for fi in comp:
+        f = cage.faces[fi]
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]
+            if any(g not in inside for g in ef[ekey(a, b)]) or len(ef[ekey(a, b)]) == 1:
+                if a in nxt:
+                    raise ValueError(_T("A group of faces must have one simple contour (no hole, no pinch)"))
+                nxt[a] = b
+    if not nxt:
+        raise ValueError(_T("A group of faces closing on itself has no opening to bridge"))
+    start = next(iter(nxt))
+    loop, cur = [start], nxt[start]
+    while cur != start:
+        if cur not in nxt or len(loop) > len(nxt) + 1:
+            raise ValueError(_T("A group of faces must have one simple contour (no hole, no pinch)"))
+        loop.append(cur)
+        cur = nxt[cur]
+    if len(loop) != len(nxt):
+        raise ValueError(_T("A group of faces must have one simple contour (no hole, no pinch)"))
+    n = [0.0, 0.0, 0.0]
+    for fi in comp:
+        fn = cage.face_normal(fi)
+        n = [n[k] + fn[k] for k in range(3)]
+    ln = math.sqrt(sum(c * c for c in n)) or 1.0
+    return list(reversed(loop)), tuple(c / ln for c in n)
+
+
+def bridge_faces(cage, sels, value=0.0) -> Result:
+    """Bridge several chosen faces in one go. Faces that touch form one group; the groups
+    are paired by what faces what (close, normals opposed) and every pair is joined by a
+    tube along the contours of its two groups."""
+    faces = [x[1] for x in sels if x and x[0] == "f"]
+    if len(faces) != len(sels):
+        raise ValueError(_T("Bridge: select faces"))
+    groups = _regions(cage, faces)
+    if len(groups) < 2:
+        raise ValueError(_T("Bridge: select at least two separate faces or groups of faces"))
+    info = []
+    for comp in groups:
+        loop, nrm = _region_loop(cage, comp)
+        pts = [cage.verts[v] for v in loop]
+        ctr = tuple(sum(p[k] for p in pts) / len(pts) for k in range(3))
+        info.append({"faces": comp, "loop": loop, "n": nrm, "c": ctr, "verts": set(loop)})
+    cost = []
+    for i in range(len(info)):
+        for j in range(i + 1, len(info)):
+            a, b = info[i], info[j]
+            if a["verts"] & b["verts"]:
+                continue
+            dist = math.sqrt(sum((a["c"][k] - b["c"][k]) ** 2 for k in range(3)))
+            facing = sum(a["n"][k] * b["n"][k] for k in range(3))       # -1: face to face
+            cost.append((dist * (1.0 + max(0.0, facing + 0.2)), i, j))
+    cost.sort()
+    used, pairs = set(), []
+    for _c, i, j in cost:
+        if i not in used and j not in used:
+            used.update((i, j))
+            pairs.append((info[i], info[j]))
+    if not pairs:
+        raise ValueError(_T("The groups touch each other: pick faces that do not share a point"))
+    drop = [f for a, b in pairs for f in a["faces"] + b["faces"]]
+    cage.remove_faces(drop)
+    for a, b in pairs:
+        modeling.bridge_tube(cage, a["loop"], b["loop"], rings=_DRILL["rings"],
+                             size=_DRILL["size"], curved=_DRILL["curved"],
+                             twist=int(round(value)), dir_a=a["n"], dir_b=b["n"])
+    left = len(info) - 2 * len(pairs)
+    msg = _T("{n} bridges made", n=len(pairs))
+    if left:
+        msg += _T(" ({k} group(s) left without a partner)", k=left)
+    return Result(None, msg)
 
 
 def bridge_two(cage, first, second, value=0.0) -> Result:
@@ -547,9 +768,27 @@ def _sections(cage, sels):
 
 
 def loft_items(cage, sels, value, axis="closed", twist_deg=0.0) -> Result:
+    edges = [(x[1], x[2]) for x in sels if x and x[0] == "e"]
+    if edges and not any(x and x[0] != "e" for x in sels):
+        ef = cage.edge_faces()
+        free = [e for e in edges if len(ef.get(modeling.ekey(*e), ())) == 1]
+        chains = []
+        # the free borders first: a stray inner edge picked by a box or a brush is ignored
+        for pick in ([free] if free else []) + [edges]:
+            try:
+                chains = modeling.open_chains(cage, pick)
+            except ValueError:
+                chains = []
+            if len(chains) == 2:
+                break
+        if len(chains) == 2 and not any(closed for _p, closed in chains):
+            # two open edges (the free borders of two surfaces): the surface between them
+            n = modeling.bridge_chains(cage, chains[0][0], chains[1][0], int(round(value)))
+            return Result(None, _T("Surface made between the two edges: {n} faces added", n=n))
     sections, faces = _sections(cage, sels)
     if len(sections) < 2:
-        raise ValueError(_T("Loft: select two or more faces (click one, Shift+click the others)"))
+        raise ValueError(_T("Loft: select two or more faces, or two open edges (click one, "
+                            "Shift+click the others)"))
     sections, faces = _order_both(cage, sections, faces)
     seg = int(round(value))
     if twist_deg and seg < 3:
@@ -742,6 +981,7 @@ def slide_items(cage, sels, value, axis="auto") -> Result:
 
 
 _TOOLS: dict[str, Callable] = {
+    "loops": _loops, "delete_loop": _delete_loop,
     "edit": _edit, "crease": _crease, "grow_face": _grow_face,
     "grow_edge": _grow_edge, "stretch": _stretch, "inset_face": _inset_face,
     "offset_edge": _offset_edge, "squeeze": _squeeze, "divide": _divide,
@@ -878,6 +1118,31 @@ def build_skin(cage: Cage, levels: int) -> Skin:
                 np.array(owner, dtype=np.int64), curves)
 
 
+def skin_ray_t(skin: Skin, ray):
+    """How far along the ray (origin, direction) it first meets the smooth surface, or
+    None."""
+    if len(skin.tris) == 0:
+        return None
+    o = np.asarray(ray[0], dtype=float)
+    d = np.asarray(ray[1], dtype=float)
+    a = skin.verts[skin.tris[:, 0]]
+    e1 = skin.verts[skin.tris[:, 1]] - a
+    e2 = skin.verts[skin.tris[:, 2]] - a
+    p = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, p)
+    ok = np.abs(det) > 1e-14
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    tv = o - a
+    u = np.einsum("ij,ij->i", tv, p) * inv
+    q = np.cross(tv, e1)
+    w = (q @ d) * inv
+    t = np.einsum("ij,ij->i", e2, q) * inv
+    hit = ok & (u >= -1e-9) & (w >= -1e-9) & (u + w <= 1 + 1e-9) & (t > 0)
+    if not hit.any():
+        return None
+    return float(np.min(np.where(hit, t, np.inf)))
+
+
 def skin_hit(skin: Skin, ray, skip=()) -> int | None:
     """The cage face behind the skin point under the mouse ray (origin,
     direction): the nearest skin triangle the ray crosses, any side. Cage faces
@@ -908,7 +1173,7 @@ def skin_hit(skin: Skin, ray, skip=()) -> int | None:
 
 
 def pick_skin(cage: Cage, skin: Skin, xs, ys, front, px: float, py: float, ray,
-              tol: float = 9.0, skip=()) -> Selection | None:
+              tol: float = 9.0, skip=(), only=None) -> Selection | None:
     """Select a cage element by clicking on the smooth surface. ``xs, ys,
     front`` are the screen positions of the skin points. The cage face behind
     the click is found first; then, among that face's own points and edges as
@@ -918,6 +1183,22 @@ def pick_skin(cage: Cage, skin: Skin, xs, ys, front, px: float, py: float, ray,
     if fi is None:
         return None
     face = cage.faces[fi]
+    if only == "f":                                # a filter on faces: the face, always
+        return ("f", fi)
+    if only == "v":                                # on points: the face's nearest point
+        vs = [v for v in face if front[v]] or list(face)
+        v = min(vs, key=lambda v: math.hypot(xs[v] - px, ys[v] - py))
+        return ("v", v)
+    if only == "e":                                # on edges: the face's nearest edge
+        best = None
+        for i, a in enumerate(face):
+            b = face[(i + 1) % len(face)]
+            chain = skin.curves.get(ekey(a, b)) or [a, b]
+            for p, q in zip(chain, chain[1:]):
+                d = _seg_dist(px, py, xs[p], ys[p], xs[q], ys[q])
+                if best is None or d < best[0]:
+                    best = (d, ekey(a, b))
+        return ("e",) + best[1]
     near = {fi}                                    # this face and the ones across its edges
     ef = cage.edge_faces()
     for i, a in enumerate(face):
@@ -1145,6 +1426,55 @@ def mirror_partners(cage: Cage, sym: dict, tol: float | None = None) -> dict[int
     return out
 
 
+def unpaired(cage: Cage, sym: dict) -> list[int]:
+    """The points of the cage that have no mirror point (and are not on the plane)."""
+    have = mirror_partners(cage, sym)
+    return [i for i in range(len(cage.verts)) if i not in have]
+
+
+def symmetrize(cage: Cage, sym: dict, keep: float = 1.0, reach: float = 0.1):
+    """Make the cage exactly symmetric: each point without a mirror point on the kept
+    side (``keep`` = +1 or -1 along the plane's normal) moves its nearest unpaired point
+    on the other side to its mirror image; points close to the plane go onto it.
+    ``reach``: how far (as a share of the cage size) a point may be moved. Returns
+    ``(cage, moved, left)``."""
+    point, normal = _plane(sym)
+    c = cage.copy()
+    lo, hi = c.bounds()
+    size = math.dist(lo, hi) or 1.0
+    far = reach * size
+    have = mirror_partners(c, sym)
+    free = [i for i in range(len(c.verts)) if i not in have]
+    side = {i: _dot(_sub(c.verts[i], point), normal) for i in free}
+    on = [i for i in free if abs(side[i]) <= 0.01 * size]
+    mine = [i for i in free if i not in on and side[i] * keep > 0]
+    other = {i for i in free if i not in on and side[i] * keep < 0}
+    pairs = []
+    for i in mine:
+        q = reflect_point(c.verts[i], point, normal)
+        for j in other:
+            d = math.dist(c.verts[j], q)
+            if d <= far:
+                pairs.append((d, i, j))
+    pairs.sort()
+    used_i, used_j = set(), set()
+    moved = 0
+    for _d, i, j in pairs:
+        if i in used_i or j in used_j:
+            continue
+        used_i.add(i)
+        used_j.add(j)
+        c.verts[j] = tuple(reflect_point(c.verts[i], point, normal))
+        moved += 1
+    for i in on:                                  # onto the plane
+        p = c.verts[i]
+        d = _dot(_sub(p, point), normal)
+        c.verts[i] = (p[0] - d * normal[0], p[1] - d * normal[1], p[2] - d * normal[2])
+        moved += 1
+    left = len(mine) - len(used_i) + len(other) - len(used_j)
+    return c, moved, left
+
+
 def mirror_selection(cage: Cage, sel, partners: dict[int, int]):
     """The selection's mirror image, or None when the cage has no such element."""
     if not sel:
@@ -1249,6 +1579,37 @@ def symmetric_rotate(cage: Cage, vset, pivot, axis, angle: float, sym: dict | No
         sync_moves(cage, sym, vset, partners)
 
 
+def symmetric_scale(cage: Cage, vset, pivot, axis, factor: float, sym: dict | None) -> None:
+    """Scale points about ``pivot`` by ``factor``: along ``axis`` only (a unit vector), or
+    in every direction when ``axis`` is None. With an active symmetry the mirrored points
+    follow."""
+    vset = list(dict.fromkeys(vset))
+    partners = mirror_partners(cage, sym) if sym and sym.get("on") else {}
+    f = float(factor)
+    for v in vset:
+        p = cage.verts[v]
+        r = (p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2])
+        if axis is None:
+            q = (pivot[0] + r[0] * f, pivot[1] + r[1] * f, pivot[2] + r[2] * f)
+        else:
+            k = (f - 1.0) * _dot(r, axis)
+            q = (p[0] + axis[0] * k, p[1] + axis[1] * k, p[2] + axis[2] * k)
+        cage.verts[v] = q
+    if partners:
+        sync_moves(cage, sym, vset, partners)
+
+
+def extent(cage: Cage, vset, axis=None) -> float:
+    """The size of points ``vset`` along ``axis`` (a unit vector), or their largest side."""
+    pts = [cage.verts[v] for v in vset]
+    if not pts:
+        return 0.0
+    if axis is not None:
+        t = [_dot(p, axis) for p in pts]
+        return max(t) - min(t)
+    return max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3))
+
+
 def plane_basis(axis):
     """Two unit vectors ``u, v`` spanning the plane perpendicular to ``axis``
     (``u x v`` points along ``axis``): the fixed frame the protractor uses."""
@@ -1305,3 +1666,44 @@ def _symmetric(cage, tool, sel, value, axis, pending, sym):
         except ValueError:                           # already done by the first pass
             pass
     return res
+
+
+def vertex_normals(cage: Cage, vids) -> dict:
+    """The outward direction at each point: the sum of its faces' normals (unit), or
+    absent when they cancel out."""
+    want = set(vids)
+    acc: dict = {}
+    for fi, f in enumerate(cage.faces):
+        if not want.intersection(f):
+            continue
+        n = cage.face_normal(fi)
+        for v in f:
+            if v in want:
+                a = acc.setdefault(v, [0.0, 0.0, 0.0])
+                for k in range(3):
+                    a[k] += n[k]
+    out = {}
+    for v, a in acc.items():
+        L = math.sqrt(_dot(a, a))
+        if L > 1e-12:
+            out[v] = (a[0] / L, a[1] / L, a[2] / L)
+    return out
+
+
+def pull_points(cage: Cage, vids, value: float, sym: dict | None = None) -> Result:
+    """Pull points (or the points of inner edges, or of a mixed selection) outward, each
+    along its own normal: a bulge where the surface swells, a dent with a negative value.
+    With an active symmetry the mirrored points follow."""
+    vids = list(dict.fromkeys(int(v) for v in vids))
+    if not vids:
+        raise ValueError(_T("Select points, edges or faces to pull"))
+    partners = mirror_partners(cage, sym) if sym and sym.get("on") else {}
+    allv = list(dict.fromkeys(vids + [partners[v] for v in vids if v in partners]))
+    normals = vertex_normals(cage, allv)
+    for v in allv:
+        n = normals.get(v)
+        if n is None:
+            continue
+        p = cage.verts[v]
+        cage.verts[v] = (p[0] + n[0] * value, p[1] + n[1] * value, p[2] + n[2] * value)
+    return Result(("v", vids[0]), _T("{n} points pulled along the surface's normal", n=len(vids)))

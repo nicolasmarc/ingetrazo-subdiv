@@ -965,3 +965,470 @@ def duplicate_faces(cage: Cage, faces) -> tuple[list[int], list[int]]:
         if v in vmap:
             cage.vcreases[vmap[v]] = sharp
     return list(vmap.values()), new_faces
+
+
+# ---- Drill: a tube between two openings --------------------------------------------------
+def _grow_loop(cage: Cage, loop, m: int):
+    """Add points to the boundary ``loop`` (by splitting its longest edges, which also
+    gives the faces beside it one more corner) until it has ``m`` points."""
+    loop = list(loop)
+    while len(loop) < m:
+        n = len(loop)
+        i = max(range(n), key=lambda k: _len(_sub(cage.verts[loop[(k + 1) % n]], cage.verts[loop[k]])))
+        v = cage.split_edge(loop[i], loop[(i + 1) % n], 0.5)
+        loop.insert(i + 1, v)
+    return loop
+
+
+def _hermite(p0, m0, p1, m1, t):
+    t2, t3 = t * t, t * t * t
+    h00, h10, h01, h11 = 2 * t3 - 3 * t2 + 1, t3 - 2 * t2 + t, -2 * t3 + 3 * t2, t3 - t2
+    return tuple(h00 * p0[k] + h10 * m0[k] + h01 * p1[k] + h11 * m1[k] for k in range(3))
+
+
+def bridge_tube(cage: Cage, loop_a, loop_b, rings: int = 1, size: float = 1.0,
+                curved: bool = False, twist: int = 0, dir_a=None, dir_b=None) -> list:
+    """Join two openings with a tube. ``rings`` rows of quads run along it (1 = a plain
+    bridge); ``size`` < 1 first narrows each opening with a flat collar, so the tube is
+    that fraction of the faces' size; ``curved`` makes the tube follow the directions
+    ``dir_a`` / ``dir_b`` (pointing out of the piece at each opening) instead of a straight
+    line. Openings with different numbers of points are matched by splitting the border
+    edges of the smaller one. Returns the faces added."""
+    A, B = list(loop_a), list(loop_b)
+    m = max(len(A), len(B))
+    if len(A) < m:
+        A = _grow_loop(cage, A, m)
+    if len(B) < m:
+        B = _grow_loop(cage, B, m)
+    n = m
+    if n < 3:
+        raise ValueError(_T("An opening needs at least 3 points"))
+    rings = max(1, int(rings))
+    size = max(0.05, min(1.0, float(size)))
+    if rings == 1 and size >= 0.999 and not curved:
+        return cage.bridge(A, B, twist=twist)
+
+    def cost(s):
+        return sum(_len(_sub(cage.verts[A[i]], cage.verts[B[(s - i) % n]])) for i in range(n))
+    shift = (min(range(n), key=cost) + int(twist)) % n
+    Bm = [B[(shift - i) % n] for i in range(n)]
+    pa = [cage.verts[v] for v in A]
+    pb = [cage.verts[v] for v in Bm]
+    ca, cb = _centroid(pa), _centroid(pb)
+    chain = [list(A)]
+    if size < 0.999:
+        chain.append([cage._new_vert(_add(ca, _mul(_sub(p, ca), size))) for p in pa])
+        qa = [cage.verts[v] for v in chain[-1]]
+        qb = [_add(cb, _mul(_sub(p, cb), size)) for p in pb]
+    else:
+        qa, qb = pa, pb
+    ca2, cb2 = _centroid(qa), _centroid(qb)
+    L = _len(_sub(cb2, ca2))
+    ma = _mul(_unit(dir_a if dir_a is not None else _sub(ca, cb)), -L) if curved else None
+    mb = _mul(_unit(dir_b if dir_b is not None else _sub(cb, ca)), L) if curved else None
+    for k in range(1, rings):
+        t = k / rings
+        if curved:
+            c = _hermite(ca2, ma, cb2, mb, t)
+            ring = [_add(c, _lerp(_sub(qa[i], ca2), _sub(qb[i], cb2), t)) for i in range(n)]
+        else:
+            ring = [_lerp(qa[i], qb[i], t) for i in range(n)]
+        chain.append([cage._new_vert(p) for p in ring])
+    if size < 0.999:
+        chain.append([cage._new_vert(p) for p in qb])
+    chain.append(Bm)
+    out = []
+    for X, Y in zip(chain, chain[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            cage.faces.append((X[j], X[i], Y[i], Y[j]))
+            cage.colors.append(None)
+            out.append(len(cage.faces) - 1)
+    return out
+
+
+# ---- Loft between two open edges (two surfaces side by side) ----------------------------
+def _arc_params(pts):
+    """0..1 along a polyline, by length."""
+    d = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        d.append(d[-1] + math.dist(a, b))
+    total = d[-1] or 1.0
+    return [x / total for x in d]
+
+
+def _at_param(pts, params, u):
+    for i in range(len(params) - 1):
+        if params[i] <= u <= params[i + 1]:
+            span = params[i + 1] - params[i]
+            t = 0.0 if span <= 1e-15 else (u - params[i]) / span
+            return _lerp(pts[i], pts[i + 1], t)
+    return pts[-1]
+
+
+def bridge_chains(cage: Cage, chain_a: Sequence[int], chain_b: Sequence[int],
+                  segments: int = 1) -> int:
+    """A strip of faces joining two open chains of points (the free edges of two
+    surfaces, say), welded to both: the surface between them. ``segments`` rows of
+    faces run across. The second chain is turned round when that brings the ends
+    together. Chains of different lengths get triangles where one side has more
+    points (the rows in between follow the longer one). Returns the faces added."""
+    a, b = list(chain_a), list(chain_b)
+    if len(a) < 2 or len(b) < 2:
+        raise ValueError(_T("Each edge must have at least one segment"))
+    if set(a) & set(b):
+        raise ValueError(_T("The two edges must not touch"))
+    P = cage.verts
+    same = math.dist(P[a[0]], P[b[0]]) + math.dist(P[a[-1]], P[b[-1]])
+    flip = math.dist(P[a[0]], P[b[-1]]) + math.dist(P[a[-1]], P[b[0]])
+    if flip < same:
+        b = b[::-1]
+    segments = max(1, int(round(segments)))
+    if len(b) > len(a):                         # rows between follow the longer chain
+        a, b, swapped = b, a, True
+    else:
+        swapped = False
+    pa = [P[v] for v in a]
+    pb = [P[v] for v in b]
+    ua, ub = _arc_params(pa), _arc_params(pb)
+    pb_on_a = [_at_param(pb, ub, u) for u in ua]        # the short side, at the long side's steps
+    snap = _snapshot(cage)
+    added = 0
+    try:
+        rows = [list(a)]
+        for s in range(1, segments):
+            t = s / segments
+            rows.append([cage._new_vert(_lerp(p, q, t)) for p, q in zip(pa, pb_on_a)])
+        for r0, r1 in zip(rows, rows[1:]):
+            for j in range(len(r0) - 1):
+                cage.faces.append((r0[j], r0[j + 1], r1[j + 1], r1[j]))
+                cage.colors.append(None)
+                added += 1
+        # the last row (long side's steps) meets the short chain: walk both by length
+        last, ul = rows[-1], ua
+        i = j = 0
+        while i < len(last) - 1 or j < len(b) - 1:
+            adv_a = i < len(last) - 1 and (j >= len(b) - 1 or ul[i + 1] <= ub[j + 1] + 1e-12)
+            adv_b = j < len(b) - 1 and (i >= len(last) - 1 or ub[j + 1] <= ul[i + 1] + 1e-12)
+            if adv_a and adv_b:
+                cage.faces.append((last[i], last[i + 1], b[j + 1], b[j]))
+                i += 1
+                j += 1
+            elif adv_a:
+                cage.faces.append((last[i], last[i + 1], b[j]))
+                i += 1
+            else:
+                cage.faces.append((last[i], b[j + 1], b[j]))
+                j += 1
+            cage.colors.append(None)
+            added += 1
+        if swapped:
+            pass                                 # (orientation is fixed below either way)
+        cage.orient()
+    except Exception:
+        _restore(cage, snap)
+        raise
+    return added
+
+
+def open_chains(cage: Cage, edges) -> list:
+    """The selected edges as separate chains of points: ``[(points, closed), ...]``."""
+    left = [ekey(a, b) for a, b in edges]
+    out = []
+    while left:
+        comp = [left.pop()]
+        grew = True
+        while grew:
+            grew = False
+            verts = {v for e in comp for v in e}
+            for e in list(left):
+                if e[0] in verts or e[1] in verts:
+                    comp.append(e)
+                    left.remove(e)
+                    grew = True
+        out.append(chain_from_edges(comp))
+    return out
+
+
+def loop_flatness(cage: Cage, loop) -> float:
+    """How far a border loop is from a plane, relative to its size (0 = flat)."""
+    import numpy as np
+    P = np.asarray([cage.verts[v] for v in loop], dtype=float)
+    c = P.mean(axis=0)
+    size = float(np.max(np.linalg.norm(P - c, axis=1))) or 1.0
+    _u, s, _vt = np.linalg.svd(P - c, full_matrices=False)
+    return float(s[-1] / np.sqrt(len(P))) / size
+
+
+def _flat_pieces(cage: Cage, loop, tol: float, taken: set, depth: int = 0):
+    """Cut a border loop into flat pieces along straight chords between its points, each
+    piece a lid; None when it cannot be done (a lid would lie on an existing face)."""
+    if frozenset(loop) in taken:
+        return None
+    if loop_flatness(cage, loop) <= tol:
+        return [list(loop)]
+    n = len(loop)
+    if n < 4 or depth > 12:
+        return None
+    best = None
+    for i in range(n):
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            a = loop[i:j + 1]
+            b = loop[j:] + loop[:i + 1]
+            if len(a) < 3 or len(b) < 3:
+                continue
+            fa, fb = loop_flatness(cage, a), loop_flatness(cage, b)
+            score = max(fa, fb)
+            if best is None or score < best[0]:
+                best = (score, a, b)
+    if best is None:
+        return None
+    _s, a, b = best
+    pa = _flat_pieces(cage, a, tol, taken, depth + 1)
+    pb = _flat_pieces(cage, b, tol, taken, depth + 1) if pa is not None else None
+    if pa is None or pb is None:
+        return None
+    return pa + pb
+
+
+def _wall_pieces(cage: Cage, loop, tol: float, taken: set):
+    """An opening that runs along a lone wall (two boxes pulled out of one zigzag wall,
+    the wall between them left as a sheet): cut it along the wall's own edges, so each box
+    gets its own flat lid and the wall stays as it is. Returns ``(lids, rest_open)``:
+    the lids found, and whether some of the opening is still left open."""
+    edges = {frozenset((f[i], f[(i + 1) % len(f)])) for f in cage.faces for i in range(len(f))}
+    lids, todo = [], [list(loop)]
+    rest_open = False
+    while todo:
+        cur = todo.pop()
+        if frozenset(cur) in taken:
+            continue                                   # the wall itself: stays a sheet
+        if loop_flatness(cage, cur) <= tol and _is_simple(cage, cur) and lids:
+            lids.append(cur)
+            continue
+        n, best = len(cur), None
+        for i in range(n):
+            for j in range(i + 2, n):
+                if i == 0 and j == n - 1:
+                    continue
+                if frozenset((cur[i], cur[j])) not in edges:
+                    continue
+                a = cur[i:j + 1]
+                b = cur[j:] + cur[:i + 1]
+                for lid, rest in ((a, b), (b, a)):
+                    if (len(lid) >= 3 and frozenset(lid) not in taken
+                            and loop_flatness(cage, lid) <= tol and _is_simple(cage, lid)):
+                        if best is None or len(lid) < len(best[0]):
+                            best = (lid, rest)
+        if best is None:
+            rest_open = True
+            continue
+        lids.append(best[0])
+        todo.append(best[1])
+    return lids, rest_open
+
+
+def simple_loops(loop) -> list:
+    """A border walk that passes a point twice (two openings touching at a corner) cut
+    into its separate openings: each opening gets its own lids, never one across both."""
+    out, path, at = [], [], {}
+    for v in list(loop) + [loop[0]] if loop else []:
+        if v in at:
+            k = at[v]
+            sub = path[k:]
+            if len(sub) >= 3:
+                out.append(sub)
+            for u in path[k + 1:]:
+                at.pop(u, None)
+            path = path[:k + 1]
+        else:
+            at[v] = len(path)
+            path.append(v)
+    if len(path) >= 3 and path[0] != loop[0]:
+        out.append(path)
+    return out
+
+
+def _is_simple(cage: Cage, loop) -> bool:
+    """The lid's outline does not cross itself (seen in its own plane)."""
+    import numpy as np
+    P = np.asarray([cage.verts[v] for v in loop], dtype=float)
+    c = P.mean(axis=0)
+    _u, _s, vt = np.linalg.svd(P - c, full_matrices=False)
+    Q = (P - c) @ vt[:2].T
+    n = len(Q)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    eps = 1e-12 * max(1.0, float(np.abs(Q).max()) ** 2)
+    for i in range(n):
+        a, b = Q[i], Q[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            c1, d1 = Q[j], Q[(j + 1) % n]
+            if (cross(a, b, c1) * cross(a, b, d1) < -eps
+                    and cross(c1, d1, a) * cross(c1, d1, b) < -eps):
+                return False
+    return True
+
+
+def close_volume(cage: Cage, tol: float = 0.04, edges=None) -> tuple[int, int]:
+    """Close the openings of the piece so an open box becomes a closed volume: a flat
+    opening gets one lid; an opening that turns a corner (two faces of a box missing) is
+    cut into flat lids along straight chords. Each opening is closed on its own, never
+    joined to another one. ``edges`` (point pairs): only the openings they belong to.
+    Openings that cannot be closed cleanly (a lone wall, a lid that would cross itself)
+    are left. Returns ``(lids, left)``."""
+    taken = {frozenset(f) for f in cage.faces}
+    want = None if not edges else {frozenset(e) for e in edges}
+    lids = left = 0
+    loops = [sub for loop in cage.boundary_loops() for sub in simple_loops(list(loop))]
+    for loop in loops:
+        if want is not None and not any(
+                frozenset((loop[i], loop[(i + 1) % len(loop)])) in want
+                for i in range(len(loop))):
+            continue
+        pieces = _flat_pieces(cage, list(loop), tol, taken) if len(loop) >= 3 else None
+        if pieces and not all(_is_simple(cage, p) for p in pieces):
+            pieces = None
+        if not pieces and len(loop) >= 4:
+            pieces, rest_open = _wall_pieces(cage, list(loop), tol, taken)
+            if want is not None:                      # only the box whose edge is picked
+                pieces = [p for p in pieces if any(
+                    frozenset((p[i], p[(i + 1) % len(p)])) in want for i in range(len(p)))]
+            if rest_open:
+                left += 1
+        if not pieces:
+            left += 1 if not (len(loop) >= 4) else 0
+            continue
+        for piece in pieces:
+            cage.close_hole(piece)
+            taken.add(frozenset(piece))
+            lids += 1
+    if lids and not cage.is_consistent():
+        cage.orient()
+    return lids, left
+
+
+def guide_chains(curves, tol: float = 1e-7) -> list:
+    """The sketch curves (dicts with ``pts``, ``closed``) joined end to end where their
+    ends meet (as after a cut): a list of point arrays, one per chain of open curves."""
+    import numpy as np
+    open_c = [np.asarray(c["pts"], dtype=float).reshape(-1, 3) for c in curves
+              if not c.get("closed") and len(c.get("pts") or ()) >= 2]
+    used = [False] * len(open_c)
+    out = []
+    for s in range(len(open_c)):
+        if used[s]:
+            continue
+        used[s] = True
+        cur = open_c[s]
+        grown = True
+        while grown:
+            grown = False
+            for k, q in enumerate(open_c):
+                if used[k]:
+                    continue
+                for qq in (q, q[::-1]):
+                    if np.linalg.norm(cur[-1] - qq[0]) <= tol:
+                        cur = np.vstack([cur, qq[1:]])
+                    elif np.linalg.norm(cur[0] - qq[-1]) <= tol:
+                        cur = np.vstack([qq[:-1], cur])
+                    else:
+                        continue
+                    used[k] = grown = True
+                    break
+        out.append(cur)
+    return out
+
+
+def _guide_points(P, spacing):
+    """The inner points a guide gives the cage: its own points, or, for a dense curve
+    (laid on a surface), its corners and evenly spaced points between them."""
+    import numpy as np
+    inner = P[1:-1]
+    seg = np.linalg.norm(np.diff(P, axis=0), axis=1)
+    L = float(seg.sum())
+    want = max(1, int(round(L / max(spacing, 1e-9))))
+    if len(inner) <= max(8, 2 * want):
+        return [tuple(map(float, p)) for p in inner]
+    keep = [0]
+    for i in range(1, len(P) - 1):                       # corners stay
+        a, b = P[i] - P[i - 1], P[i + 1] - P[i]
+        na, nb = np.linalg.norm(a), np.linalg.norm(b)
+        if na > 1e-12 and nb > 1e-12 and float(a @ b) / (na * nb) < math.cos(math.radians(25)):
+            keep.append(i)
+    keep.append(len(P) - 1)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    out = []
+    for a, b in zip(keep, keep[1:]):
+        span = s[b] - s[a]
+        n = max(1, int(round(span / max(spacing, 1e-9))))
+        for k in range(1, n):
+            t = s[a] + span * k / n
+            i = int(np.searchsorted(s, t)) - 1
+            i = min(max(i, 0), len(P) - 2)
+            u = 0.0 if seg[i] < 1e-15 else (t - s[i]) / seg[i]
+            out.append(tuple(map(float, P[i] + (P[i + 1] - P[i]) * u)))
+        if b != len(P) - 1:
+            out.append(tuple(map(float, P[b])))
+    return out
+
+
+def close_with_guides(cage: Cage, chains, skin_pts=None, tol_share: float = 0.35) -> tuple[int, list]:
+    """Close openings along guide curves: a chain whose two ends lie on two points of
+    one opening's border cuts that opening in two lids that meet along it (its inner
+    points become points of the cage). ``skin_pts``: where each cage point shows on the
+    smooth surface (snapped ends are there). Returns (lids made, chains not used)."""
+    import numpy as np
+    V = np.asarray(cage.verts, dtype=float)
+    S = np.asarray(skin_pts, dtype=float)[:len(V)] if skin_pts is not None else V
+    lids, unused = 0, []
+    for P in chains:
+        P = np.asarray(P, dtype=float)
+        done = False
+        for loop in cage.boundary_loops():
+            loop = list(loop)
+            if len(loop) < 3:
+                continue
+            Lp = V[loop]
+            edge = float(np.mean(np.linalg.norm(Lp - np.roll(Lp, -1, axis=0), axis=1)))
+            tol = edge * tol_share
+
+            def end_at(q):
+                d = np.minimum(np.linalg.norm(V[loop] - q, axis=1),
+                               np.linalg.norm(S[loop] - q, axis=1))
+                k = int(np.argmin(d))
+                return k if d[k] <= tol else None
+            i, j = end_at(P[0]), end_at(P[-1])
+            if i is None or j is None or i == j:
+                continue
+            n = len(loop)
+            inner = _guide_points(P, edge)
+            if (j - i) % n == 1 and not inner or (i - j) % n == 1 and not inner:
+                continue                                  # along the border: nothing to cut
+            ids = []
+            for p in inner:
+                ids.append(len(cage.verts))
+                cage.verts.append(tuple(p))
+            a_side = [loop[(i + k) % n] for k in range((j - i) % n + 1)]     # i .. j
+            b_side = [loop[(j + k) % n] for k in range((i - j) % n + 1)]     # j .. i
+            p1 = a_side + list(reversed(ids))            # back from j to i along the guide
+            p2 = b_side + ids                            # from i to j along the guide
+            if len(p1) < 3 or len(p2) < 3:
+                del cage.verts[len(cage.verts) - len(ids):]
+                continue
+            cage.close_hole(p1)
+            cage.close_hole(p2)
+            lids += 2
+            done = True
+            break
+        if not done:
+            unused.append(P)
+    if lids and not cage.is_consistent():
+        cage.orient()
+    return lids, unused

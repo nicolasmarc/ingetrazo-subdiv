@@ -104,3 +104,40 @@ def test_language_codes_are_normalised(monkeypatch):
         assert lang.language() == want, code
     monkeypatch.setenv("SUBD_LANG", "es")
     assert lang.T("Finish") == "Terminar"
+
+
+def test_every_text_of_the_code_is_in_french_and_spanish():
+    """Every literal T("...") of the package, and the guide labels, exist in fr and es."""
+    import ast
+    import pathlib
+    from subdiv.guides import GUIDES
+    root = pathlib.Path(lang.__file__).parent
+    keys = set()
+    for f in root.glob("*.py"):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if (isinstance(n, ast.Call) and getattr(n.func, "id", None) in ("T", "_T")
+                    and n.args and isinstance(n.args[0], ast.Constant)
+                    and isinstance(n.args[0].value, str)):
+                keys.add(n.args[0].value)
+    for _k, _i, label, tip in GUIDES:
+        keys |= {label, tip}
+    missing = sorted(k for k in keys if k not in FR or k not in ES)
+    assert not missing, missing
+    for k, v in ES.items():
+        assert set(re.findall(r"{(\w+)}", k)) == set(re.findall(r"{(\w+)}", v)), k
+
+
+def test_guide_frames_are_right_handed():
+    import numpy as np
+    from subdiv.guides import frame_from
+    for kind, d in (("Edge", (1, 1, 0)), ("Edge", (0, 0, 3)), ("Face", (0, 0, 1)),
+                    ("Face", (1, 0, 0)), ("Face", (0.3, -0.2, 0.9))):
+        f = frame_from(kind, d)
+        x, y, z = (np.array(f[a]) for a in "xyz")
+        for v in (x, y, z):
+            assert abs(np.linalg.norm(v) - 1) < 1e-9
+        assert abs(x @ y) < 1e-9 and abs(y @ z) < 1e-9 and abs(x @ z) < 1e-9
+        assert np.allclose(np.cross(x, y), z)
+        u = np.array(d, float) / np.linalg.norm(d)
+        assert np.allclose(x if kind == "Edge" else z, u)
+    assert frame_from("Point", None) is None

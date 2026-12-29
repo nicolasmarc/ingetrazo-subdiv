@@ -598,3 +598,66 @@ def test_twisted_loft_with_rings_in_between_keeps_its_radius():
     modeling.loft(c, [a, b], 4, closed_ends=True, twist_deg=45)
     radii = [_m.hypot(x, y) for (x, y, z) in c.verts if 0.0 < z < 2.0]
     assert radii and min(radii) > 0.97 and max(radii) < 1.03       # no pinched waist
+
+
+def test_close_volume_never_joins_two_openings():
+    """Two openings touching at one corner point are closed each on its own (the border
+    walk passes that point twice), and with an open edge selected only its opening."""
+    from subdiv.modeling import close_volume, simple_loops
+    assert simple_loops([1, 2, 3, 4, 5, 6, 7, 4]) == [[4, 5, 6, 7], [1, 2, 3, 4]]
+    # two open boxes (no top) side by side, sharing one corner point at the top
+    v = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+    off = [(x + 1, y + 1, z) for x, y, z in v]
+    verts = v + off
+    def box(o):
+        b = [o + 0, o + 1, o + 2, o + 3, o + 4, o + 5, o + 6, o + 7]
+        return [(b[3], b[2], b[1], b[0]), (b[0], b[1], b[5], b[4]), (b[1], b[2], b[6], b[5]),
+                (b[2], b[3], b[7], b[6]), (b[3], b[0], b[4], b[7])]
+    faces = box(0) + box(8)
+    # weld the corner (1,1,1) of the first box with the corner (0,0,1)+(1,1,0) of the second
+    faces = [tuple(6 if p == 12 else p for p in f) for f in faces]
+    cage = Cage(verts, faces)
+    lids, left = close_volume(cage)
+    assert (lids, left) == (2, 0)
+    assert all(len(f) == 4 for f in cage.faces[-2:])
+    # only the opening whose edge is picked
+    cage2 = Cage(verts, faces)
+    lids, left = close_volume(cage2, edges=[(4, 5)])
+    assert (lids, left) == (1, 0)
+
+
+def test_close_volume_two_boxes_pulled_out_of_one_wall():
+    """A zigzag wall whose two outer panels were pulled out into boxes: each box gets its
+    own lid (along the wall's edges), the middle panel stays a sheet; with an edge of one
+    box picked, only that box."""
+    from subdiv import ops
+    from subdiv.modeling import close_volume
+    xs = [(0, 0), (1, 0.6), (2, 0), (3, 0.6)]
+    verts = [(x, y, 0.0) for x, y in xs] + [(x, y, 1.0) for x, y in xs]
+    faces = [(i, i + 1, i + 5, i + 4) for i in range(3)]
+    base = Cage(verts, faces)
+    ops.apply_tool(base, "grow_face", ("f", 0), 0.5, "auto", None)
+    ops.apply_tool(base, "grow_face", ("f", 2), 0.5, "auto", None)
+    c = base.copy()
+    assert close_volume(c) == (2, 0)
+    c.smooth_detailed(2)
+    c = base.copy()
+    assert close_volume(c, edges=[(4, 5)]) == (1, 0)
+
+
+def test_close_an_opening_along_a_guide_curve():
+    import numpy as np
+    from subdiv import modeling
+    from subdiv.edit import Cage
+    # an open box (no top): its rim is the square z = 1
+    V = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+    F = [(0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    c = Cage(V, F)
+    # a guide from one rim corner to the opposite one, cut in two, its middle pulled down
+    curves = [{"pts": [[0, 0, 1], [0.5, 0.5, 0.6]]}, {"pts": [[0.5, 0.5, 0.6], [1, 1, 1]]}]
+    chains = modeling.guide_chains(curves)
+    assert len(chains) == 1 and len(chains[0]) == 3
+    lids, rest = modeling.close_with_guides(c, chains)
+    assert lids == 2 and not rest
+    assert c.is_closed() and c.is_consistent()
+    assert len(c.verts) == 9 and np.allclose(c.verts[8], (0.5, 0.5, 0.6))

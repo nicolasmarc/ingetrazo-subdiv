@@ -32,9 +32,10 @@ def _border_edge(c):
     return ("e", loop[0], loop[1])
 
 
-def test_twenty_two_tools_with_distinct_icons():
-    assert len(TOOL_SPECS) == 22
-    assert len({s.icon for s in TOOL_SPECS}) == 22 and len({s.key for s in TOOL_SPECS}) == 22
+def test_tools_with_distinct_icons():
+    n = len(TOOL_SPECS)
+    assert n == 24
+    assert len({s.icon for s in TOOL_SPECS}) == n and len({s.key for s in TOOL_SPECS}) == n
 
 
 def test_length_tools_are_flagged_and_labels_carry_no_unit():
@@ -866,3 +867,113 @@ def test_create_tip_follows_the_document_unit():
     # tools without a unit in their text come back unchanged
     other = ops.SPECS["edit"]
     assert ops.tip_for(other, "mm") == other.tip
+
+
+def test_scale_along_an_axis_and_every_way():
+    from subdiv.edit import Cage
+    from subdiv.ops import extent, symmetric_scale
+    c = Cage.box((2.0, 1.0, 1.0), center=(0.0, 0.0, 0.0))
+    allv = list(range(len(c.verts)))
+    assert abs(extent(c, allv, (1.0, 0.0, 0.0)) - 2.0) < 1e-12
+    symmetric_scale(c, allv, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 1.5, None)
+    assert abs(extent(c, allv, (1.0, 0.0, 0.0)) - 3.0) < 1e-12
+    assert abs(extent(c, allv, (0.0, 1.0, 0.0)) - 1.0) < 1e-12
+    symmetric_scale(c, allv, (0.0, 0.0, 0.0), None, 0.5, None)
+    assert abs(extent(c, allv) - 1.5) < 1e-12
+
+
+def test_scale_follows_the_symmetry():
+    from subdiv.edit import Cage
+    from subdiv.ops import symmetric_scale
+    c = Cage.box((2.0, 1.0, 1.0), center=(0.0, 0.0, 0.0))
+    sym = {"on": True, "point": (0.0, 0.0, 0.0), "normal": (1.0, 0.0, 0.0)}
+    right = [i for i, v in enumerate(c.verts) if v[0] > 0]
+    symmetric_scale(c, right, (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), 2.0, sym)
+    ys = sorted({round(v[1], 9) for v in c.verts})
+    assert ys == [-1.0, 1.0]                     # both sides grew the same way
+
+
+def test_scale_values_typed():
+    from subdiv.valuetag import format_scale, parse_scale
+    assert parse_scale("1.5", 2.0) == 1.5
+    assert parse_scale("x2", 2.0) == 2.0
+    assert parse_scale("150%", 2.0) == 1.5
+    assert parse_scale("1,25", 2.0) == 1.25
+    assert parse_scale("0", 2.0) is None and parse_scale("", 2.0) is None
+    assert format_scale(1.25).startswith("×")
+
+
+def test_scale_typed_as_a_size():
+    import pytest
+    pytest.importorskip("core.units")
+    from subdiv.valuetag import parse_scale
+    assert abs(parse_scale("500mm", 0.25) - 2.0) < 1e-9
+    assert abs(parse_scale("1'", 0.3048) - 1.0) < 1e-9
+
+
+def test_extrude_each_face_along_its_own_normal():
+    from subdiv.edit import Cage
+    from subdiv.ops import grow_faces
+    c = Cage.box((1.0, 1.0, 1.0), center=(0.0, 0.0, 0.0))
+    n0 = len(c.faces)
+    grow_faces(c, [("f", 0), ("f", 1)], 0.5, separate=True, each=True)
+    assert len(c.faces) == n0 + 8                    # four walls for each face
+    assert c.is_consistent()
+
+
+def _sheet_2x2():
+    V = [(x * 0.5, y * 0.5, 0.0) for y in range(3) for x in range(3)]
+    F = [(0, 1, 4, 3), (1, 2, 5, 4), (3, 4, 7, 6), (4, 5, 8, 7)]
+    return Cage(V, F)
+
+
+def _closed_and_turned_once(c):
+    seen = {}
+    for f in c.faces:
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]
+            assert (a, b) not in seen                     # each edge run once each way
+            seen[(a, b)] = True
+    return all((b, a) in seen for (a, b) in seen)
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_pulling_a_whole_open_sheet_makes_a_closed_volume(separate):
+    from subdiv import ops
+    c = _sheet_2x2()
+    ops.grow_faces(c, [("f", i) for i in range(4)], 0.3, separate=separate)
+    assert _closed_and_turned_once(c)
+    assert len(c.faces) == 4 + 8 + 4                     # top, walls, bottom
+    zs = sorted({round(p[2], 6) for p in c.verts})
+    assert zs[0] == 0.0 and abs(abs(zs[-1]) - 0.3) < 1e-9
+
+
+def test_part_of_a_sheet_is_still_pulled_without_a_bottom():
+    from subdiv import ops
+    c = _sheet_2x2()
+    n = len(c.faces)
+    ops.grow_faces(c, [("f", 0)], 0.3, separate=True)
+    assert len(c.faces) == n + 4                         # walls only, no bottom
+    assert not c.is_open_sheet([0])
+
+
+def test_edge_chains_for_extracted_curves():
+    from subdiv.panel import _edge_chains
+    loop = _edge_chains([(0, 1), (1, 2), (2, 3), (3, 0)])
+    assert len(loop) == 1 and loop[0][1] and len(loop[0][0]) == 5
+    open_ = _edge_chains([(4, 5), (5, 6)])
+    assert len(open_) == 1 and not open_[0][1] and set(open_[0][0]) == {4, 5, 6}
+    two = _edge_chains([(0, 1), (1, 2), (2, 3), (3, 0), (7, 8)])
+    assert sorted(c for _v, c in two) == [False, True]
+
+
+def test_symmetrize_pairs_nearly_mirrored_points():
+    from subdiv.edit import Cage
+    from subdiv import ops
+    c = Cage([(1, 0, 0), (-1.0, 0, 0.05), (0.004, 1, 0), (1, 1, 1), (-1, 1, 1)],
+             [(0, 2, 1), (3, 4, 2)])
+    sym = {"on": True, "point": (0, 0, 0), "normal": (1, 0, 0)}
+    assert len(ops.unpaired(c, sym)) == 3
+    new, moved, left = ops.symmetrize(c, sym, 1.0)
+    assert ops.unpaired(new, sym) == [] and left == 0 and moved == 2
+    assert new.verts[1] == (-1.0, 0.0, 0.0) and new.verts[0] == (1, 0, 0)

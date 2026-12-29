@@ -18,6 +18,8 @@ Conventions
 """
 from __future__ import annotations
 
+import math
+
 from .lang import T as _T
 
 import math
@@ -631,6 +633,111 @@ class Cage:
         Returns the new vertices (the face keeps its index)."""
         return self._extrude_core(fi, 0.0, height)
 
+    def region_directions(self, faces: Sequence[int]) -> dict:
+        """For each point of a set of faces: the unit direction to push it along their
+        normals (the mean of the normals of the selected faces around it), scaled so that
+        every face moves by the full distance (a corner between two faces is mitred)."""
+        faces = list(dict.fromkeys(faces))
+        around: dict = {}
+        for fi in faces:
+            n = self.face_normal(fi)
+            for v in self.faces[fi]:
+                around.setdefault(v, []).append(n)
+        out = {}
+        for v, ns in around.items():
+            m = tuple(sum(n[k] for n in ns) / len(ns) for k in range(3))
+            ml = math.sqrt(sum(c * c for c in m))
+            if ml < 1e-9:                      # opposite faces cancel out: use the first
+                m, ml = ns[0], 1.0
+            d = tuple(c / ml for c in m)
+            along = sum(sum(d[k] * n[k] for k in range(3)) for n in ns) / len(ns)
+            out[v] = tuple(c / max(along, 0.34) for c in d)        # at most x3 at a sharp turn
+        return out
+
+    def pull_faces(self, faces: Sequence[int], height: float) -> list[int]:
+        """Pull a set of faces along their normals by ``height``: the points move, nothing is
+        added, the faces around follow (no separating edge). Returns the points moved."""
+        dirs = self.region_directions(faces)
+        for v, d in dirs.items():
+            self.verts[v] = _add(self.verts[v], _mul(d, height))
+        return list(dirs)
+
+    def extrude_faces(self, faces: Sequence[int], height: float) -> list[int]:
+        """Extrude a set of faces as one block along their normals: the faces keep the edges
+        they share, and side walls (a separating loop of edges) run along the contour of the
+        set. Returns the new points."""
+        faces = list(dict.fromkeys(faces))
+        sel = set(faces)
+        edge_faces = self.edge_faces()
+        boundary = []                                   # (a, b) as the selected face runs it
+        for fi in faces:
+            f = self.faces[fi]
+            for i in range(len(f)):
+                a, b = f[i], f[(i + 1) % len(f)]
+                if any(g not in sel for g in edge_faces[ekey(a, b)]) or len(edge_faces[ekey(a, b)]) == 1:
+                    boundary.append((a, b))
+        dirs = self.region_directions(faces)
+        on_border = {v for a, b in boundary for v in (a, b)}
+        # a whole open sheet (its contour is all open border): it becomes a closed volume,
+        # the sheet stays where it was as the bottom (turned over)
+        sheet = self.is_open_sheet(faces)
+        bottom = []
+        if sheet:
+            low = {v: (v if v in on_border else None) for fi in faces for v in self.faces[fi]}
+            for v in low:
+                if low[v] is None:
+                    low[v] = self._new_vert(tuple(self.verts[v]))
+            bottom = [tuple(low[v] for v in reversed(self.faces[fi])) for fi in faces]
+            for fi in faces:                              # the creases inside, kept below too
+                f = self.faces[fi]
+                for i in range(len(f)):
+                    a, b = f[i], f[(i + 1) % len(f)]
+                    sv = self.creases.get(ekey(a, b), 0.0)
+                    if sv > 0 and not (a in on_border and b in on_border):
+                        self.creases[ekey(low[a], low[b])] = sv
+        new = {}
+        for v, d in dirs.items():
+            q = _add(self.verts[v], _mul(d, height))
+            if v in on_border:
+                new[v] = self._new_vert(q)
+            else:
+                self.verts[v] = q                       # inside the set: it just moves
+        for fi in faces:
+            self.faces[fi] = tuple(new.get(v, v) for v in self.faces[fi])
+        for a, b in boundary:
+            s = self.creases.get(ekey(a, b), 0.0)
+            if s > 0:
+                self.creases[ekey(new[a], new[b])] = s
+            self.faces.append((a, b, new[b], new[a]))
+            self.colors.append(None)
+        for f in bottom:
+            self.faces.append(f)
+            self.colors.append(None)
+        return list(new.values())
+
+    def is_open_sheet(self, faces: Sequence[int]) -> bool:
+        """True when the faces are a whole open sheet with one contour, like a disc: nothing
+        else touches them and their contour is open border (a lid, a piece made from a
+        curve). A tube (two contours) is not one."""
+        sel = set(faces)
+        if not sel:
+            return False
+        ef = self.edge_faces()
+        border = False
+        edges, verts = set(), set()
+        for fi in sel:
+            f = self.faces[fi]
+            verts.update(f)
+            for i in range(len(f)):
+                k = ekey(f[i], f[(i + 1) % len(f)])
+                edges.add(k)
+                fs = ef[k]
+                if any(g not in sel for g in fs):
+                    return False
+                if len(fs) == 1:
+                    border = True
+        return border and len(verts) - len(edges) + len(sel) == 1
+
     def inset_face(self, fi: int, amount: float, height: float = 0.0) -> list[int]:
         """Offset F: an inner copy of the face, ``amount`` (0..1) of the way to
         its centre, optionally raised by ``height``."""
@@ -763,7 +870,7 @@ class Cage:
             raise ValueError("no quad touches that edge")
         return edges, faces, False
 
-    def loop_cut(self, a: int, b: int, whole: bool = True) -> dict:
+    def loop_cut(self, a: int, b: int, whole: bool = True, t: float = 0.5) -> dict:
         """Cut the whole ring of quads across edge ``a``-``b`` in two, joining the
         midpoints of the edges it crosses. Faces that are not quads at the
         end of the ring just gain the midpoint. Sharp edges stay sharp, and
@@ -773,11 +880,12 @@ class Cage:
         edges, ring, _closed = self.edge_ring(a, b) if whole else self._local_ring(a, b)
         ring_set = set(ring)
         mids = {}
+        self.last_mids = mids
         for (u, v) in edges:
             k = ekey(u, v)
             if k in mids:
                 continue
-            m = self._new_vert(_mul(_add(self.verts[u], self.verts[v]), 0.5))
+            m = self._new_vert(_add(self.verts[u], _mul(_sub(self.verts[v], self.verts[u]), t)))
             mids[k] = m
         # sharpness of each quad's four sides, before the edges are split
         rim = {}

@@ -125,9 +125,10 @@ def test_auto_levels_follows_the_budget():
     box = Cage.box((2, 2, 2))
     assert subdiv_group.auto_levels(box) == 4                  # 3 072 triangles
     assert subdiv_group.auto_levels(box, budget=500) == 2      # 192 fits, 768 does not
-    assert subdiv_group.auto_levels(box, budget=10) == 0
+    assert subdiv_group.auto_levels(box, budget=10) == 1      # never unsmoothed...
+    assert subdiv_group.auto_levels(box, budget=10, minimum=0) == 0   # ...unless asked
     big = Cage([(0, 0, 0)] * 4, [(0, 1, 2, 3)] * 200)
-    assert subdiv_group.auto_levels(big) == 1                  # level 2 would be 6 400
+    assert subdiv_group.auto_levels(big) == 2                  # 6 400; level 3 would be 25 600
 
 
 # ---- converting meshes that did not come from the plugin ------------------------------------
@@ -364,3 +365,16 @@ def test_divide_then_grow_on_a_sharp_face_keeps_straight_walls():
     # the block sits in a corner: two of its walls are flush with the box sides
     assert len(g.mesh.faces) == 9 and all(len(e.faces) == 2 for e in g.mesh.edges)
 
+
+
+def test_auto_levels_on_a_dense_imported_cage():
+    """A 1 260-quad cage (like a modeller's hand) used to come out at level 0 (facets)."""
+    from subdiv.edit import Cage
+    n = 36                                                    # a 36 x 35 band: 1 260 quads
+    verts = [(i * 0.01, j * 0.01, 0.0) for j in range(36) for i in range(n)]
+    faces = [(j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i)
+             for j in range(35) for i in range(n - 1)]
+    cage = Cage(verts, faces)
+    assert subdiv_group.auto_levels(cage) == 1               # 10 080 triangles
+    big = Cage(verts * 4, faces * 4)
+    assert subdiv_group.auto_levels(big) == 1                # over the budget, still smooth

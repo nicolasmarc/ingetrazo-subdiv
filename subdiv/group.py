@@ -30,6 +30,8 @@ from . import follow as subdiv_follow
 from .edit import Cage, ekey
 
 KEY = "subdiv"
+KEPT_KEY = "subdiv_source"      # a finished group keeps its cage here (see make_kept / read_kept);
+                                # the STEP export reads this very key (cage, ref, nverts, nfaces)
 LINES = ("cage", "all", "none")
 
 
@@ -222,15 +224,42 @@ def _fill_bulk(mesh, bulk, det, cage, regions, flat, quad_of, tri_of, poly_of) -
     return list(faces)
 
 
+LOCAL_SHARE = 0.6     # a part smaller than this share of the cage is smoothed on its own
+_AROUND = None        # (cage, face count, faces around each point): the tiles of one edit
+
+
+def local_region(cage: Cage, only):
+    """The cage faces to smooth for the surface of ``only``: ``only`` and two rings of
+    faces around it (the smooth surface of a face depends on the points around it, so
+    the outer ring's open border cannot reach it), or None for the whole cage."""
+    if only is None or len(only) >= LOCAL_SHARE * len(cage.faces):
+        return None
+    from .zone import grow, _around
+    global _AROUND
+    hit = _AROUND
+    if hit is None or hit[0] is not cage or hit[1] != len(cage.faces):
+        hit = _AROUND = (cage, len(cage.faces), _around(cage))
+    region = sorted(grow(cage, only, 2, hit[2]))
+    return region if len(region) < len(cage.faces) else None
+
+
 def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
-              merge_flat: bool = False) -> list:
+              merge_flat: bool = False, info: dict | None = None, only=None) -> list:
     """Add the smoothed cage to ``mesh`` as triangles. Returns the faces added.
     With ``merge_flat`` every flat patch (a box face) becomes ONE polygon
     instead of hundreds of triangles: far lighter for the ordinary tools that
     take the group over once it is finished."""
     if lines not in LINES:
         raise ValueError(f"lines must be one of {LINES}")
-    det = cage.smooth_detailed(levels, line_level=0)
+    region = local_region(cage, only)
+    det = (cage.extract(region) if region else cage).smooth_detailed(levels, line_level=0)
+    if only is not None:                   # a part of the surface: the faces of these cage faces
+        from .subdivide import Detailed
+        src = [region[s] for s in det.source] if region else det.source
+        keep = [i for i, s in enumerate(src) if s in only]
+        det = Detailed(det.verts, [det.faces[i] for i in keep], [src[i] for i in keep],
+                       det.lines)
+        merge_flat = False
     added, quad_of, tri_of, poly_of = [], {}, {}, {}
     regions = _flat_regions(det, cage.colors) if merge_flat else []
     flat = {src for srcs, _ in regions for src in srcs}
@@ -268,6 +297,10 @@ def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
     for face, ids in list(tri_of.items()) + list(poly_of.items()):
         for vertex, k in zip(face.loop, ids):
             vindex[vertex] = k
+    if info is not None:
+        info["vindex"] = vindex
+        info["flat"] = bool(regions)
+        info["region"] = region
 
     mine = set(added)
     for e in mesh.edges:
@@ -290,6 +323,9 @@ def fill_mesh(mesh, cage: Cage, levels: int, vec3, lines: str = "cage",
 
 
 MAX_CAGE_FACES = 7000
+# a cage file from a modeller (a whole body is 10-20 thousand quads): read as it is,
+# the smoothing level adapts to its size (auto_levels)
+IMPORT_MAX_FACES = 40000
 
 
 def cage_from_mesh(mesh, max_faces: int = MAX_CAGE_FACES):
@@ -331,6 +367,39 @@ def cage_from_mesh(mesh, max_faces: int = MAX_CAGE_FACES):
     return cage, holes
 
 
+def cage_from_loops(loops, max_faces: int = MAX_CAGE_FACES):
+    """Like :func:`cage_from_mesh`, from plain polygons: ``loops`` is a list of
+    ``(points, colour)`` with world points as (x, y, z). Points at the same place are
+    welded, so faces from several meshes join into one cage."""
+    index: dict = {}
+    verts: list = []
+    faces: list = []
+    colors: list = []
+    for pts, col in loops:
+        ids = []
+        for p in pts:
+            key = (round(p[0] * 1e6), round(p[1] * 1e6), round(p[2] * 1e6))
+            k = index.get(key)
+            if k is None:
+                k = index[key] = len(verts)
+                verts.append((float(p[0]), float(p[1]), float(p[2])))
+            if not ids or ids[-1] != k:
+                ids.append(k)
+        if len(ids) > 1 and ids[0] == ids[-1]:
+            ids.pop()
+        if len(set(ids)) < 3:
+            continue
+        faces.append(tuple(ids))
+        colors.append(tuple(col[:3]) if col else None)
+    if not faces:
+        raise ValueError(_T("That group has no faces to convert"))
+    if len(faces) > max_faces:
+        raise ValueError(_T('That group has {v0} faces: a cage should be coarse (under {max_faces}). Simplify it first.', v0=len(faces), max_faces=max_faces))
+    cage = Cage(verts, faces, None, colors)
+    cage.orient()
+    return cage, 0
+
+
 def triangle_count(cage: Cage, levels: int) -> int:
     """How many triangles the smoothed surface will have (without building it)."""
     if levels <= 0:
@@ -339,23 +408,238 @@ def triangle_count(cage: Cage, levels: int) -> int:
     return 2 * quads
 
 
-def auto_levels(cage: Cage, budget: int = 4000, max_level: int = 4) -> int:
-    """The smoothest level (0..max_level) whose surface stays within ``budget``
-    triangles — dense where the cage is simple, lighter where it is big."""
-    best = 0
-    for lv in range(1, max_level + 1):
+#: Triangles the automatic smoothing may show while editing. The host rebuilds and redraws
+#: the whole surface after each change: on a 1 256-quad hand (measured in IngeTrazo, software
+#: rendering) about 1.5 s at level 1 (10 000 triangles) and 6 s at level 2 (40 000). So a dense
+#: cage is edited at level 1 (never 0: facets look broken); a higher level is for looking
+#: (More ▸ Smoothing) and for Finish (its own budget).
+AUTO_BUDGET = 12000
+
+
+def auto_levels(cage: Cage, budget: int = AUTO_BUDGET, max_level: int = 4,
+                minimum: int = 1) -> int:
+    """The smoothest level (``minimum``..max_level) whose surface stays within ``budget``
+    triangles — dense where the cage is simple, lighter where it is big. Never below
+    ``minimum``: a dense cage shown unsmoothed looks broken (facets everywhere)."""
+    best = min(max(int(minimum), 0), max_level)
+    for lv in range(best + 1, max_level + 1):
         if triangle_count(cage, lv) <= budget:
             best = lv
     return best
 
 
 def build_group(cage: Cage, levels: int, Group, Mesh, vec3,
-                name: str | None = None, lines: str = "cage", merge_flat: bool = False):
-    """A new group holding the smoothed surface, with the cage in ``ext``."""
+                name: str | None = None, lines: str = "cage", merge_flat: bool = False,
+                only=None):
+    """A new group holding the smoothed surface, with the cage in ``ext``. With ``only``
+    (cage face indices) the group shows just the surface of those faces (a work zone)."""
     group = Group(Mesh(), name=name) if name else Group(Mesh())
-    fill_mesh(group.mesh, cage, levels, vec3, lines, merge_flat)
+    info: dict = {}
+    fill_mesh(group.mesh, cage, levels, vec3, lines, merge_flat, info, only=only)
     group.ext = make_ext(cage, levels, lines, group.mesh)
+    remember_build(group, cage, levels, lines, info, merge_flat, only)
     return group
+
+
+ZONE_REST = "subdiv_zone_rest"     # ext key of the surface left aside during a work zone
+
+
+def build_rest(cage: Cage, levels: int, faces, Group, Mesh, vec3, owner_uid,
+               name: str | None = None, lines: str = "cage"):
+    """The surface of the cage faces outside a work zone, as a plain group (not SubD):
+    it stays as it is while the zone is edited, and goes away when the zone ends."""
+    group = Group(Mesh(), name=name) if name else Group(Mesh())
+    fill_mesh(group.mesh, cage, levels, vec3, lines, False, None, only=set(faces))
+    group.ext = {ZONE_REST: owner_uid}
+    return group
+
+
+TILE = "subdiv_tile"               # ext key of a tile of a large piece's surface (see tiles.py)
+
+
+def build_tile(cage: Cage, levels: int, faces, Group, Mesh, vec3, owner_uid,
+               name: str | None = None, lines: str = "cage"):
+    """One tile of a large piece's surface, as a plain group (not SubD)."""
+    group = Group(Mesh(), name=name) if name else Group(Mesh())
+    fill_mesh(group.mesh, cage, levels, vec3, lines, False, None, only=set(faces))
+    group.ext = {TILE: owner_uid}
+    return group
+
+
+def part_owner(group):
+    """The uid of the SubD piece a zone rest or a tile belongs to, else None."""
+    ext = getattr(group, "ext", None) or {}
+    return ext.get(TILE) or ext.get(ZONE_REST)
+
+
+def tiles_of(group) -> dict:
+    """Tile uid -> its cage faces, for a SubD piece cut into tiles ({} otherwise)."""
+    data = ((getattr(group, "ext", None) or {}).get(KEY) or {}).get("tiles") or {}
+    return {str(k): list(v) for k, v in (data.get("parts") or {}).items()}
+
+
+def own_faces(group):
+    """The faces a tiled piece's own group shows, or None when it is not tiled."""
+    data = ((getattr(group, "ext", None) or {}).get(KEY) or {}).get("tiles")
+    return None if not data else list(data.get("own") or [])
+
+
+def tile_groups(scene_groups, group) -> list:
+    """The tile groups of ``group`` present in the scene."""
+    want = set(tiles_of(group))
+    if not want:
+        return []
+    return [g for g in scene_groups
+            if (getattr(g, "ext", None) or {}).get(TILE) == group.uid and str(g.uid) in want]
+
+
+def sweep_tiles(groups: list) -> list:
+    """Take out the tiles no piece claims any more (the piece was rebuilt whole, deleted,
+    finished, joined...). Returns ``[(index, tile)]`` to put them back on undo."""
+    claimed = {}
+    for g in groups:
+        t = tiles_of(g)
+        if t:
+            claimed.setdefault(g.uid, set()).update(t)
+    out = []
+    for i, g in enumerate(groups):
+        owner = (getattr(g, "ext", None) or {}).get(TILE)
+        if owner is not None and str(g.uid) not in claimed.get(owner, ()):
+            out.append((i, g))
+    if out:
+        drop = {id(g) for _i, g in out}
+        groups[:] = [g for g in groups if id(g) not in drop]
+    return out
+
+
+def unsweep(groups: list, swept) -> None:
+    for i, g in sorted(swept or (), key=lambda p: p[0]):
+        groups.insert(min(i, len(groups)), g)
+
+
+# ---- moving the surface's points in place -------------------------------------------
+# A move, pull or turn of cage points keeps the cage's faces: the smoothed surface has the
+# same faces too, only its points move. Rebuilding the whole mesh for that is what makes a
+# large cage (a whole body) slow; instead the mesh's points are put at their new places.
+_FAST: dict = {}                    # id(group) -> what in-place updates need (not saved)
+
+
+def topology_key(cage: Cage, levels: int, lines: str):
+    """What must stay the same for the surface to keep its faces and edge looks."""
+    return (int(levels), lines, tuple(tuple(f) for f in cage.faces),
+            tuple(sorted((k, float(v)) for k, v in cage.creases.items())),
+            tuple(sorted((int(k), float(v)) for k, v in (cage.vcreases or {}).items())),
+            tuple(None if c is None else tuple(c) for c in cage.colors))
+
+
+def remember_build(group, cage: Cage, levels: int, lines: str, info: dict, merge_flat,
+                   only=None) -> None:
+    import numpy as np
+    vindex = info.get("vindex")
+    mesh = group.mesh
+    if not vindex or merge_flat or info.get("flat"):
+        _FAST.pop(id(group), None)
+        return
+    hv = list(getattr(mesh, "vertices", []) or [])
+    if not hv or any(v not in vindex for v in hv):
+        _FAST.pop(id(group), None)
+        return
+    while len(_FAST) >= 6:                       # the pieces being worked on (keeps memory low)
+        _FAST.pop(next(iter(_FAST)))
+    _FAST[id(group)] = {"group": group, "mesh": mesh, "nv": len(hv), "verts": hv,
+                        "idx": np.fromiter((vindex[v] for v in hv), dtype=np.int64, count=len(hv)),
+                        "key": topology_key(cage, levels, lines),
+                        "only": None if only is None else frozenset(only),
+                        "region": info.get("region")}
+
+
+def forget_build(group) -> None:
+    _FAST.pop(id(group), None)
+
+
+def can_update_in_place(group, cage: Cage, levels: int, lines: str, only=None) -> bool:
+    fast = _FAST.get(id(group))
+    if fast is None or fast["group"] is not group or fast["mesh"] is not group.mesh:
+        return False
+    if getattr(group, "xform", None) is not None and not group.xform.isIdentity():
+        return False
+    if len(getattr(group.mesh, "vertices", []) or []) != fast["nv"]:
+        return False
+    if fast.get("only") != (None if only is None else frozenset(only)):
+        return False
+    return fast["key"] == topology_key(cage, levels, lines)
+
+
+def positions_of(group):
+    """The current points of a group's surface, in the order in-place updates use."""
+    import numpy as np
+    fast = _FAST[id(group)]
+    return np.array([(v.position.x(), v.position.y(), v.position.z()) for v in fast["verts"]],
+                    dtype=float)
+
+
+def new_positions(group, cage: Cage, levels: int):
+    import numpy as np
+    fast = _FAST[id(group)]
+    region = fast.get("region")
+    src = cage.extract(region) if region else cage
+    V = np.asarray(src.smooth(levels)[0], dtype=float).reshape(-1, 3)
+    return V[fast["idx"]]
+
+
+def place_positions(group, P, vec3) -> None:
+    """Put the surface's points at ``P`` (rows in the in-place order)."""
+    fast = _FAST[id(group)]
+    mesh = group.mesh
+    place = getattr(mesh, "place_vertex", None)
+    for v, (x, y, z) in zip(fast["verts"], P.tolist()):
+        if place is not None:
+            place(v, vec3(x, y, z))
+        else:
+            v.position = vec3(x, y, z)
+    for name in ("_chunk_dirty",):
+        if hasattr(mesh, name):
+            setattr(mesh, name, True)
+
+
+def ext_after_move(group, cage: Cage, levels: int, lines: str, P) -> dict:
+    """The group's ``ext`` once its surface points are ``P``: new cage, and the reference
+    points the cage follows the group with, read at the same places."""
+    import copy
+    ext = copy.copy(group.ext)
+    data = dict(ext.get(KEY) or {})
+    data["cage"] = cage.to_dict()
+    data["levels"] = int(levels)
+    data["lines"] = lines
+    ref = data.get("ref")
+    if ref:
+        idx = ref["idx"]
+        ref = dict(ref)
+        ref["pts"] = [list(map(float, P[i])) for i in idx]
+        ref["c"] = [float(x) for x in P.mean(axis=0)]
+        data["ref"] = ref
+    ext[KEY] = data
+    return ext
+
+
+class MoveInPlace:
+    """Undoable change of a SubD group's points (same faces): the group stays, its
+    surface points and stored cage change. Qt-free; the plugin mixes in ``Command``."""
+
+    def __init__(self, group, old_ext, new_ext, old_pos, new_pos, vec3) -> None:
+        self.group, self.old_ext, self.new_ext = group, old_ext, new_ext
+        self.old_pos, self.new_pos, self.vec3 = old_pos, new_pos, vec3
+
+    def _set(self, scene, ext, pos) -> None:
+        place_positions(self.group, pos, self.vec3)
+        self.group.ext = ext
+        scene.version += 1
+
+    def do(self, scene) -> None:
+        self._set(scene, self.new_ext, self.new_pos)
+
+    def undo(self, scene) -> None:
+        self._set(scene, self.old_ext, self.old_pos)
 
 
 def mesh_positions(mesh) -> list:
@@ -379,6 +663,34 @@ def make_ext(cage: Cage, levels: int, lines: str, mesh) -> dict:
     if ref is not None:
         data["ref"] = ref
     return {KEY: data}
+
+
+def make_kept(cage: Cage, levels: int, lines: str, mesh) -> dict:
+    """What a finished (no longer SubD) group keeps of its cage: same payload as the SubD
+    one, under another key, so the cage survives «Finish» and can be carried along when the
+    group is moved (other extensions, e.g. the STEP export, read it from here)."""
+    data = make_ext(cage, levels, lines, mesh)[KEY]
+    # the surface the cage describes: an exporter trusts the cage only while the mesh still has
+    # these counts (moved, turned or scaled is fine, edited is not)
+    data["nverts"] = len(getattr(mesh, "vertices", []) or [])
+    data["nfaces"] = len(getattr(mesh, "faces", []) or [])
+    return data
+
+
+def read_kept(group):
+    """``(cage, levels, lines)`` kept by a finished group, followed along with the group's
+    surface (moved, turned, scaled), or ``None``."""
+    data = (getattr(group, "ext", None) or {}).get(KEPT_KEY)
+    if not data:
+        return None
+    cage = Cage.from_dict(data["cage"])
+    ref = data.get("ref")
+    if ref:
+        aff = subdiv_follow.fit(ref, mesh_positions(group.mesh))
+        if aff is not None:
+            cage = cage.copy()
+            cage.transform(aff)
+    return cage, int(data.get("levels", 2)), data.get("lines") or "cage"
 
 
 def read(group):
@@ -425,6 +737,29 @@ def carry_over(old, new) -> None:
     (name, layer, BIM tag, visibility, paint, uid), so a rebuild keeps them."""
     new.name, new.layer, new.ifc = old.name, old.layer, old.ifc
     new.hidden, new.material, new.uid = old.hidden, old.material, old.uid
+    o = ((getattr(old, "ext", None) or {}).get(KEY) or {})
+    n = ((getattr(new, "ext", None) or {}).get(KEY))
+    if n is not None and "zone" in o and "zone" not in n:   # a work zone too
+        n["zone"] = dict(o["zone"])
+    if n is not None and "link" in o and "link" not in n:   # the curves it was made from
+        n["link"] = o["link"]
+    if n is not None and "mirror" in o and "mirror" not in n:   # its kept mirror piece
+        n["mirror"] = dict(o["mirror"])
+
+
+def mirror_cage(cage, point, normal):
+    """The cage reflected through the plane (``point``, ``normal``): points mirrored, each
+    face turned the other way so it still faces out. Point i stays point i, so the two
+    pieces can follow each other point for point."""
+    import numpy as _np
+    c = cage.copy()
+    P = _np.asarray(c.verts, dtype=float)
+    n = _np.asarray(normal, dtype=float)
+    n = n / (_np.linalg.norm(n) or 1.0)
+    d = (P - _np.asarray(point, dtype=float)) @ n
+    c.verts = [tuple(map(float, q)) for q in (P - 2.0 * _np.outer(d, n))]
+    c.faces = [tuple(reversed(tuple(f))) for f in c.faces]
+    return c
 
 
 class StateCache:
@@ -527,3 +862,38 @@ def join_cages(a: Cage, b: Cage) -> Cage:
     out = a.copy()
     out.merge(b)
     return out
+
+
+class ReplaceGroups:
+    """Undoable swap of several groups for others (``olds`` leave, ``news`` take the place
+    of the first of them); undo puts ``olds`` back where they were."""
+
+    def __init__(self, olds, news) -> None:
+        self.olds, self.news = [g for g in olds if g is not None], list(news)
+        self._places = None
+
+    def do(self, scene) -> None:
+        groups = scene.groups
+        self._places = [(groups.index(g), g) for g in self.olds if g in groups]
+        at = min((i for i, _g in self._places), default=len(groups))
+        keep = [g for g in groups if all(g is not o for o in self.olds)]
+        at = min(at, len(keep))
+        keep[at:at] = self.news
+        groups[:] = keep
+        sel = getattr(scene, "selection", None)
+        if sel is not None:
+            for g in self.olds:
+                sel.discard(g)
+        scene.version += 1
+
+    def undo(self, scene) -> None:
+        groups = scene.groups
+        keep = [g for g in groups if all(g is not n for n in self.news)]
+        for i, g in sorted(self._places or [], key=lambda p: p[0]):
+            keep.insert(min(i, len(keep)), g)
+        groups[:] = keep
+        sel = getattr(scene, "selection", None)
+        if sel is not None:
+            for g in self.news:
+                sel.discard(g)
+        scene.version += 1

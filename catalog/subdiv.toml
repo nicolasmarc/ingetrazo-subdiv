@@ -3,16 +3,16 @@
 # (python tools/build_zip.py prints it).
 
 id = "subdiv"
-version = "1.4"
+version = "1.5"
 author = "Nicolas Marc"
 author_url = "https://github.com/nicolasmarc"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/nicolasmarc/ingetrazo-subdiv"
-download = "https://raw.githubusercontent.com/nicolasmarc/ingetrazo-subdiv/v1.4/dist/subdiv-1.4.zip"
-sha256 = "b18faccd1d6f5a4cb8f9a8cc89a483e361b506b479809595fece01d1d93cb8a2"
-ingetrazo = "0.5.7"
+download = "https://raw.githubusercontent.com/nicolasmarc/ingetrazo-subdiv/v1.5/dist/subdiv-1.5.zip"
+sha256 = "3821738581305158e7c9ca725178b352e24ff0fdf76ff641a637b513e4d5969d"
+ingetrazo = "0.6.3"
 tags = ["architecture", "drawing"]
-# screenshot = "subdiv.png"
+screenshot = "subdiv.png"
 
 [name]
 es = "SubD (modelado por subdivisión)"
@@ -20,6 +20,6 @@ en = "SubD (subdivision modelling)"
 pt = "SubD (modelagem por subdivisão)"
 
 [summary]
-es = "Modela superficies lisas Catmull-Clark desde una jaula de control: crear, pliegues, dividir, puentear, loft, barrido y revolución con vista previa, simetría y conversión de grupos. Rápido: superficie ligera al editar. Al terminar queda un grupo ordinario o sólido."
-en = "Model smooth Catmull-Clark surfaces from a control cage: create, creases, divide, bridge, loft, sweep and revolve with preview, symmetry and group conversion. Fast: light surface while editing. Finish gives an ordinary group or a solid."
-pt = "Modele superfícies lisas Catmull-Clark a partir de uma gaiola de controle: criar, vincos, dividir, ponte, loft, varredura e revolução com pré-visualização, simetria e conversão de grupos. Rápido: superfície leve ao editar. Ao terminar, vira um grupo comum ou sólido."
+es = "Modela superficies lisas Catmull-Clark desde una jaula: bocetos que crean y guían piezas (extrusión, loft, barrido, revolución), cortes y booleanas, imágenes de referencia, importación OBJ/PLY/OFF, cebra. Fluido en modelos grandes."
+en = "Model smooth Catmull-Clark surfaces from a cage: sketch curves that make and drive pieces (extrude, loft, sweep, revolve), cuts and booleans, reference images, OBJ/PLY/OFF import, zebra stripes. Fluid on large models."
+pt = "Modele superfícies lisas Catmull-Clark a partir de uma gaiola: esboços que criam e guiam peças (extrusão, loft, varredura, revolução), cortes e booleanas, imagens de referência, importação OBJ/PLY/OFF, zebra. Fluido em modelos grandes."
