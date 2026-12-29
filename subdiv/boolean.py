@@ -1026,11 +1026,60 @@ def _in_tri(p, tri, tol):
 
 
 # ---- cutting along a curve -------------------------------------------------------------
+def ends_to_edges(cage: Cage, P, dirs, reach, limit=None):
+    """How far each open end of the curve ``P`` must be carried on straight to reach the
+    first cage edge, so a short line drawn inside a face still cuts it from side to side.
+    ``(start, end)``; 0 where the end needs nothing (or no edge is met within ``limit``)."""
+    P = np.asarray(P, float).reshape(-1, 3)
+    V = np.asarray(cage.verts, float)
+    if len(P) < 2 or not len(V):
+        return 0.0, 0.0
+    D = np.asarray(dirs, float)
+    if D.ndim == 1:
+        D = np.repeat(D[None, :], len(P), axis=0)
+    elif len(D) != len(P):
+        D = np.repeat(np.mean(D, axis=0)[None, :], len(P), axis=0)
+    E = np.asarray(sorted({ekey(f[k], f[(k + 1) % len(f)])
+                           for f in cage.faces for k in range(len(f))}), int)
+    if not len(E):
+        return 0.0, 0.0
+    A, B = V[E[:, 0]], V[E[:, 1]]
+    size = float(np.linalg.norm(np.ptp(V, axis=0))) or 1.0
+    limit = size if limit is None else limit
+
+    def one(p, q, d):
+        d = d / (np.linalg.norm(d) or 1.0)
+        t = p - q
+        t = t - (t @ d) * d
+        L = float(np.linalg.norm(t))
+        if L < 1e-12:
+            return 0.0
+        t /= L
+        n = np.cross(t, d)
+        sa, sb = (A - p) @ n, (B - p) @ n
+        cross = (sa * sb) <= 0
+        den = sa - sb
+        ok = cross & (np.abs(den) > 1e-15)
+        if not ok.any():
+            return 0.0
+        k = np.where(ok)[0]
+        X = A[k] + (B[k] - A[k]) * (sa[k] / den[k])[:, None]
+        u = (X - p) @ t
+        w = (X - p) @ d
+        good = (u > 1e-9 * size) & (np.abs(w) <= reach)
+        if not good.any():
+            return 0.0
+        first = float(u[good].min())
+        return first * 1.02 + 1e-6 * size if first <= limit else 0.0
+
+    return one(P[0], P[1], D[0]), one(P[-1], P[-2], D[-1])
+
+
 def curve_sheet(P, dirs, reach, closed=False, extend=0.0, n=96):
     """The surface swept by the curve ``P`` along ``dirs`` (one direction, or one per
     point), ``reach`` each way: what cuts a body along a curve drawn on it or seen
     through it. ``extend``: open ends carried on straight that far (so the cut goes
-    right across the body)."""
+    right across the body); a pair gives the start and the end their own length."""
     P = np.asarray(P, float).reshape(-1, 3)
     if len(P) < 2:
         return None
@@ -1042,14 +1091,19 @@ def curve_sheet(P, dirs, reach, closed=False, extend=0.0, n=96):
     elif len(D) != len(P):
         D = np.repeat(np.mean(D, axis=0)[None, :], len(P), axis=0)
     D = D / np.maximum(np.linalg.norm(D, axis=1, keepdims=True), 1e-12)
-    if extend > 0 and not closed:
-        def carry(p, q, d):
+    ext0, ext1 = (extend, extend) if np.isscalar(extend) else extend
+    if (ext0 > 0 or ext1 > 0) and not closed:
+        def carry(p, q, d, far):
             t = p - q
             t = t - (t @ d) * d
             L = np.linalg.norm(t)
-            return p + t / L * extend if L > 1e-12 else p
-        P = np.vstack([carry(P[0], P[1], D[0]), P, carry(P[-1], P[-2], D[-1])])
-        D = np.vstack([D[:1], D, D[-1:]])
+            return p + t / L * far if L > 1e-12 else p
+        if ext0 > 0:
+            P = np.vstack([carry(P[0], P[1], D[0], ext0), P])
+            D = np.vstack([D[:1], D])
+        if ext1 > 0:
+            P = np.vstack([P, carry(P[-1], P[-2], D[-1], ext1)])
+            D = np.vstack([D, D[-1:]])
     m = len(P)
     V = [tuple(p - d * reach) for p, d in zip(P, D)] + \
         [tuple(p + d * reach) for p, d in zip(P, D)]

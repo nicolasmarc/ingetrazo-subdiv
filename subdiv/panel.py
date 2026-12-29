@@ -4207,9 +4207,18 @@ class SubdPanel(QWidget):
                 # split: straight through the whole body; knife: only the surface the
                 # curve lies on (the far side of the body is not touched)
                 reach = diag * 1.5 if mode == "split" or not c.get("skin") else diag * 0.06
-                sheet = subdiv_bool.curve_sheet(
-                    P, self._curve_dirs(c, P), reach, bool(c.get("closed")),
-                    diag * 1.5 if mode == "split" else 0.0)
+                dirs = self._curve_dirs(c, P)
+                if mode == "split":
+                    ext = diag * 1.5
+                elif c.get("closed"):
+                    ext = 0.0
+                else:                              # a short line inside a face: to its sides
+                    Vw = np.asarray(work.verts, float)
+                    el = [float(np.linalg.norm(Vw[f[k]] - Vw[f[(k + 1) % len(f)]]))
+                          for f in work.faces for k in range(len(f))]
+                    ext = subdiv_bool.ends_to_edges(work, P, dirs, reach,
+                                                    2.0 * (float(np.mean(el)) if el else diag))
+                sheet = subdiv_bool.curve_sheet(P, dirs, reach, bool(c.get("closed")), ext)
                 if sheet is None:
                     continue
                 if mode == "split" and pieces:

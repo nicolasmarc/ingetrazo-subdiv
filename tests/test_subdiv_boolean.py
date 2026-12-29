@@ -140,3 +140,20 @@ def test_knife_follows_a_wavy_curve_over_a_coarse_cage():
     dev = max(np.min(np.linalg.norm(S[i:i + 400, None, :] - A[None], axis=2), axis=1).max()
               for i in range(0, len(S), 400))
     assert dev < 0.025 * np.linalg.norm([.5, .5, .5])
+
+
+def test_knife_short_line_inside_a_face_cuts_it_side_to_side():
+    """A line drawn inside one big cage face reaches none of its sides: its ends are
+    carried on straight to the first edge, so the face is still cut in two."""
+    cage = Cage([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2, 3)])
+    P = np.array([(0.3, 0.4, 0.0), (0.7, 0.6, 0.0)])
+    d = np.array([0, 0, 1.0])
+    assert not bo.knife(cage, bo.curve_sheet(P, d, 0.5))[1]["cut"]
+    ext = bo.ends_to_edges(cage, P, d, 0.5)
+    assert 0.3 < ext[0] < 0.4 and 0.3 < ext[1] < 0.4      # to x = 0 and x = 1
+    k, inf = bo.knife(cage, bo.curve_sheet(P, d, 0.5, False, ext))
+    assert inf["cut"] and len(k.faces) == 2
+    # an end already past the piece is not carried on
+    P2 = np.array([(0.5, 0.5, 0.0), (1.5, 0.5, 0.0)])
+    e0, e1 = bo.ends_to_edges(cage, P2, d, 0.5)
+    assert e1 == 0.0 and 0.49 < e0 < 0.53
