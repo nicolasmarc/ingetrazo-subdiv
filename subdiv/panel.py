@@ -37,6 +37,7 @@ from __future__ import annotations
 import logging
 import json
 import math
+import time
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSettings, QSize, Qt, QTimer
@@ -1072,7 +1073,7 @@ class SubdPanel(QWidget):
     def context_event(self, ev) -> bool:
         """Right-click on the SubD piece: our own menu, with only the SubD tools (the
         model's usual menu stays for everything else, or when this is switched off)."""
-        if __import__('time').monotonic() < self._no_menu_until:
+        if time.monotonic() < self._no_menu_until:
             return True                   # the right-click that just validated an adjustment
         if not self.menu_only.isChecked():
             return False
@@ -1625,7 +1626,7 @@ class SubdPanel(QWidget):
 
     def live_confirm(self, right: bool = False) -> bool:
         if right:
-            self._no_menu_until = __import__('time').monotonic() + 0.6
+            self._no_menu_until = time.monotonic() + 0.6
         live = self._live
         if live is None:
             return False
@@ -1727,7 +1728,9 @@ class SubdPanel(QWidget):
         if n:
             self.sel = ("f", 0)
             self.extra = [("f", i) for i in range(1, n)]
-            self._say(T("All {n} faces selected: Ctrl + drag a move handle copies the piece", n=n))
+            self._say(T("All {n} faces selected: Option + drag a move handle copies the piece", n=n)
+                      if _host.on_mac() else
+                      T("All {n} faces selected: Ctrl + drag a move handle copies the piece", n=n))
             self.app.viewport.update()
 
     def copy_faces(self) -> bool:
@@ -5070,7 +5073,7 @@ class SubdPanel(QWidget):
 
     def _hover_trailing(self) -> None:
         self._hover_timer_on = False
-        self._hover_t = __import__("time").monotonic()
+        self._hover_t = time.monotonic()
         self._hover_apply()
 
     def _hover_apply(self) -> None:
@@ -5747,7 +5750,7 @@ class SubdPanel(QWidget):
             d["base"] = base
             d["vset"] = newv
             d["copy_faces"] = newf
-        self._say(T("Ctrl: dragging a copy"))
+        self._say(T("Option: dragging a copy") if _host.on_mac() else T("Ctrl: dragging a copy"))
         return True
 
     def mouse_press(self, ev) -> bool:
@@ -5755,6 +5758,13 @@ class SubdPanel(QWidget):
         ready to drag. Anything else is left to the viewport (returns False)."""
         vp = self.app.viewport
         mods = ev.modifiers()
+        if (_host.on_mac() and mods & (Qt.AltModifier | Qt.MetaModifier)
+                and not mods & (Qt.ControlModifier | Qt.ShiftModifier)
+                and getattr(getattr(vp, "active_tool", None), "name", "") == "Select"):
+            # macOS: Option (or the Ctrl key) + a move handle drags a copy, as in
+            # IngeTrazo's own Move tool (issue #5)
+            if self._curve_press(ev) or self._press_copy(ev):
+                return True
         if mods & Qt.AltModifier:
             # Alt is IngeTrazo's (navigation), except Ctrl+Alt on the yellow arrow: each
             # selected face extruded on its own
@@ -6334,8 +6344,8 @@ class SubdPanel(QWidget):
             "started": False, "pivot_t": tuple(map(float, h["c"])),
             "dir": tuple(map(float, h["unit"][axis_i if kind == "move" else inn])),
             "normal": tuple(map(float, h["unit"][inn])), "delta": (0.0, 0.0, 0.0),
-            "ids": [c["id"] for c in cs], "copy": kind != "pull" and bool(
-                ev.modifiers() & Qt.ControlModifier),
+            "ids": [c["id"] for c in cs], "copy": kind != "pull" and _host.copy_held(
+                ev.modifiers()),
             "source": [json.loads(json.dumps(c)) for c in cs],
             "rot": kind == "rot", "scale": skey, "centre_t": tuple(map(float, h["c"])),
             "rot_n": tuple(map(float, h["unit"][axis_i if kind == "rot" else inn])),
@@ -7203,7 +7213,7 @@ class _DragFilter(QObject):
             t = ev.type()
             if (t in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
                       QEvent.MouseButtonDblClick)
-                    and __import__("time").monotonic() < self.panel._swallow_until):
+                    and time.monotonic() < self.panel._swallow_until):
                 return True                               # the end of the last pick's click
             if self.panel._bool_mode is not None:        # picking the pieces of a boolean
                 pn = self.panel

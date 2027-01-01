@@ -69,7 +69,7 @@ and the points, edges and middles of the SubD surfaces.
 
 Curves are edited like the cage: click a line to choose it, drag its points,
 move, turn (rings about each axis) and scale it with the handles, Ctrl+drag to
-copy. Curve tools: offset, mirror (the copy can stay its mirror, marked ⇋),
+copy (on macOS: Option, Ctrl or Command + drag). Curve tools: offset, mirror (the copy can stay its mirror, marked ⇋),
 fillet, chamfer, cut at a point, a plane or the crossings, weld, fewer control
 points, project onto the plane, import the sketches of another `.igz`.
 

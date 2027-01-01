@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1
+
+- macOS: Option (as IngeTrazo's own Move tool), the Ctrl key or Command + drag a move handle copies the piece, the faces or the sketch curves; the status bar names the key (issue #5). Windows / Linux unchanged: Ctrl. / macOS : Option, Ctrl ou Commande + glisser une poignée copie (issue #5). / macOS: Opción, Ctrl o Comando + arrastrar un manejador copia (issue #5).
+- Plain `import time` instead of `__import__("time")` (the catalog check lists it for the reviewer).
+
 ## 1.5
 
 Highlights / En bref / En resumen:

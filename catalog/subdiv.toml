@@ -3,13 +3,13 @@
 # (python tools/build_zip.py prints it).
 
 id = "subdiv"
-version = "1.5"
+version = "1.5.1"
 author = "Nicolas Marc"
 author_url = "https://github.com/nicolasmarc"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/nicolasmarc/ingetrazo-subdiv"
-download = "https://raw.githubusercontent.com/nicolasmarc/ingetrazo-subdiv/v1.5/dist/subdiv-1.5.zip"
-sha256 = "3821738581305158e7c9ca725178b352e24ff0fdf76ff641a637b513e4d5969d"
+download = "https://raw.githubusercontent.com/nicolasmarc/ingetrazo-subdiv/a3252bbf8867dd67c3bb4d38260a3eded7a9d2d3/dist/subdiv-1.5.1.zip"
+sha256 = "6009c2dc9f834e1e44858a78a076cff25eca2fcfad96e4b250b8d9f0b26ab564"
 ingetrazo = "0.6.3"
 tags = ["architecture", "drawing"]
 screenshot = "subdiv.png"

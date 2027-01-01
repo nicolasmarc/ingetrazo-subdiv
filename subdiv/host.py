@@ -53,3 +53,17 @@ def can_amend() -> bool:
 def amend_last(cmd, extra) -> bool:
     """Refine ``cmd`` (still on top) with the command ``extra`` in the same undo step."""
     return bool(_APP.amend_last(cmd, extra))
+
+
+def on_mac() -> bool:
+    import sys
+    return sys.platform == "darwin"
+
+
+def copy_held(mods) -> bool:
+    """The copy key of a drag: Ctrl on Windows / Linux; on macOS Option (as IngeTrazo's
+    own Move tool), the Ctrl key (Qt reads it as Meta there) or Command."""
+    from PySide6.QtCore import Qt
+    if mods & Qt.ControlModifier:
+        return True
+    return on_mac() and bool(mods & (Qt.AltModifier | Qt.MetaModifier))
