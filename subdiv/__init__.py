@@ -7,7 +7,7 @@ The interface (``panel.py``) is imported only then, so the geometry modules
 (``subdivide``, ``edit``, ``modeling``, ``follow``, ``group``, ``ops``) stay pure Python and
 can be tested without Qt or IngeTrazo.
 """
-__version__ = "1.5"
+__version__ = "1.5.1"
 
 
 def setup(app) -> None:

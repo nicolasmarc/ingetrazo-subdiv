@@ -1127,4 +1127,6 @@ FR = {
     '{op}: {n} curves — click more, or Enter / right-click to build (a click on a chosen curve takes it back; Esc cancels)': '{op} : {n} courbes — clique-en d’autres, ou Entrée / clic droit pour construire (un clic sur une courbe choisie la retire ; Échap annule)',
     'The profile must be a closed curve': 'Le profil doit être une courbe fermée',
     'Not enough curves': 'Pas assez de courbes',
+    'Option: dragging a copy': 'Option : copie en cours de déplacement',
+    'All {n} faces selected: Option + drag a move handle copies the piece': 'Les {n} faces sont sélectionnées : Option + tirer une poignée de déplacement copie la pièce',
 }
